@@ -1,13 +1,22 @@
 # /etc/systemd/system/cliniccards-hisobot.service
 [Unit]
-Description=Cliniccards maosh hisoboti
+Description=Cliniccards maosh hisoboti (veb + Telegram bot)
 After=network-online.target
+Wants=network-online.target
 
 [Service]
 User=hisobot
+Group=hisobot
 WorkingDirectory=/opt/cliniccards_hisobot
-ExecStart=/opt/cliniccards_hisobot/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8090
+EnvironmentFile=/opt/cliniccards_hisobot/.env
+ExecStart=/opt/cliniccards_hisobot/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8090 --proxy-headers --forwarded-allow-ips 127.0.0.1
 Restart=on-failure
+RestartSec=5
+# Telegram bot bitta nusxada ishlashi kerak: --workers qo'shmang.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/opt/cliniccards_hisobot /var/lib/cliniccards_hisobot
 
 [Install]
 WantedBy=multi-user.target

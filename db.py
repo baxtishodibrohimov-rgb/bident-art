@@ -1,6 +1,6 @@
 """Sklad, sotuvchilar, xodimlar va bot holati uchun SQLite baza.
 
-Fayl Railway volume'ida turishi kerak (DB_FAYL=/data/hisobot.db), aks holda har deployda o'chadi.
+Fayl doimiy diskda turishi kerak (Contabo: DB_FAYL=/var/lib/cliniccards_hisobot/hisobot.db).
 """
 from __future__ import annotations
 

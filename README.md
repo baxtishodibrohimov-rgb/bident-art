@@ -108,7 +108,7 @@ Ombor qismini Cliniccards bilan bir xil qilib qayta qurishdan oldin shu sahifada
    buyurtma xabari — [Qabul qildim].
 
 **Sozlash**
-1. Railway Variables: `TELEGRAM_BOT_TOKEN`, `DB_FAYL=/data/hisobot.db` (ixtiyoriy: `SKLAD_SOROV_VAQTI`, `KLINIKA_NOMI`).
+1. `.env` (yoki Railway Variables): `TELEGRAM_BOT_TOKEN`, `DB_FAYL` (ixtiyoriy: `SKLAD_SOROV_VAQTI`, `KLINIKA_NOMI`).
    Bot boshqa dasturda ishlatilmasligi kerak: bitta botdan faqat bitta dastur xabar o'qiy oladi.
 2. «Sklad» → «Cliniccards'dan yangilash».
 3. Har bir mahsulotga chegara va sotuvchini belgilang.
@@ -160,22 +160,68 @@ Bu Cliniccards'dagi «Начисления» bilan mos kelishi kerak.
 
 Ishga tushirish buyrug'i va `/health` tekshiruvi `railway.json` da berilgan.
 
-## Muqobil: o'z serveringizga o'rnatish (Contabo VPS)
+## Contabo serverga o'rnatish (Railway'dan ko'chirish)
+
+Barcha ma'lumot ikki faylda: `hisobot.db` (sklad, xodimlar, bot, maoshlar, rasmlar) va `foizlar.json`.
+Serverda ular `/var/lib/cliniccards_hisobot/` da turadi, kod esa `/opt/cliniccards_hisobot/` da.
+
+### 1. Serverga o'rnatish (Ubuntu 22.04/24.04, root)
 
 ```bash
-sudo useradd -r -m -d /opt/cliniccards_hisobot hisobot
-sudo cp -r bident-art/. /opt/cliniccards_hisobot/
-cd /opt/cliniccards_hisobot
-sudo -u hisobot python3 -m venv .venv
-sudo -u hisobot .venv/bin/pip install -r requirements.txt
-sudo -u hisobot cp .env.example .env && sudo -u hisobot nano .env
-sudo chmod 600 .env
-sudo cp deploy/cliniccards-hisobot.service /etc/systemd/system/
-sudo systemctl enable --now cliniccards-hisobot
+git clone https://github.com/baxtishodibrohimov-rgb/bident-art && cd bident-art
+sudo bash deploy/install.sh hisobot.sizningdomen.uz   # domen ixtiyoriy
+sudo nano /opt/cliniccards_hisobot/.env               # Railway Variables'dagi qiymatlarni ko'chiring
 ```
 
-Dastur `127.0.0.1:8090` da ishlaydi. Tashqaridan kirish uchun oldiga nginx va HTTPS (masalan, Let's Encrypt) qo'ying.
-Parol oddiy HTTP orqali ochiq yuborilmasligi kerak.
+`.env` ga Railway → Variables'dagi barcha qiymatlarni yozing (`CLINICCARDS_TOKEN`, `HISOBOT_PAROL`,
+`TELEGRAM_BOT_TOKEN`, `SESSION_SECRET` ...). `DB_FAYL` va `FOIZLAR_FAYL` ni o'rnatuvchi o'zi to'g'rilaydi — o'zgartirmang.
+Hozircha xizmatni **ishga tushirmang**: bot ikki joyda bir vaqtda ishlasa, xabarlar bo'linib ketadi.
+
+### 2. Ma'lumotni Railway'dan olish
+
+Kompyuteringizda Railway CLI: `npm i -g @railway/cli && railway login && railway link` (loyihani tanlang).
+
+```bash
+# Railway konteynerida bazaning toza nusxasini olamiz va base64 qilib yuklab olamiz
+railway ssh -- python -c "import sqlite3;s=sqlite3.connect('/data/hisobot.db');d=sqlite3.connect('/tmp/h.db');s.backup(d);d.close()"
+railway ssh -- sha256sum /tmp/h.db                 # nazorat summasi
+railway ssh -- base64 -w0 /tmp/h.db > hisobot.b64
+railway ssh -- cat /data/foizlar.json > foizlar.json
+base64 -d hisobot.b64 > hisobot.db && sha256sum hisobot.db   # yuqoridagi bilan bir xil bo'lishi kerak
+```
+
+Nusxa olingach Railway'da xizmatni to'xtating (Settings → **Remove/Pause deployment** yoki xizmatni o'chirish),
+aks holda bot u yerda ham ishlab turadi. Volume'ni hamma narsa tekshirilguncha o'chirmang.
+
+### 3. Serverga yuklash va ishga tushirish
+
+```bash
+scp hisobot.db foizlar.json root@SERVER_IP:/var/lib/cliniccards_hisobot/
+ssh root@SERVER_IP
+chown hisobot:hisobot /var/lib/cliniccards_hisobot/*
+systemctl restart cliniccards-hisobot
+systemctl status cliniccards-hisobot     # active (running)
+curl http://127.0.0.1:8090/health        # {"ok":true}
+journalctl -u cliniccards-hisobot -f     # loglar
+```
+
+### 4. Domen va HTTPS
+
+Domenning `A` yozuvini server IP'siga yo'naltiring, so'ng:
+
+```bash
+apt install -y certbot python3-certbot-nginx
+certbot --nginx -d hisobot.sizningdomen.uz
+ufw allow OpenSSH && ufw allow 'Nginx Full' && ufw enable
+```
+
+Port 8090 tashqariga ochilmaydi — faqat nginx orqali. Parolni oddiy HTTP orqali yubormang.
+
+### Yangilash va zaxira
+
+- Yangi versiya: `cd bident-art && git pull && sudo bash deploy/install.sh` (`.env` va ma'lumot saqlanadi).
+- Har kuni 03:30 da `deploy/backup.sh` bazani `/var/lib/cliniccards_hisobot/backup/` ga saqlaydi (14 kun).
+  Vaqti-vaqti bilan bu papkani boshqa joyga ham ko'chirib qo'ying.
 
 ## Testlar
 
