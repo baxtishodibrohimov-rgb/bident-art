@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Contabo (Ubuntu/Debian) serverga o'rnatish yoki yangilash. root sifatida ishga tushiring:
 #   sudo bash deploy/install.sh            # birinchi marta va har yangilanishda
-#   sudo bash deploy/install.sh DOMEN      # nginx sozlamasini ham yozadi
+# Dastur 127.0.0.1:8095 da ishlaydi (8090 serverda tishduxtir uchun band).
+# Domen va HTTPS aaPanel orqali ulanadi: Website → Add site → Reverse proxy → http://127.0.0.1:8095
+# aaPanel o'z nginx'iga ega: Ubuntu'ning nginx paketini O'RNATMANG, aks holda 80/443 portlar to'qnashadi.
 set -euo pipefail
 APP=/opt/cliniccards_hisobot
 DATA=/var/lib/cliniccards_hisobot
 SRC=$(cd "$(dirname "$0")/.." && pwd)
-DOMAIN=${1:-}
 
 apt-get update -qq
-apt-get install -y -qq python3 python3-venv rsync nginx curl >/dev/null
+apt-get install -y -qq python3 python3-venv rsync curl >/dev/null
 
 id hisobot >/dev/null 2>&1 || useradd -r -m -d "$APP" -s /usr/sbin/nologin hisobot
 mkdir -p "$APP" "$DATA/backup"
@@ -38,18 +39,12 @@ systemctl enable cliniccards-hisobot >/dev/null
 
 echo "30 3 * * * hisobot $APP/deploy/backup.sh" > /etc/cron.d/cliniccards-hisobot
 
-if [ -n "$DOMAIN" ]; then
-    sed "s/DOMEN/$DOMAIN/g" "$APP/deploy/nginx.conf" > /etc/nginx/sites-available/cliniccards-hisobot
-    ln -sf /etc/nginx/sites-available/cliniccards-hisobot /etc/nginx/sites-enabled/cliniccards-hisobot
-    nginx -t && systemctl reload nginx
-    echo ">>> HTTPS uchun: apt install -y certbot python3-certbot-nginx && certbot --nginx -d $DOMAIN"
-fi
 
 if grep -q '^CLINICCARDS_TOKEN=.\+' "$APP/.env"; then
     systemctl restart cliniccards-hisobot
     sleep 3
     systemctl --no-pager --lines=5 status cliniccards-hisobot || true
-    curl -fsS http://127.0.0.1:8090/health && echo
+    curl -fsS http://127.0.0.1:8095/health && echo
 else
     echo ">>> .env to'ldirilgach: systemctl restart cliniccards-hisobot"
 fi

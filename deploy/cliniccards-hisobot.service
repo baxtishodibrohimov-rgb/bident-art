@@ -9,7 +9,7 @@ User=hisobot
 Group=hisobot
 WorkingDirectory=/opt/cliniccards_hisobot
 EnvironmentFile=/opt/cliniccards_hisobot/.env
-ExecStart=/opt/cliniccards_hisobot/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8090 --proxy-headers --forwarded-allow-ips 127.0.0.1
+ExecStart=/opt/cliniccards_hisobot/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8095 --proxy-headers --forwarded-allow-ips 127.0.0.1
 Restart=on-failure
 RestartSec=5
 # Telegram bot bitta nusxada ishlashi kerak: --workers qo'shmang.

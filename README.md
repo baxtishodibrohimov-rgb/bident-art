@@ -165,12 +165,15 @@ Ishga tushirish buyrug'i va `/health` tekshiruvi `railway.json` da berilgan.
 Barcha ma'lumot ikki faylda: `hisobot.db` (sklad, xodimlar, bot, maoshlar, rasmlar) va `foizlar.json`.
 Serverda ular `/var/lib/cliniccards_hisobot/` da turadi, kod esa `/opt/cliniccards_hisobot/` da.
 
-### 1. Serverga o'rnatish (Ubuntu 22.04/24.04, root)
+### 1. Serverga o'rnatish (Ubuntu 24.04, root)
+
+Serverda aaPanel va Docker'dagi boshqa loyihalar (tishduxtir, tarjima) ishlaydi. Shuning uchun:
+dastur `127.0.0.1:8095` da ishlaydi (8090 band), nginx esa aaPanel'niki — alohida nginx o'rnatilmaydi.
 
 ```bash
-git clone https://github.com/baxtishodibrohimov-rgb/bident-art && cd bident-art
-sudo bash deploy/install.sh hisobot.sizningdomen.uz   # domen ixtiyoriy
-sudo nano /opt/cliniccards_hisobot/.env               # Railway Variables'dagi qiymatlarni ko'chiring
+cd /root && git clone https://github.com/baxtishodibrohimov-rgb/bident-art && cd bident-art
+sudo bash deploy/install.sh
+nano /opt/cliniccards_hisobot/.env       # Railway Variables'dagi qiymatlarni ko'chiring
 ```
 
 `.env` ga Railway → Variables'dagi barcha qiymatlarni yozing (`CLINICCARDS_TOKEN`, `HISOBOT_PAROL`,
@@ -201,21 +204,18 @@ ssh root@SERVER_IP
 chown hisobot:hisobot /var/lib/cliniccards_hisobot/*
 systemctl restart cliniccards-hisobot
 systemctl status cliniccards-hisobot     # active (running)
-curl http://127.0.0.1:8090/health        # {"ok":true}
+curl http://127.0.0.1:8095/health        # {"ok":true}
 journalctl -u cliniccards-hisobot -f     # loglar
 ```
 
-### 4. Domen va HTTPS
+### 4. Domen va HTTPS (aaPanel)
 
-Domenning `A` yozuvini server IP'siga yo'naltiring, so'ng:
+1. Domen (masalan `hisobot.tishduxtir.com`) uchun `A` yozuvini `13.140.218.22` ga yo'naltiring.
+2. aaPanel → **Website → Add site**: domenni yozing, PHP — «Static», ma'lumotlar bazasi — yo'q.
+3. Sayt → **Reverse proxy → Add**: Target URL `http://127.0.0.1:8095`, Send domain `$host`.
+4. Sayt → **SSL → Let's Encrypt** → sertifikat oling va **Force HTTPS** ni yoqing.
 
-```bash
-apt install -y certbot python3-certbot-nginx
-certbot --nginx -d hisobot.sizningdomen.uz
-ufw allow OpenSSH && ufw allow 'Nginx Full' && ufw enable
-```
-
-Port 8090 tashqariga ochilmaydi — faqat nginx orqali. Parolni oddiy HTTP orqali yubormang.
+Port 8095 faqat ichkarida (127.0.0.1) ochiq, firewall'ga qo'shish shart emas.
 
 ### Yangilash va zaxira
 
