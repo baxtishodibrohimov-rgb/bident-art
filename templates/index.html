@@ -2,7 +2,11 @@
 {% block title %}Bosh ekran — {{ p.label }}{% endblock %}
 {% block content %}
 <h1 class="sr-only">{{ p.label }}</h1>
-{% set action = "/" %}{% include "_period.html" %}
+<div class="controls" style="flex-wrap:wrap;gap:8px">
+  {% set action = "/" %}{% include "_period.html" %}
+  <a class="btn{{ ' primary' if p.start == p.end and p.start == today_date }}" href="/">Bugun</a>
+  <a class="btn{{ ' primary' if p.is_month and p.oy == this_month[0] }}" href="/?oy={{ this_month[0] }}" title="Shu oyning 1-sanasidan oxirigacha">{{ this_month[1] }}</a>
+</div>
 <div class="kpis">
   <a class="kpi" href="/ishlar?{{ q }}"><span class="k">Bajarilgan ishlar</span>
     <span class="v num">{{ o.done_total|pul }}<small>so'm</small></span><span class="hint">{{ o.done_count }} ta ish · tafsilot →</span></a>

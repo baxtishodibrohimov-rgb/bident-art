@@ -75,7 +75,10 @@ def period_context(p: Period) -> dict:
     prev = date.fromordinal(this_month.start.toordinal() - 1)
     from datetime import datetime
     from db import TZ
-    return {"p": p, "oy": p.oy, "q": p.query, "today_date": datetime.now(TZ).date(), "presets": [
+    from report import MONTH_NAMES
+    t = datetime.now(TZ).date()
+    return {"p": p, "oy": p.oy, "q": p.query, "today_date": t,
+            "this_month": (t.strftime("%Y-%m"), MONTH_NAMES[t.month - 1].capitalize()), "presets": [
         ("Bugun", Period(today, today)),
         ("Shu oy", this_month),
         ("O'tgan oy", Period.month(prev.strftime("%Y-%m"))),
@@ -205,6 +208,11 @@ def nav(section: str) -> dict:
 
 @app.get("/")
 def index(request: Request, p: Period = Depends(get_period), _=Depends(auth)):
+    if not any(k in request.query_params for k in ("oy", "dan", "gacha")):
+        from datetime import datetime
+        from db import TZ
+        t = datetime.now(TZ).date()
+        p = Period(t, t)   # standart: bugun
     o = service().overview(p, staff_salary(p))
     return templates.TemplateResponse(request, "index.html", {"o": o, **nav("bosh"), **period_context(p)})
 

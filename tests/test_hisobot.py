@@ -643,3 +643,16 @@ def test_audit_groups_payees_and_discovers_new_categories(svc, monkeypatch):
     assert "250 000 so'm" in res.text
     assert sections["Transport → Ta'mirlash"].paid_total == 140000
     assert sections["Sug'urta"].recipients[0].name == "Oluvchi ko'rsatilmagan"
+
+
+def test_home_default_today_and_month_button(svc, monkeypatch):
+    c = _client(svc, monkeypatch)
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    from datetime import datetime
+    from db import TZ
+    from report import MONTH_NAMES
+    t = datetime.now(TZ).date()
+    d = c.get("/").text
+    assert f'value="{t.isoformat()}"' in d
+    assert f'href="/?oy={t:%Y-%m}"' in d and MONTH_NAMES[t.month - 1].capitalize() in d
+    assert c.get(f"/?oy={t:%Y-%m}").status_code == 200
