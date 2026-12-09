@@ -234,7 +234,34 @@ class Bot:
                                    f"({s['name']}). Buyurtmalar shu yerga keladi.")
                 self.to_admins(f"Sotuvchi botga ulandi: {s['name']}")
                 return
+        if self.link_worker(chat_id, user):
+            return
+        p = self.person(chat_id)
+        if p:
+            self.send(chat_id, f"{p['name']}, siz {self.clinic} botiga ulangansiz.")
+            return
         self.send(chat_id, f"Bu bot {self.clinic} klinikasi uchun. Administrator bergan maxsus havola orqali kiring.")
+
+    def link_worker(self, chat_id, user) -> bool:
+        """Hamshiralar ro'yxatida Telegram ID yoki @username kiritilgan bo'lsa, havolasiz ham taniydi."""
+        uname = (user.get("username") or "").lower()
+        uid = str(user.get("id") or chat_id)
+        w = next((w for w in self.db.q("SELECT * FROM workers WHERE active=1 AND tg<>''")
+                  if w["tg"] == uid or (uname and w["tg"].lower() == "@" + uname)), None)
+        if not w:
+            return False
+        p = self.db.one("SELECT * FROM people WHERE worker_id=?", (w["id"],))
+        if not p:
+            from db import new_token
+            self.db.run("INSERT INTO people(name, worker_id, token) VALUES(?,?,?)", (w["full_name"], w["id"], new_token()))
+            p = self.db.one("SELECT * FROM people WHERE worker_id=?", (w["id"],))
+        self.db.run("UPDATE people SET chat_id=? WHERE id=?", (chat_id, p["id"]))
+        roles = [r for r, f in (("sklad hisoboti", p["is_taker"]), ("sklad tekshiruvi", p["is_checker"]),
+                                ("tasdiq va buyurtmalar", p["is_admin"]), ("kunlik davomat", p["is_attendance"])) if f]
+        self.send(chat_id, f"{w['full_name']}, siz {self.clinic} botiga ulandingiz.\n"
+                  f"Vazifangiz: {', '.join(roles) or 'hali belgilanmagan (administrator belgilaydi)'}.")
+        self.to_admins(f"Botga ulandi: {w['full_name']}")
+        return True
 
     def start_manual_report(self, chat_id):
         p = self.person(chat_id)

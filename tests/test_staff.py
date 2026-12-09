@@ -188,3 +188,22 @@ def test_diagnostics_page(env, monkeypatch, tmp_path):
     assert r.status_code == 200
     for text in ("INCOME", "OUTCOME", "MOVE", "Dental Market", "Misol: INCOME", "Kompozit plomba A2"):
         assert text in r.text, text
+
+
+def test_worker_links_by_telegram_id_or_username(env):
+    db, tg, bot = env
+    a = add_worker(db, "Dilnoza", 100000, 50000)
+    b = add_worker(db, "Sevinch", 100000, 50000)
+    db.run("UPDATE workers SET tg='5012345678' WHERE id=?", (a,))
+    db.run("UPDATE workers SET tg='@Sevinch_M' WHERE id=?", (b,))
+    bot.handle({"update_id": 1, "message": {"chat": {"id": 5012345678}, "text": "/start", "from": {"id": 5012345678}}})
+    assert "Dilnoza, siz Biodent botiga ulandingiz" in tg.last(5012345678)[1]
+    assert db.one("SELECT chat_id FROM people WHERE worker_id=?", (a,))["chat_id"] == 5012345678
+    bot.handle({"update_id": 2, "message": {"chat": {"id": 777}, "text": "/start", "from": {"id": 777, "username": "sevinch_m"}}})
+    assert db.one("SELECT chat_id FROM people WHERE worker_id=?", (b,))["chat_id"] == 777
+    # yana /start — ikkinchi people yozuvi yaratilmaydi
+    bot.handle({"update_id": 3, "message": {"chat": {"id": 777}, "text": "/start", "from": {"id": 777, "username": "sevinch_m"}}})
+    assert db.one("SELECT COUNT(*) n FROM people WHERE worker_id=?", (b,))["n"] == 1
+    # notanish odam
+    bot.handle({"update_id": 4, "message": {"chat": {"id": 999}, "text": "/start", "from": {"id": 999}}})
+    assert "maxsus havola" in tg.last(999)[1]
