@@ -105,3 +105,15 @@ def test_salary_web_flow(svc, monkeypatch):  # noqa: F811
     av = next(x for x in rows if x["kind"] == "avans")
     assert c.post(f"/maosh/ochirish/{av['id']}").json() == {"ok": True}
     assert c.get("/maosh/501/hisob").json()["avans_left"] == 0
+
+
+def test_doctors_default_today_and_since_last(svc, monkeypatch):
+    import salary_routes
+    c = _client(svc, monkeypatch)
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    monkeypatch.setattr(salary_routes, "today", lambda: date(2026, 11, 30))
+    d = c.get("/shifokorlar").text
+    assert 'value="2026-11-30"' in d and "Oxirgi maoshdan beri" in d
+    r = c.get("/shifokorlar?rejim=oxirgi")
+    assert r.status_code == 200 and "Berish kerak" in r.text and "hali berilmagan" in r.text
+    assert "data-pay=" in r.text

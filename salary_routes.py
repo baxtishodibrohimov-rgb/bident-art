@@ -52,9 +52,34 @@ def setup(app, templates, auth, service, get_period, period_context):
         if doc == NO_DOCTOR or doc not in service().doctor_names():
             raise HTTPException(404, "Shifokor topilmadi")
 
+    def since_last(db) -> list[dict]:
+        """Har bir shifokor: oxirgi maoshdan keyin bugungacha ishlagani va hozir berish kerak bo'lgan summa."""
+        t, out = today(), []
+        for doc, name in sorted(service().doctor_names().items(), key=lambda x: x[1].lower()):
+            if doc == NO_DOCTOR:
+                continue
+            rows = salary.payouts(db, doc)
+            pl = salary.plan(db, doc, t, earned)
+            if not rows and pl.earned <= 0:
+                continue
+            last = max((r["paid_on"] for r in rows if r["kind"] == "maosh"), default=None)
+            out.append({"id": doc, "name": name, "last": last, "plan": pl})
+        return out
+
     @router.get("/shifokorlar")
-    def doctors(request: Request, p: Period = Depends(get_period), ochiq: str = "", _=Depends(auth)):
+    def doctors(request: Request, p: Period = Depends(get_period), ochiq: str = "", rejim: str = "",
+                _=Depends(auth)):
         db = get_db()
+        if not any(k in request.query_params for k in ("oy", "dan", "gacha")):
+            p = Period(today(), today())   # standart: bugun
+        if rejim == "oxirgi":
+            items = since_last(db)
+            return templates.TemplateResponse(request, "doctors.html", {
+                "since": items, "since_total": sum(i["plan"].can for i in items if not i["plan"].paid_up),
+                "since_earned": sum(i["plan"].earned for i in items if not i["plan"].paid_up),
+                "start": salary.start_date(db, today()), "openings": salary.openings(db),
+                "staff": sorted(service().doctor_names().items(), key=lambda x: x[1].lower()),
+                "section": "shifokorlar", **period_context(p)})
         rep = service().month_report(p)
         start = salary.start_date(db, today())
         tracked = salary.clip(p, start)

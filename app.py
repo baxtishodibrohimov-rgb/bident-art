@@ -73,7 +73,9 @@ def period_context(p: Period) -> dict:
     today = date.today()
     this_month = Period.month(today.strftime("%Y-%m"))
     prev = date.fromordinal(this_month.start.toordinal() - 1)
-    return {"p": p, "oy": p.oy, "q": p.query, "presets": [
+    from datetime import datetime
+    from db import TZ
+    return {"p": p, "oy": p.oy, "q": p.query, "today_date": datetime.now(TZ).date(), "presets": [
         ("Bugun", Period(today, today)),
         ("Shu oy", this_month),
         ("O'tgan oy", Period.month(prev.strftime("%Y-%m"))),

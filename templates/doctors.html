@@ -2,8 +2,39 @@
 {% block title %}Shifokorlar — {{ p.label }}{% endblock %}
 {% block content %}
 <h1 class="sr-only">Shifokorlarga beriladigan summa · {{ p.label }}</h1>
-{% set action = "/shifokorlar" %}{% include "_period.html" %}
+<div class="controls" style="flex-wrap:wrap;gap:8px">
+  {% if since is not defined %}{% set action = "/shifokorlar" %}{% include "_period.html" %}{% endif %}
+  <a class="btn{{ ' primary' if since is not defined and p.start == p.end and p.start == today_date }}" href="/shifokorlar">Bugun</a>
+  <a class="btn{{ ' primary' if since is defined }}" href="/shifokorlar?rejim=oxirgi" title="Har bir shifokorga oxirgi maoshdan keyin qancha berish kerak">Oxirgi maoshdan beri</a>
+</div>
 {% macro money(v) %}{% if v < 0 %}<span class="neg" title="shifokor oldindan olgan">−{{ (-v)|pul }}</span>{% else %}<span style="color:var({{ '--warn' if v > 0 else '--good' }});font-weight:600">{{ v|pul }}</span>{% endif %}{% endmacro %}
+{% if since is defined %}
+<div class="tiles three">
+  <div class="tile"><div class="k">Oxirgi maoshdan beri ishlagan</div><div class="v num">{{ since_earned|pul }}<small>so'm</small></div></div>
+  <div class="tile {{ 'warn' if since_total > 0 else 'good' }}"><div class="k">Hozir berish kerak</div><div class="v num">{{ since_total|pul }}<small>so'm</small></div><div class="hint" style="color:var(--muted)">avanslar ushlangandan keyin</div></div>
+  <div class="tile"><div class="k">Bugun</div><div class="v num">{{ today_date.strftime('%d.%m.%Y') }}</div></div>
+</div>
+<section class="panel">
+  <div class="panel-h"><h2>Oxirgi maoshdan beri</h2><span class="muted" style="font-size:13px">har bir shifokor uchun: oxirgi maosh berilgan kunning ertasidan bugungacha</span></div>
+  <div class="scroll"><table>
+    <thead><tr><th>Shifokor</th><th>Oxirgi maosh</th><th>Davr</th><th class="r">Ishlagan</th><th class="r">Avans ushlanadi</th><th class="r">Berish kerak</th><th></th></tr></thead>
+    <tbody>
+    {% for i in since %}{% set pl = i.plan %}
+      <tr>
+        <td style="font-weight:600">{{ i.name }}</td>
+        <td class="num">{% if i.last %}{{ i.last[8:10] }}.{{ i.last[5:7] }}.{{ i.last[:4] }}{% else %}<span class="muted">hali berilmagan</span>{% endif %}</td>
+        <td class="num">{% if pl.paid_up %}<span class="muted">bugungacha berilgan</span>{% else %}{{ pl.start.strftime('%d.%m.%Y') }} – {{ pl.end.strftime('%d.%m.%Y') }}{% endif %}</td>
+        <td class="r">{{ pl.earned|pul }}{% if pl.opening %}<br><span class="muted" style="font-size:12px">qoldiq bilan {{ pl.opening|pul }}</span>{% endif %}</td>
+        <td class="r">{% if pl.avans %}<span style="color:var(--warn);font-weight:600">{{ pl.avans|pul }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td class="r">{{ money(pl.can) }}</td>
+        <td class="r"><button type="button" class="btn primary" data-pay="{{ i.id }}" style="padding:5px 10px;white-space:nowrap">Maosh berish</button></td>
+      </tr>
+    {% else %}<tr><td colspan="7" class="muted">Shifokorlar topilmadi.</td></tr>{% endfor %}
+    </tbody>
+    <tfoot><tr><td colspan="3">Jami</td><td class="r">{{ since_earned|pul }}</td><td></td><td class="r">{{ money(since_total) }}</td><td></td></tr></tfoot>
+  </table></div>
+</section>
+{% else %}
 {% if p.start < start %}<p class="demo-note" style="margin:0"><span><b>Maosh hisobi {{ start.strftime('%d.%m.%Y') }} dan boshlangan.</b> Undan oldingi maosh eski usulda berilgan deb hisoblanadi, shuning uchun «Berilmagan» ustuniga faqat shu sanadan keyingi summa kiradi.</span></p>{% endif %}
 <div class="tiles three">
   <div class="tile"><div class="k">Jami maosh</div><div class="v num">{{ rep.salary|pul }}<small>so'm</small></div></div>
@@ -50,11 +81,13 @@
   </table></div>
 </section>
 
+{% endif %}
+
 <details class="panel" style="padding:12px 16px">
   <summary><b>Maosh hisobi qachondan boshlanadi</b> · <span class="num">{{ start.strftime('%d.%m.%Y') }}</span></summary>
   <p class="note" style="margin:8px 0">Shu sanadan oldingi maosh eski usulda berilgan deb hisoblanadi. O'sha sanagacha biror shifokorga berilmay qolgan pul bo'lsa, uni boshlang'ich qoldiq qilib yozing — u birinchi maoshga qo'shiladi.</p>
   <form method="post" action="/maosh/boshlanish" style="display:grid;gap:8px;max-width:520px">
-    <input type="hidden" name="qaytish" value="/shifokorlar?{{ q }}">
+    <input type="hidden" name="qaytish" value="/shifokorlar?{{ 'rejim=oxirgi' if since is defined else q }}">
     <label>Boshlanish sanasi <input class="btn" type="date" name="boshlanish" value="{{ start }}" required></label>
     {% for doc, name in staff %}<div class="drow"><span>{{ name }}</span><span></span><input class="btn num" type="number" min="0" step="1000" name="qoldiq_{{ doc }}" value="{{ openings.get(doc, '') }}" placeholder="0" aria-label="{{ name }} boshlang'ich qoldig'i"></div>{% endfor %}
     <div class="modal-f" style="margin:0"><button type="submit" class="btn">Saqlash</button></div>

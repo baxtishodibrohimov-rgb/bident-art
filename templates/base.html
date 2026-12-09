@@ -22,7 +22,7 @@
                                  ("shifokorlar", "/shifokorlar", "Shifokorlar"),
                                  ("sklad", "/sklad", "Sklad"), ("xodimlar", "/xodimlar", "Hamshiralar"), ("audit", "/audit", "Audit"),
                                  ("bot", "/bot", "Telegram bot"), ("qanday", "/qanday-ishlaydi", "Qanday ishlaydi")] %}
-        <a href="{{ href }}{% if q is defined and key in ('bosh', 'shifokorlar', 'xodimlar') %}?{{ q }}{% endif %}" {% if sec == key %}aria-current="page"{% endif %}>{{ name }}</a>
+        <a href="{{ href }}{% if q is defined and key in ('bosh', 'xodimlar') %}?{{ q }}{% endif %}" {% if sec == key %}aria-current="page"{% endif %}>{{ name }}</a>
       {% endfor %}
     </nav>
     <form method="post" action="/logout" class="inline"><button class="logout" type="submit">Chiqish</button></form>
