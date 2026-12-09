@@ -3,7 +3,7 @@
 {% block content %}
 <h1 class="sr-only">Telegram bot</h1>
 {% include "_bot_nav.html" %}
-{% if not bot %}<div class="warnbox">Telegram bot ulanmagan: Railway Variables'ga <b>TELEGRAM_BOT_TOKEN</b> qo'shing. Pastda bot qanday gaplashishi namunasi.</div>
+{% if not bot %}<div class="warnbox">Telegram bot ulanmagan: serverda <code>bash deploy/sozla.sh</code> bilan <b>TELEGRAM_BOT_TOKEN</b> kiriting. Pastda bot qanday gaplashishi namunasi.</div>
 {% elif bot.last_error %}<div class="warnbox">Bot xatosi: {{ bot.last_error }}</div>
 {% else %}<div class="flash">Bot ishlayapti: <b>@{{ bot.username }}</b> · sklad so'rovi {{ ask_time }}, davomat {{ att_time }}</div>{% endif %}
 <div class="controls">{% for k in chats %}<a class="chip {{ 'on' if k == tab }}" href="/bot?chat={{ k|urlencode }}">{{ k }}</a>{% endfor %}</div>
