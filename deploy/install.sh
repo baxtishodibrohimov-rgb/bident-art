@@ -42,7 +42,7 @@ echo "30 3 * * * hisobot $APP/deploy/backup.sh" > /etc/cron.d/cliniccards-hisobo
 
 if grep -q '^CLINICCARDS_TOKEN=.\+' "$APP/.env"; then
     systemctl restart cliniccards-hisobot
-    sleep 3
+    for i in $(seq 1 20); do curl -fs http://127.0.0.1:8095/health >/dev/null && break; sleep 1; done
     systemctl --no-pager --lines=5 status cliniccards-hisobot || true
     curl -fsS http://127.0.0.1:8095/health && echo
 else
