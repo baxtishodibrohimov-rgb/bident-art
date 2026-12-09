@@ -55,7 +55,7 @@ echo
 read -rp "Dasturni hozir ishga tushiraymi? Railway'dagi xizmat o'chirilgan bo'lishi kerak (ha/yo'q): " yn
 if [ "$yn" = "ha" ]; then
     systemctl restart cliniccards-hisobot; sleep 4
-    systemctl is-active cliniccards-hisobot
+    systemctl is-active cliniccards-hisobot || true
     curl -fsS http://127.0.0.1:8095/health && echo && echo ">>> Ishlayapti: https://hisobot.tishduxtir.com" \
       || journalctl -u cliniccards-hisobot -n 30 --no-pager
 fi
