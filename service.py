@@ -15,7 +15,7 @@ from client import CliniccardsClient, CliniccardsError
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
-from report import (DONE_STATUSES, NO_DOCTOR, MonthReport, Period, as_period, build_debts, build_report,
+from report import (apply_moves, DONE_STATUSES, NO_DOCTOR, MonthReport, Period, as_period, build_debts, build_report,
                     dedupe_items, money, month_ranges, patient_name)
 
 DEFAULT_START = "2015-01-01"
@@ -128,6 +128,7 @@ class Service:
         self.cache_ttl = cache_ttl
         self._cache: dict[str, tuple[float, object]] = {}
         self._lock = threading.Lock()
+        self.moves_fn = None   # () -> [{patient_id, paid_at, amount, payment_id, doctor_id}] — qo'lda o'tkazilgan to'lovlar
 
     # --- kesh ----------------------------------------------------------
     def _cached(self, key: str, fn):
@@ -161,7 +162,21 @@ class Service:
             return out
 
         with self._lock:
-            return self._cached(f"items:{start}:{end}", fetch)
+            raw = self._cached(f"items:{start}:{end}", fetch)
+        return apply_moves(raw, self.moves()) if self.moves_fn else raw
+
+    def moves(self) -> list[dict]:
+        return [dict(m) for m in self.moves_fn()] if self.moves_fn else []
+
+    def treating_doctors(self) -> dict[str, str]:
+        """Ish bajargan shifokorlar (xodimlar ro'yxatidagi boshqalar emas): {id: ism}."""
+        names = self.doctor_names()
+        found: dict[str, str] = {}
+        for it in self.items():
+            i = str(it.get("done_by_doctor_id") or NO_DOCTOR)
+            if i != NO_DOCTOR and i not in found:
+                found[i] = names.get(i) or it.get("done_by") or f"#{i}"
+        return dict(sorted(found.items(), key=lambda x: x[1].lower()))
 
     def patient_names(self, ids) -> dict[str, str]:
         names: dict[str, str] = self._cache.setdefault("patients", (float("inf"), {}))[1]
@@ -184,7 +199,8 @@ class Service:
     def done_items(self, period) -> list[dict]:
         """Shu davrda bajarilgan ishlar (`marked_done_date` bo'yicha)."""
         p = as_period(period)
-        return [it for it in dedupe_items(self.items(p.end)) if p.contains(it.get("marked_done_date"))]
+        return [it for it in dedupe_items(self.items(p.end))
+                if not it.get("_moved") and p.contains(it.get("marked_done_date"))]
 
     def summary(self, period) -> "Summary":
         p = as_period(period)
@@ -351,8 +367,13 @@ class Service:
 
     def kassa_detail(self, period):
         pays = self.payments(period)
+        moved = set()
+        for m in self.moves():
+            moved.add((str(m["patient_id"]), str(m["paid_at"]), str(m["amount"])))
+            if m.get("payment_id"):
+                moved.add(str(m["payment_id"]))
         return details.kassa(pays, self.patient_names(p.get("patient_id") for p in pays),
-                             self.payment_doctors(period), self.doctor_names())
+                             self.payment_doctors(period), self.doctor_names(), moved)
 
     def doctor_names(self) -> dict[str, str]:
         from report import staff_name

@@ -173,6 +173,40 @@ def dedupe_items(items: list[dict]) -> list[dict]:
     return list(seen.values())
 
 
+def pay_key(patient_id, when, amount) -> tuple:
+    """To'lov kaliti (payment_id bo'lmasa): bemor, vaqt (daqiqagacha), summa."""
+    return (str(patient_id or ""), str(when or "")[:16], format(money(amount).normalize(), "f"))
+
+
+def apply_moves(items: list[dict], moves: list[dict]) -> list[dict]:
+    """Qo'lda o'tkazilgan to'lovlarni boshqa shifokorga yozadi.
+
+    Ishning o'zi (narxi, to'langani, sanasi) asl shifokorda qoladi; o'tkazilgan to'lovlar alohida
+    «nusxa» ishga ko'chadi (narxi 0, `_moved`), shuning uchun kassa, maosh va tafsilotlar bir xil hisoblanadi."""
+    if not moves:
+        return items
+    by_id = {str(m["payment_id"]): str(m["doctor_id"]) for m in moves if m.get("payment_id")}
+    by_key = {(str(m["patient_id"]), str(m["paid_at"]), str(m["amount"])): str(m["doctor_id"]) for m in moves}
+    out = []
+    for it in items:
+        own = str(it.get("done_by_doctor_id") or NO_DOCTOR)
+        split: dict[str, list] = {}
+        for pay in it.get("payments") or []:
+            pid = str(pay.get("payment_id") or "")
+            doc = (by_id.get(pid) if pid else None) or by_key.get(pay_key(it.get("patient_id"), pay.get("date"), pay.get("amount")))
+            split.setdefault(doc if doc and doc != own else own, []).append(pay)
+        if set(split) <= {own}:
+            out.append(it)
+            continue
+        out.append({**it, "payments": split.get(own, [])})
+        for doc, pays in split.items():
+            if doc != own:
+                out.append({**it, "plan_item_id": f"{it.get('plan_item_id')}~{doc}", "done_by_doctor_id": doc,
+                            "done_by": None, "payments": pays, "price_with_discount": 0, "paid": 0,
+                            "_moved": True, "_from_doctor": own})
+    return out
+
+
 def build_report(items: list[dict], period, staff: list[dict],
                  percents: dict[str, float], patients: dict[str, str],
                  default_percent: float = 0) -> MonthReport:

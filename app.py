@@ -108,6 +108,8 @@ def service() -> Service:
     global _service
     if _service is None:
         _service = make_service()
+    if _service.moves_fn is None:
+        _service.moves_fn = lambda: sklad_routes.get_db().q("SELECT * FROM payment_moves")
     return _service
 
 
@@ -228,8 +230,30 @@ def done_work(request: Request, p: Period = Depends(get_period), _=Depends(auth)
 def kassa(request: Request, p: Period = Depends(get_period), _=Depends(auth)):
     groups = service().kassa_detail(p)
     return templates.TemplateResponse(request, "detail_kassa.html", {
-        "groups": groups, "total": sum((g.total for g in groups), Decimal(0)),
+        "groups": groups, "treating": service().treating_doctors(), "total": sum((g.total for g in groups), Decimal(0)),
         "currencies": len({g.extra for g in groups if g.extra}), **nav("bosh"), **period_context(p)})
+
+
+@app.post("/kassa/shifokor")
+def move_payment(patient_id: str = Form(...), at: str = Form(...), amount: str = Form(...), pay_id: str = Form(""),
+                 doctor_id: str = Form(""), back: str = Form("/kassa"), _=Depends(auth)):
+    """Eski xato: to'lovni boshqa shifokorga o'tkazish (doctor_id bo'sh — asl shifokorga qaytarish)."""
+    from db import now
+    db = sklad_routes.get_db()
+    key = (patient_id.strip(), at.strip()[:16], amount.strip())
+    if not all(key):
+        raise HTTPException(400, "To'lov ma'lumoti to'liq emas")
+    if doctor_id:
+        if doctor_id not in service().treating_doctors():
+            raise HTTPException(400, "Shifokor topilmadi")
+        db.run("INSERT INTO payment_moves(patient_id, paid_at, amount, payment_id, doctor_id, created_at) "
+               "VALUES(?,?,?,?,?,?) ON CONFLICT(patient_id, paid_at, amount) DO UPDATE SET "
+               "doctor_id=excluded.doctor_id, payment_id=excluded.payment_id, created_at=excluded.created_at",
+               (*key, pay_id.strip(), doctor_id, now()))
+    else:
+        db.run("DELETE FROM payment_moves WHERE patient_id=? AND paid_at=? AND amount=?", key)
+    safe = back if back.startswith("/") and not back.startswith("//") else "/kassa"
+    return RedirectResponse(safe, status_code=303)
 
 
 @app.get("/klinika")

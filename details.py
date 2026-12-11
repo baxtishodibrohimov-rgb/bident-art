@@ -7,7 +7,7 @@ from decimal import Decimal
 
 from finance import AUDIT_LABELS, member_info, spending_name
 from material_payments import payment_day, payment_id
-from report import NO_DOCTOR, dedupe_items, money, staff_name
+from report import pay_key, NO_DOCTOR, dedupe_items, money, staff_name
 
 APOSTROPHES = str.maketrans("‘’ʻʼ", "''''")
 
@@ -66,13 +66,10 @@ def done_work(items: list[dict], staff: list[dict], patients: dict[str, str]) ->
     return _sorted(groups)
 
 
-def pay_key(patient_id, when, amount) -> tuple:
-    """To'lovni ish bilan solishtirish kaliti (payment_id bo'lmasa): bemor, vaqt (daqiqagacha), summa."""
-    return (str(patient_id or ""), str(when or "")[:16], str(money(amount).normalize()))
 
 
 def kassa(payments: list[dict], patients: dict[str, str], doctors_by_payment: dict | None = None,
-          doctor_names: dict[str, str] | None = None) -> list[Group]:
+          doctor_names: dict[str, str] | None = None, moved: set | None = None) -> list[Group]:
     """Kassaga tushgan to'lovlar: kassa bo'yicha, har bir to'lov bilan (qaysi shifokor ishi uchun ham)."""
     groups: dict[str, Group] = {}
     doctors_by_payment, doctor_names = doctors_by_payment or {}, doctor_names or {}
@@ -92,6 +89,10 @@ def kassa(payments: list[dict], patients: dict[str, str], doctors_by_payment: di
         row = groups[key].rows[-1]
         row["doctor_id"] = doc or ""
         row["doctor"] = ("belgilanmagan" if doc == NO_DOCTOR else doctor_names.get(doc, f"#{doc}")) if doc else ""
+        row["pay_id"] = str(p.get("payment_id") or "")
+        row["patient_id"], row["at"], row["amt"] = pay_key(pid, p.get("date"), p.get("amount"))
+        row["moved"] = bool(moved) and ((row["patient_id"], row["at"], row["amt"]) in moved
+                                        or (row["pay_id"] and row["pay_id"] in moved))
     for g in groups.values():
         g.rows.sort(key=lambda r: r["date"])
     return _sorted(groups)

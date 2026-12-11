@@ -23,7 +23,7 @@
         <th><button type="button" class="sorth" data-sort="doctor">Shifokor</button></th><th>Kim qabul qildi</th><th class="r"><button type="button" class="sorth" data-sort="amount">Summa</button></th></tr></thead>
       <tbody>{% for r in g.rows %}<tr data-date="{{ r.date }}" data-patient="{{ r.patient|lower }}" data-doc="{{ r.doctor_id or '-' }}" data-doctor="{{ r.doctor|lower }}" data-amount="{{ r.amount }}">
         <td class="num">{{ r.date }}</td><td>{{ r.patient }}</td>
-        <td>{% if r.doctor_id == "0" %}<span style="color:var(--warn)">belgilanmagan</span>{% elif r.doctor_id %}<a class="rowlink" href="/shifokorlar?{{ q }}&ochiq={{ r.doctor_id }}#d-{{ r.doctor_id }}">{{ r.doctor }}</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td>{% if r.doctor_id %}<button type="button" class="rowlink" data-move data-pid="{{ r.patient_id }}" data-at="{{ r.at }}" data-amt="{{ r.amt }}" data-payid="{{ r.pay_id }}" data-cur="{{ r.doctor_id }}" data-moved="{{ 1 if r.moved else '' }}" data-info="{{ r.date }} · {{ r.patient }} · {{ r.amount|pul }}" title="Shifokorni o'zgartirish">{% if r.doctor_id == "0" %}<span style="color:var(--warn)">belgilanmagan</span>{% else %}{{ r.doctor }}{% endif %} ✎</button>{% if r.moved %} <span class="pill warn" title="Qo'lda boshqa shifokorga o'tkazilgan">o'tkazilgan</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
         <td>{{ r.who }}</td><td class="r">{{ r.amount|pul }}</td></tr>{% endfor %}</tbody>
       <tfoot><tr><td colspan="4">Jami</td><td class="r gsum">{{ g.total|pul }}</td></tr></tfoot>
     </table></div>
@@ -31,7 +31,37 @@
 {% else %}<div class="panel-h"><span class="muted">Bu davrda to'lov yo'q.</span></div>{% endfor %}
 </section>
 {% if groups %}<p class="muted num" style="margin:0;text-align:right">Jami: <b>{{ total|pul }} so'm</b>{% if currencies > 1 %} · <span class="warn">kassalar turli valyutada, oddiy qo'shib hisoblangan</span>{% endif %}</p>{% endif %}
+<div class="modal" id="moveModal" hidden role="dialog" aria-modal="true" aria-labelledby="mv-title">
+  <form class="modal-box narrow" method="post" action="/kassa/shifokor" style="max-width:440px">
+    <div class="modal-h"><h2 id="mv-title">Shifokorni o'zgartirish</h2><button type="button" class="btn icon" data-mvclose aria-label="Yopish">×</button></div>
+    <p class="muted" id="mvInfo" style="margin:0"></p>
+    <p class="note" style="margin:0">Faqat eski xatolar uchun: akt boshqa shifokor nomiga ochilgan, ishni esa boshqasi qilgan. Shu to'lov tanlangan shifokor maoshiga o'tadi.</p>
+    <input type="hidden" name="patient_id"><input type="hidden" name="at"><input type="hidden" name="amount"><input type="hidden" name="pay_id">
+    <input type="hidden" name="back" value="/kassa?{{ q }}">
+    <div style="display:grid;gap:6px">{% for id, name in treating.items() %}
+      <label class="role"><input type="radio" name="doctor_id" value="{{ id }}" required> {{ name }} <span class="muted" data-curmark hidden>(hozirgi)</span></label>{% endfor %}
+    </div>
+    <div class="modal-f" style="justify-content:space-between">
+      <button type="submit" class="btn" id="mvReset" formnovalidate name="doctor_id" value="" hidden>Asl shifokorga qaytarish</button>
+      <span><button type="button" class="btn" data-mvclose>Bekor qilish</button> <button type="submit" class="btn primary">Saqlash</button></span>
+    </div>
+  </form>
+</div>
 <script>
+(() => {
+  const m = document.getElementById("moveModal"), f = m.querySelector("form");
+  document.querySelectorAll("[data-move]").forEach(b => b.addEventListener("click", () => {
+    const d = b.dataset;
+    f.patient_id.value = d.pid; f.at.value = d.at; f.amount.value = d.amt; f.pay_id.value = d.payid;
+    document.getElementById("mvInfo").textContent = d.info;
+    f.querySelectorAll("input[type=radio]").forEach(r => { r.checked = false; r.disabled = r.value === d.cur;
+      r.parentElement.querySelector("[data-curmark]").hidden = r.value !== d.cur; });
+    document.getElementById("mvReset").hidden = !d.moved;
+    m.hidden = false;
+  }));
+  m.querySelectorAll("[data-mvclose]").forEach(b => b.addEventListener("click", () => { m.hidden = true; }));
+  m.addEventListener("click", e => { if (e.target === m) m.hidden = true; });
+})();
 (() => {
   const f = document.getElementById("kFilter"); if (!f) return;
   const $ = id => document.getElementById(id);

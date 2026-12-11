@@ -136,6 +136,15 @@ CREATE TABLE IF NOT EXISTS doctor_opening (  -- hisob boshlanishigacha berilmay 
 );
 CREATE TABLE IF NOT EXISTS bot_state (chat_id INTEGER PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS payment_moves (   -- eski xatolar: to'lov boshqa shifokorga o'tkazilgan
+    patient_id TEXT NOT NULL,
+    paid_at TEXT NOT NULL,       -- to'lov vaqti, daqiqagacha (YYYY-MM-DD HH:MM)
+    amount TEXT NOT NULL,
+    payment_id TEXT DEFAULT '',
+    doctor_id TEXT NOT NULL,     -- pul shu shifokorga yoziladi
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (patient_id, paid_at, amount)
+);
 """
 
 

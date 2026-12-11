@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from client import CliniccardsClient, CliniccardsError, RateLimiter  # noqa: E402
-from report import build_report, month_ranges, parse_month  # noqa: E402
+from report import Period, build_report, month_ranges, parse_month  # noqa: E402
 from service import Percents, Service  # noqa: E402
 from datetime import date  # noqa: E402
 
@@ -656,3 +656,31 @@ def test_home_default_today_and_month_button(svc, monkeypatch):
     assert f'value="{t.isoformat()}"' in d
     assert f'href="/?oy={t:%Y-%m}"' in d and MONTH_NAMES[t.month - 1].capitalize() in d
     assert c.get(f"/?oy={t:%Y-%m}").status_code == 200
+
+
+def test_move_payment_to_other_doctor(svc, monkeypatch):
+    c = _client(svc, monkeypatch)
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    before = svc.month_report("2026-11")
+    assert before.doctor("501").total == Decimal("500000") and before.doctor("502").total == Decimal("1000000")
+    done_before = len(svc.done_items(Period.month("2026-11")))
+    page = c.get("/kassa?oy=2026-11").text
+    assert 'data-move' in page and 'data-at="2026-11-03 10:00"' in page and "Aliyev Bobur" in page
+    # Madinaning noyabrdagi 500 000 lik to'lovi aslida Boburniki
+    r = c.post("/kassa/shifokor", data={"patient_id": "900", "at": "2026-11-03 10:00", "amount": "500000",
+                                        "pay_id": "", "doctor_id": "502", "back": "/kassa?oy=2026-11"},
+               follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/kassa?oy=2026-11"
+    after = svc.month_report("2026-11")
+    assert after.doctor("501") is None
+    assert after.doctor("502").total == Decimal("1500000") and after.doctor("502").salary == Decimal("375000")
+    assert after.total == before.total                                  # kassa jami o'zgarmaydi
+    assert len(svc.done_items(Period.month("2026-11"))) == done_before  # bajarilgan ishlar ikkilanmaydi
+    assert any(x["amount"] == Decimal("500000") for x in svc.doctor_lines("502", Period.month("2026-11")))
+    assert "o'tkazilgan" in c.get("/kassa?oy=2026-11").text
+    # noma'lum shifokorga o'tkazib bo'lmaydi
+    assert c.post("/kassa/shifokor", data={"patient_id": "900", "at": "2026-11-03 10:00", "amount": "500000",
+                                           "doctor_id": "999"}).status_code == 400
+    # asl shifokorga qaytarish
+    c.post("/kassa/shifokor", data={"patient_id": "900", "at": "2026-11-03 10:00", "amount": "500000", "doctor_id": ""})
+    assert svc.month_report("2026-11").doctor("501").total == Decimal("500000")
