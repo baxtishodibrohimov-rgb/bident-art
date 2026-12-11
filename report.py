@@ -117,6 +117,7 @@ class Row:
     month_paid: Decimal
     payment_dates: list[str]
     share: Decimal = Decimal(0)
+    payments: list[tuple[str, Decimal]] = field(default_factory=list)   # (sana, summa) — shu davrdagi har bir to'lov
 
 
 @dataclass
@@ -242,6 +243,7 @@ def build_report(items: list[dict], period, staff: list[dict],
             paid_total=money(it.get("paid")),
             month_paid=month_paid,
             payment_dates=sorted(str(p.get("date"))[:10] for p in month_payments),
+            payments=sorted((str(p.get("date"))[:10], money(p.get("amount"))) for p in month_payments),
         )
         row.share = (row.month_paid * d.percent / 100).quantize(Decimal("0.01"), ROUND_HALF_UP)
         d.rows.append(row)

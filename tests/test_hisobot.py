@@ -711,3 +711,15 @@ def test_excel_prints_landscape_one_page_wide(svc):
         assert ws.page_setup.orientation == "landscape" and ws.page_setup.fitToWidth == 1
         assert ws.page_setup.fitToHeight == 0 and ws.sheet_properties.pageSetUpPr.fitToPage
     assert wb.worksheets[1].print_title_rows == "$3:$3"
+
+
+def test_doctor_excel_one_row_per_payment(svc):
+    import io
+    from openpyxl import load_workbook
+    from excel import report_xlsx
+    wb = load_workbook(io.BytesIO(report_xlsx(svc.month_report("2026-11"), "502")))
+    ws = wb.worksheets[0]
+    assert [c.value for c in ws[3]] == ["№", "Bemor", "To'lov sanasi", "To'langan", "Shifokor ulushi (30%)"] \
+        or [c.value for c in ws[3]][:4] == ["№", "Bemor", "To'lov sanasi", "To'langan"]
+    assert [c.value for c in ws[4]][1:4] == ["Rasulova Dilnoza", "05.11.2026", 1000000]
+    assert ws[5][1].value == "JAMI" and ws[5][3].value == 1000000

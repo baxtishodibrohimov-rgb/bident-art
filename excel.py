@@ -20,7 +20,7 @@ MONEY = '#,##0.00'
 def _header(ws, cols):
     ws.append(cols)
     for c in ws[ws.max_row]:
-        c.font, c.fill, c.alignment = HEAD, FILL, Alignment(horizontal="center", wrap_text=True)
+        c.font, c.fill, c.alignment = HEAD, FILL, Alignment(horizontal="center", vertical="center", wrap_text=True)
 
 
 def fit_for_print(wb) -> None:
@@ -46,24 +46,38 @@ def _widths(ws, widths):
 
 
 def _doctor_sheet(wb, d: DoctorReport, oy: str):
+    """Shifokor varag'i: har bir to'lov alohida qatorda, katta shrift bilan (chop etish uchun)."""
+    from openpyxl.styles import Border, Side
     title = re.sub(r"[\[\]:*?/\\]", "-", d.name)[:28] or d.doctor_id
     ws = wb.create_sheet(title)
-    ws.append([f"{d.name} — {oy}: shu davrda tushgan pul bo'yicha hisobot"])
-    ws["A1"].font = Font(bold=True, size=13)
+    big, bold = Font(size=14), Font(size=14, bold=True)
+    line = Side(style="thin", color="999999")
+    box = Border(left=line, right=line, top=line, bottom=line)
+    ws.append([f"{d.name} — {oy}"])
+    ws["A1"].font = Font(bold=True, size=16)
     ws.append([])
-    _header(ws, ["Bemor", "Ish", "Ish sanasi", "Narx", "Jami to'langan",
-                 "Tushgan", "To'lov sanalari", f"Ulush ({d.percent}%)"])
-    for r in d.rows:
-        ws.append([r.patient, r.work, r.done_date, float(r.price), float(r.paid_total),
-                   float(r.month_paid), ", ".join(r.payment_dates), float(r.share)])
-    ws.append(["JAMI", "", "", "", "", float(d.total), "", float(d.salary)])
-    for c in ws[ws.max_row]:
-        c.font = Font(bold=True)
-    for row in ws.iter_rows(min_row=4, min_col=4, max_col=8):
+    _header(ws, ["№", "Bemor", "To'lov sanasi", "To'langan", f"Shifokor ulushi ({d.percent:g}%)"])
+    for c in ws[3]:
+        c.font = Font(bold=True, size=14, color="FFFFFF")
+    pays = sorted(((day, r.patient, amount) for r in d.rows for day, amount in r.payments),
+                  key=lambda x: (x[0], x[1].lower()))
+    total = share_total = Decimal(0)
+    for i, (day, patient, amount) in enumerate(pays, 1):
+        share = (amount * d.percent / 100).quantize(Decimal("0.01"), ROUND_HALF_UP)
+        total, share_total = total + amount, share_total + share
+        ws.append([i, patient, f"{day[8:10]}.{day[5:7]}.{day[:4]}", float(amount), float(share)])
+    ws.append(["", "JAMI", "", float(total), float(share_total)])
+    last = ws.max_row
+    for row in ws.iter_rows(min_row=4, max_row=last):
         for c in row:
-            if isinstance(c.value, float):
-                c.number_format = MONEY
-    _widths(ws, [28, 34, 12, 14, 14, 14, 22, 14])
+            c.font = bold if c.row == last else big
+            c.border = box
+            if c.column in (4, 5):
+                c.number_format = "#,##0"
+            elif c.column in (1, 3):
+                c.alignment = Alignment(horizontal="center")
+        ws.row_dimensions[row[0].row].height = 24
+    _widths(ws, [6, 44, 18, 20, 24])
     ws.freeze_panes = "A4"
 
 
