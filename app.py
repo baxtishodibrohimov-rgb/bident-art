@@ -356,9 +356,12 @@ def profit(request: Request, p: Period = Depends(get_period), _=Depends(auth)):
 def excel(p: Period = Depends(get_period), shifokor: str | None = None, _=Depends(auth)):
     rep = service().month_report(p, with_kassa=shifokor is None)
     data = report_xlsx(rep, shifokor)
-    name = f"maosh_{p.key}" + (f"_{shifokor}" if shifokor else "") + ".xlsx"
+    doc = rep.doctor(shifokor) if shifokor else None
+    label = re.sub(r"[^\w.\-]+", "_", doc.name if doc else (shifokor or ""), flags=re.UNICODE).strip("_")
+    name = f"maosh_{p.key}" + (f"_{label}" if label else "") + ".xlsx"
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+                    headers={"Content-Disposition": f'attachment; filename="maosh_{p.key}.xlsx"; '
+                                                    f"filename*=UTF-8''{quote(name)}"})
 
 
 @app.get("/qarzdorlar")

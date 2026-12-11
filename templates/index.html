@@ -6,6 +6,8 @@
   {% set action = "/" %}{% include "_period.html" %}
   <a class="btn{{ ' primary' if p.start == p.end and p.start == today_date }}" href="/">Bugun</a>
   <a class="btn{{ ' primary' if p.is_month and p.oy == this_month[0] }}" href="/?oy={{ this_month[0] }}" title="Shu oyning 1-sanasidan oxirigacha">{{ this_month[1] }}</a>
+  <a class="btn" href="/excel?{{ q }}" title="Shu davr bo'yicha barcha shifokorlar maoshi">⬇ Excel</a>
+  <a class="btn" href="/kassa?{{ q }}" title="Kassada shifokorni tanlab, faqat uning Excelini olish">Shifokor bo'yicha →</a>
 </div>
 <div class="kpis">
   <a class="kpi" href="/ishlar?{{ q }}"><span class="k">Bajarilgan ishlar</span>

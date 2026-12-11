@@ -11,6 +11,7 @@
     <option value="0">Shifokor belgilanmagan</option><option value="-">Ishga bog'lanmagan</option></select>
   <input class="btn num" id="kmin" type="number" min="0" step="1000" placeholder="Summa dan" aria-label="Summa dan" style="width:130px">
   <input class="btn num" id="kmax" type="number" min="0" step="1000" placeholder="Summa gacha" aria-label="Summa gacha" style="width:130px">
+  <a class="btn primary" id="kexcel" href="/excel?{{ q }}" data-base="/excel?{{ q }}" title="Shu davr bo'yicha maosh hisobi (Excel)">⬇ Excel</a>
   <button type="button" class="btn" id="kclear" hidden>Tozalash</button><span class="muted" id="kcount" hidden></span>
 </form>
 {% endif %}
@@ -84,6 +85,9 @@
       shown += n; g.hidden = n === 0;
       g.querySelector(".gcount").textContent = n; g.querySelectorAll(".gsum").forEach(x => x.textContent = pul(s));
     });
+    const xb = $("kexcel"), named = doc && doc !== "-";
+    xb.href = xb.dataset.base + (named ? "&shifokor=" + encodeURIComponent(doc) : "");
+    xb.textContent = "⬇ Excel" + (named ? " — " + $("kdoc").selectedOptions[0].textContent.trim() : " — barcha shifokorlar");
     const active = q || doc || $("kmin").value !== "" || $("kmax").value !== "";
     $("kclear").hidden = !active; $("kcount").hidden = !active; $("kcount").textContent = `${shown} / ${all} ta to'lov`;
     document.querySelectorAll("[data-sort]").forEach(b => { b.textContent = b.textContent.replace(/ [▲▼]$/, "") + (b.dataset.sort === sort ? (dir > 0 ? " ▲" : " ▼") : ""); });

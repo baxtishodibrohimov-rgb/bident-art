@@ -684,3 +684,19 @@ def test_move_payment_to_other_doctor(svc, monkeypatch):
     # asl shifokorga qaytarish
     c.post("/kassa/shifokor", data={"patient_id": "900", "at": "2026-11-03 10:00", "amount": "500000", "doctor_id": ""})
     assert svc.month_report("2026-11").doctor("501").total == Decimal("500000")
+
+
+def test_excel_from_kassa_and_home(svc, monkeypatch):
+    c = _client(svc, monkeypatch)
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    assert 'id="kexcel" href="/excel?oy=2026-11"' in c.get("/kassa?oy=2026-11").text
+    assert 'href="/excel?' in c.get("/").text
+    r = c.get("/excel?oy=2026-11&shifokor=502")
+    assert r.content[:2] == b"PK" and "Aliyev_Bobur" in r.headers["content-disposition"]
+    # o'tkazilgan to'lov shifokor Excel'iga ham kiradi
+    c.post("/kassa/shifokor", data={"patient_id": "900", "at": "2026-11-03 10:00", "amount": "500000", "doctor_id": "502"})
+    from openpyxl import load_workbook
+    import io
+    wb = load_workbook(io.BytesIO(c.get("/excel?oy=2026-11&shifokor=502").content))
+    cells = [v for ws in wb for row in ws.iter_rows(values_only=True) for v in row]
+    assert 500000 in cells or 500000.0 in cells
