@@ -23,6 +23,23 @@ def _header(ws, cols):
         c.font, c.fill, c.alignment = HEAD, FILL, Alignment(horizontal="center", wrap_text=True)
 
 
+def fit_for_print(wb) -> None:
+    """Chop etish: A4, albom (yotiq), barcha ustunlar bitta varaq kengligiga sig'adi; sarlavha har varaqda takrorlanadi."""
+    for ws in wb.worksheets:
+        ws.page_setup.orientation = "landscape"
+        ws.page_setup.paperSize = ws.PAPERSIZE_A4
+        ws.page_setup.fitToWidth = 1
+        ws.page_setup.fitToHeight = 0
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.print_options.horizontalCentered = True
+        ws.page_margins.left = ws.page_margins.right = 0.4
+        ws.page_margins.top = ws.page_margins.bottom = 0.5
+        header = next((r for r in range(1, min(ws.max_row, 6) + 1)
+                       if ws.cell(r, 1).fill is not None and ws.cell(r, 1).fill.fgColor.rgb not in (None, "00000000")), None)
+        if header:
+            ws.print_title_rows = f"{header}:{header}"
+
+
 def _widths(ws, widths):
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
@@ -79,6 +96,7 @@ def report_xlsx(rep: MonthReport, doctor_id: str | None = None) -> bytes:
         doctors = [d for d in rep.doctors if d.doctor_id == str(doctor_id)]
     for d in doctors:
         _doctor_sheet(wb, d, rep.oy)
+    fit_for_print(wb)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -89,6 +107,7 @@ def _dmy(iso: str) -> str:
 
 
 def _save(wb) -> bytes:
+    fit_for_print(wb)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

@@ -700,3 +700,14 @@ def test_excel_from_kassa_and_home(svc, monkeypatch):
     wb = load_workbook(io.BytesIO(c.get("/excel?oy=2026-11&shifokor=502").content))
     cells = [v for ws in wb for row in ws.iter_rows(values_only=True) for v in row]
     assert 500000 in cells or 500000.0 in cells
+
+
+def test_excel_prints_landscape_one_page_wide(svc):
+    import io
+    from openpyxl import load_workbook
+    from excel import report_xlsx
+    wb = load_workbook(io.BytesIO(report_xlsx(svc.month_report("2026-11"))))
+    for ws in wb.worksheets:
+        assert ws.page_setup.orientation == "landscape" and ws.page_setup.fitToWidth == 1
+        assert ws.page_setup.fitToHeight == 0 and ws.sheet_properties.pageSetUpPr.fitToPage
+    assert wb.worksheets[1].print_title_rows == "$3:$3"
