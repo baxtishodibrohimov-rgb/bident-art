@@ -1,12 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Xodimlar va bot<style>.tgbtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.tgbtns .btn{font-size:13px;padding:4px 10px}</style>
-<script>
-document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "✓ Nusxalandi"; }
-  catch (e) { prompt("Havolani nusxalang:", b.dataset.copy); }
-}));
-</script>
-{% endblock %}
+{% block title %}Xodimlar va bot{% endblock %}
 {% block content %}
 <h1 class="sr-only">Bot xodimlari</h1>
 {% include "_bot_nav.html" %}
@@ -91,6 +84,13 @@ document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click"
   <form method="post" action="/bot/sorash"><button type="submit">Sklad so'rovini hozir yuborish</button></form>
   <form method="post" action="/bot/davomat"><button type="submit">Davomat so'rovini hozir yuborish</button></form>
   <span class="muted">Sinab ko'rish uchun: savol darhol ketadi.</span></div>{% endif %}
+<style>.tgbtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.tgbtns .btn{font-size:13px;padding:4px 10px}</style>
+<script>
+document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "✓ Nusxalandi"; }
+  catch (e) { prompt("Havolani nusxalang:", b.dataset.copy); }
+}));
+</script>
 <style>.tgbtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.tgbtns .btn{font-size:13px;padding:4px 10px}</style>
 <script>
 document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
