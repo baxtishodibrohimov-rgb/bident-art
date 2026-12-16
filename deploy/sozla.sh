@@ -52,7 +52,7 @@ for k in CLINICCARDS_TOKEN HISOBOT_LOGIN HISOBOT_PAROL TELEGRAM_BOT_TOKEN SESSIO
 done
 
 echo
-read -rp "Dasturni hozir ishga tushiraymi? Railway'dagi xizmat o'chirilgan bo'lishi kerak (ha/yo'q): " yn
+read -rp "Dasturni hozir qayta ishga tushiraymi? (ha/yo'q): " yn
 if [ "$yn" = "ha" ]; then
     systemctl restart cliniccards-hisobot
     for i in $(seq 1 20); do curl -fs http://127.0.0.1:8095/health >/dev/null && break; sleep 1; done
