@@ -281,3 +281,50 @@ def test_order_becomes_arrived_on_income(env):
                          "invoice_items": [{"product_id": 1, "count": 10, "price": 45000}]})
     stock.sync(db, client, date(2015, 1, 1), date(2026, 11, 8))
     assert db.one("SELECT status FROM orders")["status"] == "keldi"
+
+
+def test_reset_from_date(env, tmp_path, monkeypatch):
+    db, client, tg, bot = env
+    stock.sync(db, client, date(2015, 1, 1))
+    assert db.one("SELECT qty FROM products WHERE id='1'")["qty"] == 7
+    # bugun: skladni nollab, real qoldiq kirim nakladnoy bilan kiritildi (va eski narsa chiqim bilan nollandi)
+    NEW_INVOICES.extend([
+        {"invoice_id": "30", "invoice_number": "0030", "type": "OUTCOME", "date": "2026-12-16", "invoice_items": [
+            {"product_id": 1, "count": 7}]},
+        {"invoice_id": "31", "invoice_number": "0031", "type": "INCOME", "date": "2026-12-16", "supplier_name": "Dental Market",
+         "invoice_items": [{"product_id": 1, "count": 4, "price": 46000}]},
+    ])
+    stock.reset(db, date(2026, 12, 16))
+    res = stock.sync(db, client, stock.start_date(db, date(2015, 1, 1)), date(2026, 12, 16))
+    assert res["invoices"] == 2 and not res["first"]
+    rows = {r["id"]: r for r in stock.products(db)}
+    assert list(rows) == ["1"] and rows["1"]["qty"] == 4          # 2-mahsulot kirimi yo'q → ko'rinmaydi
+    assert db.one("SELECT qty FROM products WHERE id='2'")["qty"] == 0
+    # yangi kirim keyin ham qo'shiladi, takror sinxron ikki marta qo'shmaydi
+    NEW_INVOICES.append({"invoice_id": "32", "type": "INCOME", "date": "2026-12-17",
+                         "invoice_items": [{"product_id": 2, "count": 5}]})
+    stock.sync(db, client, stock.start_date(db, date(2015, 1, 1)), date(2026, 12, 17))
+    stock.sync(db, client, stock.start_date(db, date(2015, 1, 1)), date(2026, 12, 17))
+    rows = {r["id"]: r for r in stock.products(db)}
+    assert rows["1"]["qty"] == 4 and rows["2"]["qty"] == 5
+
+
+def test_reset_route(env, tmp_path, monkeypatch):
+    db, client, tg, bot = env
+    monkeypatch.setenv("HISOBOT_PAROL", "maxfiy")
+    import app as webapp
+    import sklad_routes
+    from fastapi.testclient import TestClient
+    from service import Percents, Service
+    svc = Service(client, Percents(tmp_path / "f.json"), start_date=date(2015, 1, 1))
+    monkeypatch.setattr(webapp, "_service", svc)
+    monkeypatch.setitem(sklad_routes._state, "db", db)
+    monkeypatch.setitem(sklad_routes._state, "bot", bot)
+    monkeypatch.setattr(webapp, "attempts", __import__("auth").Attempts())
+    c = TestClient(webapp.app)
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    c.post("/sklad/sinxron")
+    r = c.post("/sklad/qayta-boshlash", data={"sana": "2025-04-01"}, follow_redirects=True)
+    assert "qayta boshlandi" in r.text and "01.04.2025" in r.text
+    assert stock.products(db) == []        # 01.04.2025 dan keyin kirim yo'q
+    assert db.meta("sklad_boshi") == "2025-04-01"

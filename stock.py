@@ -6,6 +6,9 @@ Tartib:
 - Keyingi sinxronlashlarda faqat YANGI kirim nakladnoylari qo'shiladi.
   Chiqim esa bot orqali (xodim hisoboti + tekshiruvchi tasdig'i) yoziladi, shuning uchun
   Cliniccards'dagi yangi chiqim nakladnoylari qayta hisoblanmaydi — ikki marta ayrilmasin.
+- «Skladni qaytadan boshlash» (reset): hamma qoldiq 0 qilinadi, mahsulotlar yashiriladi va
+  faqat tanlangan sanadan keyingi KIRIM nakladnoylari hisoblanadi. Kirim kelgan mahsulot
+  yana ko'rinadi; kirimi yo'q mahsulot ro'yxatda chiqmaydi.
 """
 from __future__ import annotations
 
@@ -65,9 +68,36 @@ def ensure_supplier(db: DB, name: str, cc_id: str | None) -> int | None:
                   (name, str(cc_id) if cc_id and cc_id != "0" else None, new_token()))
 
 
+def start_date(db: DB, default: date) -> date:
+    """Sklad hisobining boshlanish sanasi: qayta boshlangan bo'lsa o'sha sana."""
+    v = db.meta("sklad_boshi")
+    return date.fromisoformat(v) if v else default
+
+
+def reset(db: DB, start: date) -> int:
+    """Skladni noldan boshlaydi: qoldiqlar 0, mahsulotlar yashiriladi, nakladnoylar qayta o'qiladi.
+
+    Tarix o'chirilmaydi — har bir mahsulotga «tuzatish» harakati yoziladi. Nechta mahsulot
+    nolga tushirilganini qaytaradi."""
+    note = f"sklad {start.strftime('%d.%m.%Y')} dan qayta boshlandi"
+    with db.tx():
+        rows = db.conn.execute("SELECT id, qty FROM products WHERE qty != 0").fetchall()
+        for r in rows:
+            db.move(r["id"], -r["qty"], "tuzatish", "qayta boshlash", note)
+        db.conn.execute("UPDATE products SET active=0")
+        db.conn.execute("DELETE FROM seen_invoices")
+        for k, v in (("sklad_boshi", start.isoformat()), ("stock_snapshot", now())):
+            db.conn.execute("INSERT INTO meta(key, value) VALUES(?, ?) "
+                            "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
+    return len(rows)
+
+
 def sync(db: DB, client, start: date, end: date | None = None) -> dict:
     """Cliniccards'dan mahsulotlar va nakladnoylarni olib, bazani yangilaydi. Qisqa hisobot qaytaradi."""
     end = end or date.today()
+    fresh = db.meta("sklad_boshi") is not None   # qayta boshlangan: faqat kirim olgan mahsulot ko'rinadi
+    if fresh:
+        start = max(start, date.fromisoformat(db.meta("sklad_boshi")))
     products = client.get("/stock-products") or []
     added = 0
     for p in products:
@@ -78,8 +108,8 @@ def sync(db: DB, client, start: date, end: date | None = None) -> dict:
             db.run("UPDATE products SET name=?, category=?, unit=? WHERE id=?",
                    (p.get("product_name") or pid, p.get("category_name") or "", unit, pid))
         else:
-            db.run("INSERT INTO products(id, name, category, unit) VALUES(?,?,?,?)",
-                   (pid, p.get("product_name") or pid, p.get("category_name") or "", unit))
+            db.run("INSERT INTO products(id, name, category, unit, active) VALUES(?,?,?,?,?)",
+                   (pid, p.get("product_name") or pid, p.get("category_name") or "", unit, 0 if fresh else 1))
             added += 1
 
     invoices = fetch_invoices(client, start, end)
@@ -98,13 +128,14 @@ def sync(db: DB, client, start: date, end: date | None = None) -> dict:
             for item in inv.get("invoice_items") or []:
                 pid = str(item.get("product_id"))
                 if not db.one("SELECT 1 FROM products WHERE id=?", (pid,)):
-                    db.conn.execute("INSERT INTO products(id, name, unit) VALUES(?,?,?)",
-                                    (pid, f"Mahsulot #{pid}", item.get("measure_name") or ""))
+                    db.conn.execute("INSERT INTO products(id, name, unit, active) VALUES(?,?,?,?)",
+                                    (pid, f"Mahsulot #{pid}", item.get("measure_name") or "", 0 if fresh else 1))
                 count = _num(item.get("count"))
                 kind = "boshlangich" if first else "kirim"
                 db.move(pid, sign * count, kind, f"nakladnoy {inv.get('invoice_number') or inv_id}",
                         f"{inv.get('date') or ''} {inv.get('supplier_name') or inv.get('type') or ''}".strip())
                 if sign > 0:
+                    db.conn.execute("UPDATE products SET active=1 WHERE id=?", (pid,))
                     if _num(item.get("price")):
                         db.conn.execute("UPDATE products SET last_price=? WHERE id=?", (_num(item.get("price")), pid))
                     if sup:

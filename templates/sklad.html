@@ -3,7 +3,17 @@
 {% block content %}
 <h1 class="sr-only">Sklad qoldig'i</h1>
 {% include "_sklad_nav.html" %}
-{% if not synced %}<div class="warnbox">Mahsulotlar hali yo'q. «Cliniccards'dan yangilash» tugmasini bosing — birinchi marta qoldiq Cliniccards'dagi barcha nakladnoylardan hisoblanadi (1–2 daqiqa).</div>{% endif %}
+{% if not synced and not sklad_boshi %}<div class="warnbox">Mahsulotlar hali yo'q. «Cliniccards'dan yangilash» tugmasini bosing — birinchi marta qoldiq Cliniccards'dagi barcha nakladnoylardan hisoblanadi (1–2 daqiqa).</div>{% endif %}
+<details class="panel noprint" style="margin:10px 0;padding:10px 14px">
+  <summary>{% if sklad_boshi %}Sklad hisobi <b>{{ sklad_boshi[8:10] }}.{{ sklad_boshi[5:7] }}.{{ sklad_boshi[:4] }}</b> dan boshlangan{% else %}Skladni qaytadan boshlash (noldan){% endif %}</summary>
+  <form method="post" action="/sklad/qayta-boshlash" style="margin-top:10px"
+        onsubmit="return confirm('Hamma qoldiq 0 qilinadi va faqat shu sanadan keyin kelgan kirim nakladnoylari hisoblanadi. Davom etamizmi?')">
+    <p class="muted" style="margin:0 0 8px">Hamma mahsulot qoldig'i 0 qilinadi. Faqat tanlangan sanadan boshlab Cliniccards'ga
+      <b>kirim nakladnoy</b> bilan kiritilgan mahsulotlar ko'rinadi. Keyingi «yangilash»larda yangi kirimlar qo'shilib boradi.</p>
+    <label>Sana: <input type="date" name="sana" value="{{ today }}" required></label>
+    <button class="btn danger" type="submit">Qaytadan boshlash</button>
+  </form>
+</details>
 <div class="tiles three">
   <a class="tile link {{ 'on' if not f }}" href="/sklad"><div class="k">Mahsulotlar — hammasi</div><div class="v num">{{ all_count }}<small>tur</small></div><div class="hint">jami qiymat {{ value|pul }} so'm</div></a>
   <a class="tile link warn {{ 'on' if f == 'kam' }}" href="/sklad?f=kam"><div class="k">Kam qolgan</div><div class="v num">{{ counts.kam }}</div><div class="hint">ko'rsatish →</div></a>

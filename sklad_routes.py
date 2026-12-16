@@ -10,7 +10,9 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
 import stock
-from db import DB, new_token
+from datetime import date as _date, datetime as _dt
+
+from db import DB, TZ, new_token
 
 router = APIRouter()
 _state: dict = {"db": None, "bot": None}
@@ -67,7 +69,8 @@ def setup(app, templates, auth, service):
         photos = {r["product_id"] for r in db.q("SELECT product_id FROM product_photos")}
         resp = page(request, "sklad.html", rows=rows, all_count=len(all_rows), f=f, counts=counts, status=stock.status,
                     value=value, rows_value=sum(max(0, r["qty"]) * r["last_price"] for r in rows), view=view,
-                    photos=photos, synced=db.meta("stock_synced"))
+                    photos=photos, synced=db.meta("stock_synced"), sklad_boshi=db.meta("sklad_boshi"),
+                    today=_dt.now(TZ).date().isoformat())
         if v in ("list", "cards"):
             resp.set_cookie("sklad_view", v, max_age=365 * 24 * 3600, samesite="lax")
         return resp
@@ -105,11 +108,26 @@ def setup(app, templates, auth, service):
     @router.post("/sklad/sinxron")
     def sklad_sync(request: Request, _=Depends(auth)):
         svc = service()
-        res = stock.sync(get_db(), svc.client, svc.start_date)
+        db = get_db()
+        res = stock.sync(db, svc.client, stock.start_date(db, svc.start_date))
         if get_bot():
             get_bot().propose_orders()
         msg = (f"Boshlang'ich qoldiq {res['invoices']} ta nakladnoydan hisoblandi" if res["first"]
                else f"{res['new_income_items']} ta yangi kirim qo'shildi")
+        return RedirectResponse(f"/sklad?xabar={msg}", status_code=303)
+
+    @router.post("/sklad/qayta-boshlash")
+    def sklad_reset(request: Request, sana: str = Form(""), _=Depends(auth)):
+        try:
+            start = _date.fromisoformat(sana) if sana else _dt.now(TZ).date()
+        except ValueError:
+            raise HTTPException(400, "Sana noto'g'ri")
+        db, svc = get_db(), service()
+        stock.reset(db, start)
+        res = stock.sync(db, svc.client, start)
+        shown = db.one("SELECT count(*) AS n FROM products WHERE active=1")["n"]
+        msg = (f"Sklad {start.strftime('%d.%m.%Y')} dan qayta boshlandi: {res['invoices']} ta nakladnoy, "
+               f"{shown} xil mahsulot")
         return RedirectResponse(f"/sklad?xabar={msg}", status_code=303)
 
     @router.get("/sklad/diagnostika")
