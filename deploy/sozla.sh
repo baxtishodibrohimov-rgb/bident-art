@@ -38,6 +38,30 @@ ask CLINICCARDS_TOKEN  "Cliniccards API kaliti" secret
 ask HISOBOT_LOGIN      "Saytga kirish logini"
 ask HISOBOT_PAROL      "Saytga kirish paroli" secret
 ask TELEGRAM_BOT_TOKEN "Telegram bot tokeni (@BotFather)" secret
+# Telegram tokenini darhol tekshirish (token ekranga chiqmaydi)
+tg_check() {
+    local t; t=$(get TELEGRAM_BOT_TOKEN)
+    [ -n "$t" ] || return 0
+    T="$t" python3 - <<'PY'
+import json, os, re, urllib.request, urllib.error
+t = os.environ["T"].strip().strip('"\'')
+if not re.fullmatch(r"\d{6,}:[A-Za-z0-9_-]{30,}", t):
+    print(f"  ✗ Token ko'rinishi noto'g'ri (uzunligi {len(t)} belgi). To'g'risi: 1234567890:AAH... — to'liq nusxalang.")
+    raise SystemExit(1)
+try:
+    me = json.load(urllib.request.urlopen(f"https://api.telegram.org/bot{t}/getMe", timeout=15))["result"]
+    print(f"  ✓ Token to'g'ri: @{me['username']}")
+except urllib.error.HTTPError as e:
+    print(f"  ✗ Telegram tokenni qabul qilmadi ({e.code}). @BotFather'dan yangi token olib qayta kiriting.")
+    raise SystemExit(1)
+except Exception as e:
+    print(f"  ? Tekshirib bo'lmadi: {e}")
+PY
+}
+for i in 1 2 3; do
+    tg_check && break
+    ask TELEGRAM_BOT_TOKEN "Telegram bot tokenini qayta kiriting" secret
+done
 ask KLINIKA_NOMI       "Klinika nomi"
 ask BOSHLANISH_SANA    "Boshlanish sanasi (YYYY-MM-DD)"
 ask SKLAD_SOROV_VAQTI  "Sklad so'rovi vaqti (HH:MM)"
