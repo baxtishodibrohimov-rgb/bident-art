@@ -328,3 +328,33 @@ def test_reset_route(env, tmp_path, monkeypatch):
     assert "qayta boshlandi" in r.text and "01.04.2025" in r.text
     assert stock.products(db) == []        # 01.04.2025 dan keyin kirim yo'q
     assert db.meta("sklad_boshi") == "2025-04-01"
+
+
+def test_people_page_connect_and_suppliers(env, tmp_path, monkeypatch):
+    db, client, tg, bot = env
+    monkeypatch.setenv("HISOBOT_PAROL", "maxfiy")
+    import app as webapp
+    import sklad_routes
+    from fastapi.testclient import TestClient
+    from service import Percents, Service
+    svc = Service(client, Percents(tmp_path / "f.json"), start_date=date(2015, 1, 1))
+    monkeypatch.setattr(webapp, "_service", svc)
+    monkeypatch.setitem(sklad_routes._state, "db", db)
+    monkeypatch.setitem(sklad_routes._state, "bot", bot)
+    monkeypatch.setattr(webapp, "attempts", __import__("auth").Attempts())
+    c = TestClient(webapp.app)
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    db.run("UPDATE people SET chat_id=500 WHERE token=?", (add_person(db, "Havoxon", admin=1),))
+    r = c.post("/sotuvchilar", data={"name": "Ortho Supply", "contact": "Ismoiljon aka", "back": "/bot/xodimlar"},
+               follow_redirects=True)
+    assert r.url.path == "/bot/xodimlar" and "Ismoiljon aka" in r.text
+    assert "t.me/share/url?url=https%3A//t.me/biodent_test_bot%3Fstart%3D" in r.text and "Ulanmagan" in r.text
+    s = db.one("SELECT * FROM suppliers WHERE name='Ortho Supply'")
+    bot.handle({"update_id": 2, "message": {"chat": {"id": 777}, "text": f"/start {s['token']}",
+                                             "from": {"id": 777, "first_name": "Ismoil", "username": "ismoil_dental"}}})
+    assert any("✅ Sotuvchi botga ulandi: Ortho Supply — Ismoiljon aka" in m[1] for m in tg.sent if m[0] == 500)
+    r = c.get("/bot/xodimlar")
+    assert "✓ Ulangan" in r.text and "Ismoil @ismoil_dental" in r.text
+    r = c.post(f"/sotuvchilar/{s['id']}", data={"name": "Ortho Supply", "contact": "Ismoiljon aka", "unlink": "1",
+                                               "back": "/bot/xodimlar"}, follow_redirects=True)
+    assert r.url.path == "/bot/xodimlar" and db.one("SELECT chat_id FROM suppliers WHERE id=?", (s["id"],))["chat_id"] is None

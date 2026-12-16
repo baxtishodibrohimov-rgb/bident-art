@@ -1,13 +1,37 @@
 {% extends "base.html" %}
-{% block title %}Xodimlar va bot{% endblock %}
+{% block title %}Xodimlar va bot<style>.tgbtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.tgbtns .btn{font-size:13px;padding:4px 10px}</style>
+<script>
+document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "✓ Nusxalandi"; }
+  catch (e) { prompt("Havolani nusxalang:", b.dataset.copy); }
+}));
+</script>
+{% endblock %}
 {% block content %}
 <h1 class="sr-only">Bot xodimlari</h1>
 {% include "_bot_nav.html" %}
+{% macro tgcell(x, form, kind) %}
+  {% if x.chat_id %}<span class="pill good" style="margin:0">✓ Ulangan</span>
+    {% if x.tg_name %}<div class="muted" style="font-size:13px;margin-top:3px">{{ x.tg_name }}</div>{% endif %}
+    <label class="muted" style="font-size:13px"><input form="{{ form }}" type="checkbox" name="unlink" value="1"> uzish</label>
+  {% elif bot and bot.username %}{% set url = bot.link(x.token) %}
+    <span class="pill off" style="margin:0">⏳ Ulanmagan</span>
+    <div class="tgbtns">
+      <a class="btn" target="_blank" rel="noopener"
+         href="https://t.me/share/url?url={{ url|urlencode }}&text={{ ('Assalomu alaykum! Biodent klinikasi botiga ulanish uchun havolani oching va «Start» tugmasini bosing.' if kind == 'p' else 'Assalomu alaykum! Biodent klinikasi buyurtmalarini Telegram orqali olish uchun havolani oching va «Start» tugmasini bosing.')|urlencode }}">📤 Telegram orqali yuborish</a>
+      <button type="button" class="btn" data-copy="{{ url }}">Nusxalash</button>
+    </div>
+  {% else %}<span class="muted">bot ishlamayapti — havola yo'q</span>{% endif %}
+{% endmacro %}
+{% if bot and bot.last_error %}<div class="warnbox">Bot xatosi: {{ bot.last_error }}
+  {% if '404' in bot.last_error or '401' in bot.last_error %}<br><b>Bot tokeni noto'g'ri.</b> @BotFather → /mybots → bot → API Token dan tokenni oling va serverda <code>cd /root/bident-art && bash deploy/sozla.sh</code> bilan qayta kiriting. Token tuzalmaguncha ulanish havolalari ishlamaydi.{% endif %}</div>
+{% elif not bot %}<div class="warnbox">Telegram bot ulanmagan: serverda <code>bash deploy/sozla.sh</code> bilan <b>TELEGRAM_BOT_TOKEN</b> kiriting.</div>{% endif %}
 <div class="card">
   <p style="margin:0 0 8px"><b>Vazifalar:</b> <b>Oladi</b> — har kuni bot «skladdan narsa oldingizmi?» deb so'raydi. <b>Tekshiradi</b> — skladga borib qoldiqni tasdiqlaydi.
   <b>Admin</b> — «Cliniccards'dan chiqaring» xabari, buyurtma takliflari va davomat natijasi keladi.
   <b>Davomat</b> — har kuni «bugun klinika ishladimi, kimlar keldi?» deb so'raladi.</p>
-  <p class="muted" style="margin:0">Har bir xodimga uning havolasini yuboring: ochib «Start» bossa, botga ulanadi. Sklad so'rovi: <b>{{ ask_time }}</b>, davomat so'rovi: <b>{{ att_time }}</b> (Toshkent vaqti; SKLAD_SOROV_VAQTI, DAVOMAT_VAQTI).</p>
+  <p class="muted" style="margin:0">Ulash: «📤 Telegram orqali yuborish» ni bosing → Telegram ochiladi → odamni tanlab yuboring (biznes akkauntdan ham bo'ladi).
+  U havolani ochib «Start» bossa, shu yerda <b>✓ Ulangan</b> va uning Telegram nomi chiqadi, adminlarga «✅ Botga ulandi» xabari keladi. Sklad so'rovi: <b>{{ ask_time }}</b>, davomat so'rovi: <b>{{ att_time }}</b> (Toshkent vaqti; SKLAD_SOROV_VAQTI, DAVOMAT_VAQTI).</p>
 </div>
 <form method="post" action="/bot/xodimlar" class="card toolbar">
   <input type="text" name="name" placeholder="Xodim ismi" required>
@@ -28,8 +52,7 @@
       <td><input form="fx{{ x.id }}" type="checkbox" name="is_checker" value="1" {{ 'checked' if x.is_checker }} aria-label="Tekshiradi"></td>
       <td><input form="fx{{ x.id }}" type="checkbox" name="is_admin" value="1" {{ 'checked' if x.is_admin }} aria-label="Admin"></td>
       <td><input form="fx{{ x.id }}" type="checkbox" name="is_attendance" value="1" {{ 'checked' if x.is_attendance }} aria-label="Davomat"></td>
-      <td>{% if x.chat_id %}<span class="tag yetarli">ulangan</span> <label class="muted"><input form="fx{{ x.id }}" type="checkbox" name="unlink" value="1"> uzish</label>
-          {% elif bot %}<span class="linkbox">{{ bot.link(x.token) }}</span>{% else %}<span class="muted">bot ulanmagan</span>{% endif %}</td>
+      <td>{{ tgcell(x, 'fx' ~ x.id, 'p') }}</td>
       <td class="n"><form id="fx{{ x.id }}" method="post" action="/bot/xodimlar/{{ x.id }}"></form>
         <button form="fx{{ x.id }}" type="submit">Saqlash</button> <button form="fx{{ x.id }}" type="submit" name="delete" value="1">O'chirish</button></td>
     </tr>
@@ -37,8 +60,42 @@
   </tbody>
 </table>
 </div>
+<h2 style="margin:22px 0 4px">Sotuvchilar</h2>
+<p class="muted" style="margin:0 0 10px">Kam qolgan mahsulotga admin «Yuborish» bossa, buyurtma xabari shu sotuvchining Telegramiga boradi
+  (mahsulot qaysi do'kondan kelgan bo'lsa — o'sha do'konning sotuvchisiga). Sotuvchini ham shu yerdan ulang.</p>
+<div class="card">
+<table>
+  <thead><tr><th>Do'kon</th><th>Sotuvchi ismi</th><th>Telefon</th><th>Telegram</th><th></th></tr></thead>
+  <tbody>
+  {% for x in sups %}
+    <tr>
+      <td><input form="fs{{ x.id }}" type="text" name="name" value="{{ x.name }}" required></td>
+      <td><input form="fs{{ x.id }}" type="text" name="contact" value="{{ x.contact or '' }}" placeholder="masalan: Ismoiljon aka"></td>
+      <td><input form="fs{{ x.id }}" type="tel" name="phone" value="{{ x.phone or '' }}" placeholder="+998"></td>
+      <td>{{ tgcell(x, 'fs' ~ x.id, 's') }}</td>
+      <td class="n"><form id="fs{{ x.id }}" method="post" action="/sotuvchilar/{{ x.id }}"><input type="hidden" name="back" value="/bot/xodimlar"></form>
+        <button form="fs{{ x.id }}" type="submit">Saqlash</button></td>
+    </tr>
+  {% else %}<tr><td colspan="5" class="muted">Sotuvchi yo'q. Pastdan qo'shing yoki Sklad → «Cliniccards'dan yangilash» bosing.</td></tr>{% endfor %}
+  </tbody>
+</table>
+<form method="post" action="/sotuvchilar" class="toolbar" style="margin-top:10px">
+  <input type="hidden" name="back" value="/bot/xodimlar">
+  <input type="text" name="name" placeholder="Do'kon nomi" required>
+  <input type="text" name="contact" placeholder="Sotuvchi ismi">
+  <input type="tel" name="phone" placeholder="Telefon">
+  <button class="primary" type="submit">Sotuvchi qo'shish</button>
+</form>
+</div>
 {% if bot %}<div class="toolbar noprint">
   <form method="post" action="/bot/sorash"><button type="submit">Sklad so'rovini hozir yuborish</button></form>
   <form method="post" action="/bot/davomat"><button type="submit">Davomat so'rovini hozir yuborish</button></form>
   <span class="muted">Sinab ko'rish uchun: savol darhol ketadi.</span></div>{% endif %}
+<style>.tgbtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.tgbtns .btn{font-size:13px;padding:4px 10px}</style>
+<script>
+document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "✓ Nusxalandi"; }
+  catch (e) { prompt("Havolani nusxalang:", b.dataset.copy); }
+}));
+</script>
 {% endblock %}

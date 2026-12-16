@@ -200,6 +200,9 @@ def setup(app, templates, auth, service):
         return RedirectResponse(f"/sklad/mahsulot/{pid}?saqlandi=1", status_code=303)
 
     # --- sotuvchilar ---------------------------------------------------
+    def safe_back(back: str, default: str) -> str:
+        return back if back in ("/bot/xodimlar", "/sotuvchilar") else default
+
     def ledger():
         db = get_db()
         sups = db.q("SELECT * FROM suppliers ORDER BY name")
@@ -223,21 +226,22 @@ def setup(app, templates, auth, service):
         return page(request, "supplier.html", s=s, x=led[sid])
 
     @router.post("/sotuvchilar")
-    def supplier_add(name: str = Form(...), contact: str = Form(""), phone: str = Form(""), _=Depends(auth)):
+    def supplier_add(name: str = Form(...), contact: str = Form(""), phone: str = Form(""), back: str = Form(""),
+                     _=Depends(auth)):
         if not name.strip():
             raise HTTPException(400, "Do'kon nomini kiriting")
         get_db().run("INSERT INTO suppliers(name, contact, phone, token) VALUES(?,?,?,?)",
                      (name.strip(), contact.strip(), phone.strip(), new_token()))
-        return RedirectResponse("/sotuvchilar", status_code=303)
+        return RedirectResponse(safe_back(back, "/sotuvchilar"), status_code=303)
 
     @router.post("/sotuvchilar/{sid}")
     def supplier_edit(sid: int, name: str = Form(...), contact: str = Form(""), phone: str = Form(""),
-                      unlink: str = Form(""), _=Depends(auth)):
+                      unlink: str = Form(""), back: str = Form(""), _=Depends(auth)):
         db = get_db()
         db.run("UPDATE suppliers SET name=?, contact=?, phone=? WHERE id=?", (name.strip(), contact.strip(), phone.strip(), sid))
         if unlink:
-            db.run("UPDATE suppliers SET chat_id=NULL, token=? WHERE id=?", (new_token(), sid))
-        return RedirectResponse(f"/sotuvchi/{sid}?xabar=Saqlandi", status_code=303)
+            db.run("UPDATE suppliers SET chat_id=NULL, tg_name='', linked_at=NULL, token=? WHERE id=?", (new_token(), sid))
+        return RedirectResponse(safe_back(back, f"/sotuvchi/{sid}") + "?xabar=Saqlandi", status_code=303)
 
     # --- xodimlar ------------------------------------------------------
     @router.get("/bot")
@@ -250,7 +254,9 @@ def setup(app, templates, auth, service):
 
     @router.get("/bot/xodimlar")
     def people(request: Request, _=Depends(auth)):
-        return page(request, "people.html", section="bot", rows=get_db().q("SELECT * FROM people ORDER BY name"),
+        db = get_db()
+        return page(request, "people.html", section="bot", rows=db.q("SELECT * FROM people ORDER BY name"),
+                    sups=db.q("SELECT * FROM suppliers ORDER BY chat_id IS NULL, name"),
                     ask_time=os.environ.get("SKLAD_SOROV_VAQTI", "19:00"),
                     att_time=os.environ.get("DAVOMAT_VAQTI", "20:00"))
 
@@ -280,7 +286,7 @@ def setup(app, templates, auth, service):
                    (name.strip(), int(bool(is_taker)), int(bool(is_checker)), int(bool(is_admin)),
                     int(bool(is_attendance)), pid))
             if unlink:
-                db.run("UPDATE people SET chat_id=NULL, token=? WHERE id=?", (new_token(), pid))
+                db.run("UPDATE people SET chat_id=NULL, tg_name='', linked_at=NULL, token=? WHERE id=?", (new_token(), pid))
         return RedirectResponse("/bot/xodimlar", status_code=303)
 
     # --- hisobotlar va buyurtmalar -------------------------------------

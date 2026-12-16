@@ -176,6 +176,10 @@ class DB:
                 ("people", "worker_id", "INTEGER"),
                 ("suppliers", "contact", "TEXT DEFAULT ''"),
                 ("workers", "tg", "TEXT DEFAULT ''"),
+                ("people", "tg_name", "TEXT DEFAULT ''"),      # ulangan Telegram akkaunt (ism @username)
+                ("suppliers", "tg_name", "TEXT DEFAULT ''"),
+                ("people", "linked_at", "TEXT"),
+                ("suppliers", "linked_at", "TEXT"),
             ):  # eski bazaga yangi ustunlar
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:

@@ -72,6 +72,18 @@ class Bot:
     def link(self, token: str) -> str:
         return f"https://t.me/{self.username}?start={token}" if self.username else f"(bot nomi noma'lum) /start {token}"
 
+    @property
+    def ok(self) -> bool:
+        """Bot Telegram bilan ishlayaptimi (nomi ma'lum va oxirgi so'rov xatosiz)."""
+        return bool(self.username) and not self.last_error
+
+    @staticmethod
+    def tg_name(user: dict) -> str:
+        name = " ".join(x for x in (user.get("first_name"), user.get("last_name")) if x)
+        if user.get("username"):
+            name = f"{name} @{user['username']}".strip()
+        return name or str(user.get("id") or "")
+
     def person(self, chat_id):
         return self.db.one("SELECT * FROM people WHERE chat_id=?", (chat_id,))
 
@@ -221,7 +233,10 @@ class Bot:
         if token:
             p = self.db.one("SELECT * FROM people WHERE token=?", (token,))
             if p:
-                self.db.run("UPDATE people SET chat_id=? WHERE id=?", (chat_id, p["id"]))
+                self.db.run("UPDATE people SET chat_id=?, tg_name=?, linked_at=? WHERE id=?",
+                            (chat_id, self.tg_name(user), now(), p["id"]))
+                if p["chat_id"] != chat_id:
+                    self.to_admins(f"✅ Botga ulandi: {p['name']} ({self.tg_name(user)})")
                 roles = [r for r, f in (("sklad hisoboti", p["is_taker"]), ("sklad tekshiruvi", p["is_checker"]),
                                         ("tasdiq va buyurtmalar", p["is_admin"]), ("kunlik davomat", p["is_attendance"])) if f]
                 self.send(chat_id, f"{p['name']}, siz {self.clinic} botiga ulandingiz.\nVazifangiz: {', '.join(roles) or '—'}."
@@ -229,10 +244,12 @@ class Bot:
                 return
             s = self.db.one("SELECT * FROM suppliers WHERE token=?", (token,))
             if s:
-                self.db.run("UPDATE suppliers SET chat_id=? WHERE id=?", (chat_id, s["id"]))
+                self.db.run("UPDATE suppliers SET chat_id=?, tg_name=?, linked_at=? WHERE id=?",
+                            (chat_id, self.tg_name(user), now(), s["id"]))
                 self.send(chat_id, f"Assalomu alaykum! Siz {self.clinic} klinikasining sotuvchilar ro'yxatiga ulandingiz "
                                    f"({s['name']}). Buyurtmalar shu yerga keladi.")
-                self.to_admins(f"Sotuvchi botga ulandi: {s['name']}")
+                self.to_admins(f"✅ Sotuvchi botga ulandi: {s['name']}"
+                               + (f" — {s['contact']}" if s["contact"] else "") + f" ({self.tg_name(user)})")
                 return
         if self.link_worker(chat_id, user):
             return
@@ -255,12 +272,13 @@ class Bot:
             from db import new_token
             self.db.run("INSERT INTO people(name, worker_id, token) VALUES(?,?,?)", (w["full_name"], w["id"], new_token()))
             p = self.db.one("SELECT * FROM people WHERE worker_id=?", (w["id"],))
-        self.db.run("UPDATE people SET chat_id=? WHERE id=?", (chat_id, p["id"]))
+        self.db.run("UPDATE people SET chat_id=?, tg_name=?, linked_at=? WHERE id=?",
+                    (chat_id, self.tg_name(user), now(), p["id"]))
         roles = [r for r, f in (("sklad hisoboti", p["is_taker"]), ("sklad tekshiruvi", p["is_checker"]),
                                 ("tasdiq va buyurtmalar", p["is_admin"]), ("kunlik davomat", p["is_attendance"])) if f]
         self.send(chat_id, f"{w['full_name']}, siz {self.clinic} botiga ulandingiz.\n"
                   f"Vazifangiz: {', '.join(roles) or 'hali belgilanmagan (administrator belgilaydi)'}.")
-        self.to_admins(f"Botga ulandi: {w['full_name']}")
+        self.to_admins(f"✅ Botga ulandi: {w['full_name']} ({self.tg_name(user)})")
         return True
 
     def start_manual_report(self, chat_id):
