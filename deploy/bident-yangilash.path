@@ -1,0 +1,10 @@
+# /etc/systemd/system/bident-yangilash.path — dasturdagi «Dasturni yangilash» tugmasi so'rov faylini qo'yadi
+[Unit]
+Description=Bident art: dasturdan kelgan yangilash so'rovini kutish
+
+[Path]
+PathExists=/var/lib/cliniccards_hisobot/yangilash.request
+Unit=bident-yangilash.service
+
+[Install]
+WantedBy=multi-user.target

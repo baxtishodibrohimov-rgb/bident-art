@@ -34,8 +34,12 @@ chmod 700 "$DATA"
 chmod +x "$APP/deploy/backup.sh"
 
 cp "$APP/deploy/cliniccards-hisobot.service" /etc/systemd/system/
+# Dasturdagi «Dasturni yangilash» tugmasi: so'rov faylini kutuvchi root xizmati (repo $SRC dan ishlaydi)
+sed "s|/root/bident-art|$SRC|" "$APP/deploy/bident-yangilash.service" > /etc/systemd/system/bident-yangilash.service
+cp "$APP/deploy/bident-yangilash.path" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable cliniccards-hisobot >/dev/null
+systemctl enable --now bident-yangilash.path >/dev/null
 
 echo "30 3 * * * hisobot $APP/deploy/backup.sh" > /etc/cron.d/cliniccards-hisobot
 

@@ -26,6 +26,7 @@ from finance_ledger import Statement, statements_for_period
 from material_payments import UZS_CURRENCIES
 from report import Period
 import finance
+import yangilash
 from service import HERE, Percents, Service, load_env, start_date_from_env
 
 load_env()
@@ -428,7 +429,20 @@ def settings_page(request: Request, _=Depends(auth)):
     return templates.TemplateResponse(request, "settings.html", {
         "people": people, "sups": sups, "bot": sklad_routes.get_bot(),
         "owner": db.one("SELECT * FROM people WHERE is_owner=1"),
-        "clinic_pct": svc.percents.clinic_percent(), "investor": svc.percents.investor(), "doctors": doctors, "workers": workers, **nav("sozlamalar")})
+        "clinic_pct": svc.percents.clinic_percent(), "investor": svc.percents.investor(), "doctors": doctors, "workers": workers,
+        "upd_m": yangilash.mirror_status(), "upd_a": yangilash.app_status(), **nav("sozlamalar")})
+
+
+@app.post("/yangilash/malumot")
+def update_mirror(turi: str = Form("tez"), _=Depends(auth)):
+    msg = yangilash.start_mirror("toliq" if turi == "toliq" else "tez")
+    return RedirectResponse(f"/sozlamalar?xabar={quote(msg)}#yangilash", status_code=303)
+
+
+@app.post("/yangilash/dastur")
+def update_app(_=Depends(auth)):
+    msg = yangilash.request_app_update()
+    return RedirectResponse(f"/sozlamalar?xabar={quote(msg)}#yangilash", status_code=303)
 
 
 @app.post("/sozlamalar")

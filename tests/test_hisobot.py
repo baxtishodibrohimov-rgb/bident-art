@@ -758,3 +758,47 @@ def test_doctor_excel_one_row_per_payment(svc):
         or [c.value for c in ws[3]][:4] == ["№", "Bemor", "To'lov sanasi", "To'langan"]
     assert [c.value for c in ws[4]][1:4] == ["Rasulova Dilnoza", "05.11.2026", 1000000]
     assert ws[5][1].value == "JAMI" and ws[5][3].value == 1000000
+
+
+def test_update_buttons(svc, tmp_path, monkeypatch):
+    """Sozlamalar → Yangilash: Claude ma'lumoti (fonda) va dasturning o'zi (root xizmatiga so'rov fayli)."""
+    import time
+    import yangilash
+    from mcp_server import mirror
+    c = _client(svc, monkeypatch)
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    monkeypatch.setattr(yangilash, "REQUEST", tmp_path / "yangilash.request")
+    monkeypatch.setattr(yangilash, "LOG", tmp_path / "yangilash.log")
+    monkeypatch.setattr(yangilash, "UNIT", tmp_path / "yo'q.path")
+    monkeypatch.setenv("MCP_BAZA", str(tmp_path / "mcp" / "mirror.db"))
+    monkeypatch.setenv("CLINICCARDS_TOKEN", "test-token")
+    r = c.get("/sozlamalar")
+    assert "6. Yangilash" in r.text and "server hali o'rnatilmagan" in r.text
+    # o'rnatilmagan: so'rov fayli qo'yilmaydi
+    r = c.post("/yangilash/dastur")
+    assert "hali o&#39;rnatilmagan (bir marta" in r.text and not yangilash.REQUEST.exists()
+    yangilash.UNIT.write_text("x")
+    r = c.post("/yangilash/dastur")
+    assert yangilash.REQUEST.exists() and "rov yuborildi" in r.text and "yangilanmoqda" in r.text
+    assert "Dastur yangilanmoqda" in c.post("/yangilash/dastur").text
+    yangilash.REQUEST.unlink()
+    yangilash.LOG.write_text("=== 18.12.2026 18:00 BOSHLANDI ===\nAlready up to date.\n=== 18.12.2026 18:03 MUVAFFAQIYATLI ===\n")
+    r = c.get("/sozlamalar")
+    assert "muvaffaqiyatli: 18.12.2026 18:03" in r.text and "Already up to date." in r.text
+    # Claude ma'lumoti: fonda yuklanadi, bir vaqtda bittasi
+    (tmp_path / "mcp").mkdir()
+    calls = []
+
+    def fake_run(client, out, mode, wait=True, log=print):
+        calls.append(mode)
+        time.sleep(0.3)
+        return {"patients": 5, "visits": 2, "payments": 1, "spendings": 0, "xatolar": 0}
+    monkeypatch.setattr(mirror, "run", fake_run)
+    r = c.post("/yangilash/malumot", data={"turi": "toliq"})
+    assert "Yangilash boshlandi" in r.text and "Yangilanmoqda" in r.text
+    assert "allaqachon" in c.post("/yangilash/malumot", data={"turi": "tez"}).text
+    for _ in range(30):
+        if not yangilash._state["running"]:
+            break
+        time.sleep(0.1)
+    assert calls == ["toliq"] and "5 bemor, 2 qabul" in c.get("/sozlamalar").text

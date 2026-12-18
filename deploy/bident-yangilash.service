@@ -1,0 +1,8 @@
+# /etc/systemd/system/bident-yangilash.service — GitHub'dan yangilash (git pull + install.sh + mcp-install.sh)
+[Unit]
+Description=Bident art: dasturni yangilash
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /root/bident-art/deploy/yangila.sh
+TimeoutStartSec=1h

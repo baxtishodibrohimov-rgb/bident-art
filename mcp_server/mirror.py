@@ -648,6 +648,34 @@ def needs_full(out: Path, hours: float = 20) -> bool:
         return True
 
 
+class Busy(RuntimeError):
+    """Boshqa yangilash ishlab turibdi."""
+
+
+def start_date() -> date:
+    return date.fromisoformat(os.environ.get("MCP_BOSHLANISH") or "2026-01-01")
+
+
+def run(client, out: Path, mode: str = "avto", wait: bool = True, log=print) -> dict:
+    """Bitta yangilash: mode — 'avto' (sutkada bir marta to'liq), 'tez' yoki 'toliq'.
+    Bir vaqtda faqat bittasi ishlaydi (taymer va dasturdagi tugma): wait=False bo'lsa band paytda Busy."""
+    import fcntl
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out.with_suffix(".lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            raise Busy("Yangilash hozir ishlab turibdi") from None
+        quick = out.exists() and ((mode == "tez" and not needs_full(out, hours=10**6))
+                                  or (mode == "avto" and not needs_full(out)))
+        return quick_sync(client, out, log=log) if quick else full_sync(client, out, start_date(), log=log)
+
+
+def make_client(token: str):
+    # Asosiy dastur ham shu API'dan foydalanadi (daqiqasiga 60 limit) — bu skript sekinroq ishlaydi
+    return CliniccardsClient(token, limiter=RateLimiter(int(os.environ.get("MCP_API_LIMIT", "20")), 60))
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description="Cliniccards ma'lumotini MCP uchun lokal faylga ko'chirish")
     ap.add_argument("--tez", action="store_true", help="ro'yxatlar va oxirgi/keyingi 60 kun")
@@ -657,16 +685,7 @@ def main(argv=None) -> None:
     if not token:
         raise SystemExit("CLINICCARDS_TOKEN yo'q")
     out = Path(os.environ.get("MCP_BAZA", "/var/lib/bident_mcp/mirror.db"))
-    out.parent.mkdir(parents=True, exist_ok=True)
-    start = date.fromisoformat(os.environ.get("MCP_BOSHLANISH") or os.environ.get("BOSHLANISH_SANA") or "2026-01-01")
-    # Asosiy dastur ham shu API'dan foydalanadi (daqiqasiga 60 limit) — bu skript sekinroq ishlaydi
-    client = CliniccardsClient(token, limiter=RateLimiter(int(os.environ.get("MCP_API_LIMIT", "20")), 60))
-    if args.tez and out.exists() and not needs_full(out, hours=10**6):
-        quick_sync(client, out)
-    elif args.avto and not needs_full(out):
-        quick_sync(client, out)
-    else:
-        full_sync(client, out, start)
+    run(make_client(token), out, "tez" if args.tez else "avto" if args.avto else "toliq")
 
 
 if __name__ == "__main__":

@@ -87,9 +87,53 @@
   </section>
   <div class="savebar"><button class="btn primary" type="submit">Saqlash</button></div>
 </form>
+
+<section class="panel settings-upd" id="yangilash">
+  <h2>6. Yangilash</h2>
+  <h3>Claude ma'lumoti (Cliniccards'dan)</h3>
+  {% if not upd_m.installed %}
+    <p class="muted">Claude (MCP) server hali o'rnatilmagan.</p>
+  {% else %}
+    <p class="muted">
+      {% if upd_m.exists %}Oxirgi yangilash: <b>{{ upd_m.synced or '—' }}</b> · to'liq: {{ upd_m.full or '—' }}
+        · {{ upd_m.start or '' }} dan beri{% else %}Hali yuklanmagan.{% endif %}
+      Server o'zi har soatda yangilaydi.</p>
+    {% if upd_m.running %}<div class="flash">⏳ Yangilanmoqda ({{ "to'liq" if upd_m.mode == 'toliq' else 'tez' }}, {{ upd_m.started }} dan)… sahifa o'zi yangilanadi.</div>
+    {% elif upd_m.error %}<div class="warnbox">Xato: {{ upd_m.error }}</div>
+    {% elif upd_m.result %}<div class="flash">✓ Yangilandi: {{ upd_m.result }}</div>{% endif %}
+    {% if upd_m.errors %}<details class="muted"><summary>Cliniccards API xatolari ({{ upd_m.errors|length }})</summary>
+      <ul>{% for e in upd_m.errors %}<li>{{ e }}</li>{% endfor %}</ul></details>{% endif %}
+    <form method="post" action="/yangilash/malumot" class="updrow">
+      <button class="btn primary" name="turi" value="tez" {% if upd_m.running %}disabled{% endif %}>🔄 Hozir yangilash</button>
+      <button class="btn" name="turi" value="toliq" {% if upd_m.running %}disabled{% endif %}>To'liq qayta yuklash</button>
+    </form>
+  {% endif %}
+
+  <h3>Dasturning o'zi (GitHub'dan yangi versiya)</h3>
+  {% if not upd_a.installed %}
+    <p class="muted">Tugma ishlashi uchun serverda bir marta terminaldan yangilash kerak:
+      <code>cd /root/bident-art && git pull && bash deploy/install.sh</code></p>
+  {% else %}
+    {% if upd_a.running %}<div class="flash">⏳ Dastur yangilanmoqda… 1–15 daqiqa. Sahifa bir lahza ochilmay qolishi mumkin — bu normal.</div>
+    {% elif upd_a.ok %}<div class="flash">✓ Oxirgi yangilash muvaffaqiyatli: {{ upd_a.last }}</div>
+    {% elif upd_a.failed %}<div class="warnbox">Oxirgi yangilashda xato: {{ upd_a.last }}</div>{% endif %}
+    <form method="post" action="/yangilash/dastur" class="updrow"
+          onsubmit="return confirm('Dasturni GitHub\'dagi yangi versiyaga yangilaymi?')">
+      <button class="btn primary" {% if upd_a.running %}disabled{% endif %}>⬇️ Dasturni yangilash</button>
+    </form>
+    {% if upd_a.log %}<details class="muted"><summary>Oxirgi yangilash jurnali</summary>
+      <pre class="updlog">{{ upd_a.log|join('\n') }}</pre></details>{% endif %}
+  {% endif %}
+</section>
+{% if upd_m.running or upd_a.running %}<script>setTimeout(() => location.replace('/sozlamalar#yangilash'), 10000)</script>{% endif %}
 {% include "_tg_js.html" %}
 <style>
 .settings { display:grid; gap:14px; max-width:760px; }
+.settings-upd { max-width:760px; margin-top:14px; padding:14px 18px; }
+.settings-upd h2 { margin:0 0 4px; font-size:18px; }
+.settings-upd h3 { margin:14px 0 4px; font-size:15px; }
+.settings-upd .updrow { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0; }
+.settings-upd .updlog { max-height:260px; overflow:auto; font-size:12px; white-space:pre-wrap; }
 .settings .panel { padding:14px 18px; }
 .settings h2 { margin:0 0 4px; font-size:18px; }
 .settings p.muted { margin:0 0 10px; }
