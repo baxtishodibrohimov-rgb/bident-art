@@ -233,6 +233,16 @@ def test_web(svc, tmp_path, monkeypatch):
     assert svc.month_report("2026-11").doctor("502").salary == Decimal("300000")
     assert svc.overview("2026-11").clinic_share == Decimal("461250")
     assert c.post("/sozlamalar", data={"klinika": "150"}).status_code == 400
+    # investor: kassaning 10%; boshqa sozlamani saqlaganda o'chib ketmaydi
+    before = svc.overview("2026-11").expense_budget
+    c.post("/sozlamalar", data={"klinika": "22.5", "doc_501": "25", "doc_502": "30",
+                                "investor_name": "Karim aka", "investor_pct": "10"})
+    o = svc.overview("2026-11")
+    assert o.investor_share == Decimal("205000") and o.expense_budget == before - 205000
+    assert svc.percents.investor() == ("Karim aka", 10.0)
+    svc.percents.save({"501": 25}, 25, clinic=22.5)
+    assert svc.percents.investor() == ("Karim aka", 10.0)
+    assert "Karim aka (10%)" in c.get("/xarajatlar?oy=2026-11").text and "Karim aka" in c.get("/foyda?oy=2026-11").text
     assert c.get("/?oy=2026-13").status_code == 400
 
 

@@ -410,7 +410,7 @@ def settings_page(request: Request, _=Depends(auth)):
     doctors = [{"id": i, "name": n, "pct": doctors_pct.get(i, default)} for i, n in _settings_doctors(svc).items()]
     workers = sklad_routes.get_db().q("SELECT * FROM workers WHERE active=1 ORDER BY full_name")
     return templates.TemplateResponse(request, "settings.html", {
-        "clinic_pct": svc.percents.clinic_percent(), "doctors": doctors, "workers": workers, **nav("sozlamalar")})
+        "clinic_pct": svc.percents.clinic_percent(), "investor": svc.percents.investor(), "doctors": doctors, "workers": workers, **nav("sozlamalar")})
 
 
 @app.post("/sozlamalar")
@@ -422,9 +422,11 @@ async def settings_save(request: Request, _=Depends(auth)):
     for key, value in form.items():
         if key.startswith("doc_"):
             doctors_pct[key[4:]] = _pct(value, "Shifokor foizi")
-    if clinic + max(doctors_pct.values(), default=0) > 100:
-        raise HTTPException(400, "Klinika ulushi va shifokor foizi birga 100% dan oshmasin")
+    inv_pct = _pct(form.get("investor_pct", "0") or "0", "Investor ulushi")
+    if clinic + inv_pct + max(doctors_pct.values(), default=0) > 100:
+        raise HTTPException(400, "Klinika, investor va shifokor foizi birga 100% dan oshmasin")
     svc.percents.save(doctors_pct, svc.percents.doctor_default(), clinic=clinic)
+    svc.percents.save_investor(str(form.get("investor_name", "")), inv_pct)
     db = sklad_routes.get_db()
     from db import now
     with db.tx():

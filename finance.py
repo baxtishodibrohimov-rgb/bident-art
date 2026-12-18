@@ -6,7 +6,7 @@ Qoidalar («Sozlamalar» sahifasida o'zgartiriladi):
 - Hamshiralar — kunlik summa × kelgan kunlar.
 
 Xarajatlar = klinika ulushi + shifokorlar maoshi + hamshiralar maoshi + material schyotlari.
-Sof foyda = kassa − klinika ulushi − shifokorlar maoshi − hamshiralar maoshi − amalda to'langan material puli.
+Sof foyda = kassa − klinika ulushi − investor ulushi − shifokorlar maoshi − hamshiralar maoshi − amalda to'langan material puli.
 
 Cliniccards'dagi «Ishxona → Ishxonaga» hamda oylik yozuvlari auditda ko'rsatiladi.
 Qolgan xarajatlar material rasxodga kiradi.
@@ -114,6 +114,12 @@ class Overview:
     clinic_paid: Decimal
     material_paid: Decimal | None = None
     clinic_pct: Decimal = CLINIC_PCT
+    investor_pct: Decimal = Decimal(0)
+    investor_name: str = "Investor"
+
+    @property
+    def investor_share(self) -> Decimal:
+        return clinic_share(self.kassa_total, self.investor_pct)
 
     @property
     def clinic_share(self) -> Decimal:
@@ -121,12 +127,12 @@ class Overview:
 
     @property
     def expenses_total(self) -> Decimal:
-        return self.clinic_share + self.doctors_salary + self.staff_salary + self.material_total
+        return self.clinic_share + self.investor_share + self.doctors_salary + self.staff_salary + self.material_total
 
     @property
     def expense_budget(self) -> Decimal:
-        """Kassadan klinika ulushi va shifokorlar maoshi ayrilgandan keyin qolgani."""
-        return self.kassa_total - self.clinic_share - self.doctors_salary
+        """Kassadan klinika, investor ulushi va shifokorlar maoshi ayrilgandan keyin qolgani."""
+        return self.kassa_total - self.clinic_share - self.investor_share - self.doctors_salary
 
     @property
     def profit(self) -> Decimal | None:
@@ -138,6 +144,8 @@ class Overview:
         """Xarajat qismlari: (havola, nomi, summa)."""
         return [
             ("/klinika", f"Klinika ulushi ({self.clinic_pct.normalize():f}%)", self.clinic_share),
+            *([("/sozlamalar", f"{self.investor_name} ({self.investor_pct.normalize():f}%)", self.investor_share)]
+              if self.investor_pct else []),
             ("/shifokorlar", "Shifokorlar maoshi", self.doctors_salary),
             ("/xodimlar", "Hamshiralar maoshi", Decimal(self.staff_salary)),
             ("/material", "Material rasxod", self.material_total),

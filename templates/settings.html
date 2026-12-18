@@ -11,7 +11,16 @@
   </section>
 
   <section class="panel">
-    <h2>2. Shifokorlar</h2>
+    <h2>2. Investor</h2>
+    <p class="muted">Kassaga tushgan umumiy pulning necha foizi investorga beriladi. Investor bo'lmasa — 0.</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <input type="text" name="investor_name" value="{{ investor[0] }}" placeholder="Investor ismi" aria-label="Investor ismi" style="min-width:220px">
+      <label class="pct"><input type="number" name="investor_pct" value="{{ investor[1]|foiz }}" min="0" max="100" step="0.5" inputmode="decimal" required aria-label="Investor foizi"> %</label>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>3. Shifokorlar</h2>
     <p class="muted">Har bir shifokor o'ziga tushgan pulning necha foizini oladi.</p>
     <table>
       <thead><tr><th>Shifokor</th><th class="r">Foizi</th></tr></thead>
@@ -25,7 +34,7 @@
   </section>
 
   <section class="panel">
-    <h2>3. Hamshiralar</h2>
+    <h2>4. Hamshiralar</h2>
     <p class="muted">Maosh = kelgan kunlar × kunlik summa. Yakshanba yoki qo'shimcha ishlagan kunga yana «qo'shimcha» summa qo'shiladi. Kelgan kunlar «Hamshiralar → Grafik»da yoki bot davomatida belgilanadi.</p>
     <table>
       <thead><tr><th>Hamshira</th><th class="r">Kunlik summa</th><th class="r">Qo'shimcha kun</th></tr></thead>

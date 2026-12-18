@@ -116,13 +116,32 @@ class Percents:
         value = json.loads(self.path.read_text(encoding="utf-8")).get("shifokorlar")
         return fallback if value is None else float(value)
 
+    def investor(self) -> tuple[str, float]:
+        """Investor: (ismi, kassadan foizi). Yo'q bo'lsa ('Investor', 0)."""
+        if not self.path.exists():
+            return "Investor", 0.0
+        inv = json.loads(self.path.read_text(encoding="utf-8")).get("investor") or {}
+        return (inv.get("name") or "Investor"), float(inv.get("pct") or 0)
+
+    def save_investor(self, name: str, pct: float) -> None:
+        data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+        data["investor"] = {"name": name.strip() or "Investor", "pct": pct}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.path)
+
     def save(self, doctors: dict[str, float], default: float = 0.0, clinic: float | None = None,
              doctors_share: float | None = None) -> None:
         clinic = self.clinic_percent() if clinic is None else clinic
         doctors_share = self.doctors_percent() if doctors_share is None else doctors_share
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"default": default, "klinika": clinic, "shifokorlar": doctors_share, "doctors": doctors}, ensure_ascii=False, indent=2),
+        old = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+        data = {"default": default, "klinika": clinic, "shifokorlar": doctors_share, "doctors": doctors}
+        if old.get("investor"):
+            data["investor"] = old["investor"]
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
                        encoding="utf-8")
         tmp.replace(self.path)
 
@@ -251,6 +270,8 @@ class Service:
         material = groups["material"]
         return finance.Overview(
             clinic_pct=Decimal(str(self.percents.clinic_percent())),
+            investor_pct=Decimal(str(self.percents.investor()[1])),
+            investor_name=self.percents.investor()[0],
             done_total=sum((money(it.get("price_with_discount")) for it in done), money(0)),
             done_count=len(done),
             kassa_total=rep.kassa_total,

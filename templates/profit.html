@@ -9,6 +9,7 @@
     <tbody>
       <tr class="strong"><td><a class="rowlink" href="/kassa?{{ q }}">Kassaga tushgan</a></td><td class="r">{{ o.kassa_total|pul }}</td></tr>
       <tr><td class="indent"><a class="rowlink" href="/klinika?{{ q }}">− Klinika ulushi ({{ o.clinic_pct|pul }}%)</a></td><td class="r">{{ o.clinic_share|pul }}</td></tr>
+      {% if o.investor_pct %}<tr><td class="indent"><a class="rowlink" href="/sozlamalar">− {{ o.investor_name }} ({{ o.investor_pct|foiz }}%)</a></td><td class="r">{{ o.investor_share|pul }}</td></tr>{% endif %}
       <tr><td class="indent"><a class="rowlink" href="/shifokorlar?{{ q }}">− Shifokorlar maoshi</a></td><td class="r">{{ o.doctors_salary|pul }}</td></tr>
       <tr><td class="indent"><a class="rowlink" href="/xodimlar?{{ q }}">− Hamshiralar oyligi</a></td><td class="r">{{ o.staff_salary|pul }}</td></tr>
       <tr><td class="indent"><a class="rowlink" href="/tolovlar?{{ q }}">− Amaldagi material to'lovlari</a></td><td class="r">{{ o.material_paid|pul }}</td></tr>
