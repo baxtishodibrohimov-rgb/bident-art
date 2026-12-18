@@ -17,6 +17,7 @@ yoziladi, xato esa `meta.xatolar` ga tushadi; tez rejimda o'sha jadvalning eski 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
 import os
@@ -30,6 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from client import CliniccardsClient, CliniccardsError, RateLimiter  # noqa: E402
+import sana  # noqa: E402
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
@@ -110,7 +112,8 @@ CREATE TABLE spendings (           -- klinika xarajatlari (schyotlar); amount �
 CREATE TABLE spending_payments (spending_id TEXT, amount REAL, cash_desk_id TEXT, cash_desk TEXT,
     cash_desk_type TEXT, payment_type TEXT);
 CREATE TABLE cash_flow (           -- kassa harakati: barcha kirim-chiqimlar
-    id INTEGER PRIMARY KEY, date TEXT, type TEXT, amount REAL, acquiring REAL, currency TEXT,
+    -- id: API id bermaydi — mazmun xeshi + shu mazmundagi tartib raqami (qayta yuklashda o'zgarmaydi)
+    id TEXT PRIMARY KEY, date TEXT, type TEXT, amount REAL, acquiring REAL, currency TEXT,
     cash_desk_id TEXT, cash_desk TEXT, created_by TEXT, created_by_id TEXT, comment TEXT,
     category TEXT, subcategory TEXT, member_id TEXT, member TEXT, supplier TEXT, patient_id TEXT, patient TEXT
 );
@@ -148,6 +151,7 @@ CREATE INDEX ix_stock_items ON stock_invoice_items(invoice_id);
 CREATE INDEX ix_stock_prod ON stock_invoice_items(product_id);
 """
 
+SCHEMA_VERSION = "2"   # o'zgarsa — keyingi yangilash avtomatik to'liq (hammasi qaytadan) bo'ladi
 PLAN_STATUSES = ("NEW", "DONE", "INVOICED")
 OUT_HINTS = ("OUT", "WRITE", "SPIS", "RETURN", "EXPENSE", "CONSUM", "USE")
 CHILDREN = {"invoices": ("invoice_items", "invoice_id"), "spendings": ("spending_payments", "spending_id"),
@@ -196,14 +200,9 @@ def plain(text) -> str:
 
 
 def day(value) -> str:
-    """'2025-01-21 …', '01.21.2025' (Cliniccards kassa harakati) → '2025-01-21'."""
-    raw = str(value or "").strip()
-    for pattern in ("%Y-%m-%d", "%m.%d.%Y", "%d.%m.%Y"):
-        try:
-            return datetime.strptime(raw[:10], pattern).date().isoformat()
-        except ValueError:
-            continue
-    return raw[:10]
+    """'2025-01-21 …' yoki '21.01.2025' → '2025-01-21'. Davrli javoblar fetch_period da oldindan
+    sana.normalize bilan (so'ralgan davr va klinika tartibi bo'yicha) ISO ga o'giriladi."""
+    return sana.parse_day(value) or str(value or "").strip()[:10]
 
 
 def invoice_sign(t) -> int:
@@ -317,7 +316,7 @@ def spending_rows(sp: dict):
 
 
 def cash_flow_row(c: dict):
-    return (None, day(c.get("date_issued") or c.get("date")), _s(c.get("type")), _num(c.get("amount")),
+    return ("", day(c.get("date_issued") or c.get("date")), _s(c.get("type")), _num(c.get("amount")),
             _num(c.get("acquiring")), _s(c.get("currency")), _id(c.get("cash_desk_id")), _s(c.get("cash_desk_name")),
             _s(c.get("created_by")), _id(c.get("created_by_id")), _s(c.get("comment")),
             _name(c.get("spendings_category")), _name(c.get("spendings_subcategory")),
@@ -358,6 +357,20 @@ def space_row(s: dict):
             _s(s.get("type")), _s(s.get("note")), _s(s.get("created_by")), _s(s.get("space_start")), _s(s.get("space_end")))
 
 
+def store_cash_flow(conn, rows):
+    """Kassa harakati: API qatorga id bermaydi. Kalit = mazmun xeshi + shu mazmundagi nechanchi qator
+    (bir kunda bir xil ikki to'lov bo'lsa — #0 va #1). Qayta yuklashda kalit o'zgarmaydi → takrorlanmaydi."""
+    seen: dict[str, int] = {}
+    out = []
+    for r in rows:
+        row = cash_flow_row(r)
+        base = hashlib.sha1(json.dumps(row[1:], ensure_ascii=False).encode()).hexdigest()[:20]
+        n = seen.get(base, 0)
+        seen[base] = n + 1
+        out.append((f"{base}#{n}", *row[1:]))
+    return _insert(conn, "cash_flow", out)
+
+
 def _insert(conn, table: str, rows):
     rows = list(rows)
     if rows:
@@ -392,7 +405,7 @@ PERIOD = [
     ("invoices", "/invoices", "invoices", "date", _store("invoices", invoice_rows)),
     ("receipts", "/receipts", "receipts", "date_created", _store("receipts", receipt_row)),
     ("spendings", "/spendings/", "spendings", "date", _store("spendings", spending_rows)),
-    ("cash-flow-operations", "/cash-flow-operations", "cash_flow", "date", _store("cash_flow", cash_flow_row)),
+    ("cash-flow-operations", "/cash-flow-operations", "cash_flow", "date", store_cash_flow),
     ("stock-invoices", "/stock-invoices", "stock_invoices", "date", _store("stock_invoices", stock_rows)),
     ("reminders", "/reminders", "reminders", "date", _store("reminders", reminder_row)),
     ("waitings", "/waitings/", "waitings", "date_created", _store("waitings", waiting_row)),
@@ -513,13 +526,19 @@ def fetch_period(conn, client, start: date, end: date, err, window: bool = False
     o'chirilib yangisi yoziladi (API xato bersa — eski qatorlar tegilmaydi)."""
     n = {}
     for name, path, table, datecol, store in PERIOD:
-        rows = []
+        parts = []
         try:
             for a, b in ranges(start, end, 3):
-                rows.extend(client.get(path, {"from": a.isoformat(), "to": b.isoformat()}) or [])
+                parts.append((a, b, client.get(path, {"from": a.isoformat(), "to": b.isoformat()}) or []))
         except CliniccardsError as e:
             err(name, e)
             continue
+        # «05.03.2026» — 5-mart (klinika tartibi butun javobdan aniqlanadi, so'ralgan davr ham hisobga olinadi)
+        order = sana.detect_order(r.get(f) for _, _, part in parts for r in part if isinstance(r, dict)
+                                  for f in sana.DATE_FIELDS)
+        rows = []
+        for a, b, part in parts:
+            rows.extend(sana.normalize(part, a, b, order=order))
         if window and datecol:
             span = (start.isoformat(), end.isoformat())
             if table in CHILDREN:
@@ -598,6 +617,7 @@ def full_sync(client, out: Path, start: date, log=print) -> dict:
         n["stages"] = fetch_stages(conn, client, err)
         n["deposits"] = fetch_deposits(conn, client, err)
         conn.execute("INSERT OR REPLACE INTO meta VALUES ('start', ?)", (start.isoformat(),))
+        conn.execute("INSERT OR REPLACE INTO meta VALUES ('sxema', ?)", (SCHEMA_VERSION,))
         _finish(conn, err, full=True)
     conn.close()
     _publish(tmp, out)
@@ -639,10 +659,10 @@ def needs_full(out: Path, hours: float = 20) -> bool:
         return True
     try:
         conn = sqlite3.connect(f"file:{out}?mode=ro", uri=True)
-        current = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='cash_flow'").fetchone()[0]
+        ver = conn.execute("SELECT value FROM meta WHERE key='sxema'").fetchone()
         row = conn.execute("SELECT value FROM meta WHERE key='full_synced_at'").fetchone()
         conn.close()
-        return not current or not row or \
+        return not ver or ver[0] != SCHEMA_VERSION or not row or \
             datetime.now() - datetime.strptime(row[0], "%Y-%m-%d %H:%M") > timedelta(hours=hours)
     except (sqlite3.Error, ValueError):
         return True

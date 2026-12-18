@@ -133,7 +133,7 @@ SALARY_WORDS = ("oylik", "maosh", "зарплат", "заработ", "salary")
 def is_counterparty(r: dict) -> bool:
     """Kontragentmi (dasturdagi «Moliya» bo'limi qoidasi): oylik, xodimga berilgan pul va «Ishxona» — yo'q."""
     cat, sub = norm(r.get("category")), norm(r.get("subcategory"))
-    if cat == "ishxona" or r.get("member_id") or r.get("member"):
+    if cat == norm("ishxona") or r.get("member_id") or r.get("member"):
         return False
     return not any(w in f"{cat} {sub}" or w in f"{r.get('category') or ''} {r.get('subcategory') or ''}".lower()
                    for w in SALARY_WORDS)
@@ -557,7 +557,9 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         """Kontragentlar (yetkazib beruvchilar, laboratoriyalar, ustalar...) va ular bilan hisob-kitob — hisobot dasturining
         «Moliya» (kontragentlar) bo'limi bilan bir xil: shifokor oyligi, assistent oyligi, xodimga berilgan pul va «Ishxona»
         toifasi KIRMAYDI. hammasi=true — ular ham (barcha xarajat oluvchilar).
-        qidiruv bo'sh — hammasi ro'yxati: schyotlar soni, summasi, to'langani, qarz (to'lanmagan qismi), ombor nakladnoylari summasi, oxirgi sana.
+        To'langan — Cliniccards kabi kassadan shu kontragentga berilgan BARCHA pul (schyotga bog'lanmagani ham), qaytarishlar minus;
+        balans = to'langan − schyotlar (Cliniccards «Баланс»: minus — biz qarzmiz).
+        qidiruv bo'sh — hammasi ro'yxati: schyotlar soni, summasi, to'langani, qarz, balans, ombor nakladnoylari summasi, oxirgi sana.
         qidiruv berilsa (nomining bir qismi) — shu kontragentning to'liq tarixi: schyotlar, kassadan to'lovlar (sana, kassa, summa),
         ombor nakladnoylari, jami va qarz.
         dan/gacha (YYYY-MM-DD) berilmasa — butun ko'chirilgan davr.
@@ -566,48 +568,74 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         a, b = _period(dan or start, gacha or "2100-12-31")
         sp = spend_rows(a, b)
         st = q("SELECT * FROM stock_invoices WHERE date BETWEEN ? AND ? AND supplier<>'' ORDER BY date", (a, b))
-        cf = q("SELECT * FROM cash_flow WHERE date BETWEEN ? AND ? AND (supplier<>'' OR member<>'') ORDER BY date", (a, b))
+        cf = q("SELECT * FROM cash_flow WHERE date BETWEEN ? AND ? AND (supplier<>'' OR member<>'') "
+               "AND type IN ('SPENDING', 'MONEYBACK') AND coalesce(patient_id, '')='' AND coalesce(patient, '')='' "
+               "ORDER BY date", (a, b))
+        for r in cf:
+            r["kimga"] = r["supplier"] or r["member"]
         if not hammasi:
-            sp = [r for r in sp if is_counterparty(r)]
-            cf = [r for r in cf if is_counterparty(r)]
+            # Cliniccards «Контрагенты» kabi oluvchi bo'yicha: kamida bitta kontragent schyoti bo'lsa — BARCHA
+            # schyot va to'lovlari bilan; faqat oylik / xodimga / «Ishxona» bo'lsa — butunlay chiqadi.
+            keep = {norm(r["kimga"]) for r in sp if is_counterparty(r)}
+            drop = {norm(r["kimga"]) for r in sp} - keep
+            sp = [r for r in sp if norm(r["kimga"]) in keep]
+            cf = [r for r in cf if norm(r["kimga"]) in keep or (norm(r["kimga"]) not in drop and is_counterparty(r))]
+
+        def paid_of(rows) -> float:
+            """To'langan — kassadan shu oluvchiga berilgan barcha pul (schyotga bog'lanmagani ham), qaytarishlar minus."""
+            return sum(abs(r["amount"] or 0) * (1 if r["type"] == "SPENDING" else -1) for r in rows)
+
         if not qidiruv:
             agg: dict = {}
+
+            def slot(name):
+                return agg.setdefault(name, {"schyotlar": 0, "summa": 0.0, "tolov": [], "ombor": 0.0, "oxirgi": ""})
             for r in sp:
-                v = agg.setdefault(r["kimga"], {"schyotlar": 0, "summa": 0.0, "tolangan": 0.0, "ombor": 0.0, "oxirgi": ""})
+                v = slot(r["kimga"])
                 v["schyotlar"] += 1
                 v["summa"] += r["amount"]
-                v["tolangan"] += r["paid"]
+                v["oxirgi"] = max(v["oxirgi"], r["date"])
+            names = {norm(k): k for k in agg}
+            for r in cf:
+                v = slot(names.get(norm(r["kimga"]), r["kimga"]))
+                v["tolov"].append(r)
                 v["oxirgi"] = max(v["oxirgi"], r["date"])
             for r in st:
-                v = agg.setdefault(r["supplier"], {"schyotlar": 0, "summa": 0.0, "tolangan": 0.0, "ombor": 0.0, "oxirgi": ""})
+                v = slot(names.get(norm(r["supplier"]), r["supplier"]))
                 v["ombor"] += r["total"] * (1 if r["sign"] >= 0 else -1)
                 v["oxirgi"] = max(v["oxirgi"], r["date"])
+            for v in agg.values():
+                v["tolangan"] = paid_of(v["tolov"])
             rows = sorted(agg.items(), key=lambda x: -(x[1]["summa"] - x[1]["tolangan"]))
             return {"davr": f"{dmy(a)} – {dmy(b)}", "soni": len(rows),
+                    "izoh": "tolangan — kassadan berilgan barcha pul (qaytarishlar minus); balans = tolangan − schyotlar "
+                            "(Cliniccards «Баланс»: minus — biz qarzmiz)",
                     "umumiy_qarz": som(sum(max(v["summa"] - v["tolangan"], 0) for _, v in rows)),
                     "kontragentlar": [{"nomi": k, "schyotlar": v["schyotlar"], "summa": som(v["summa"]),
                                        "tolangan": som(v["tolangan"]), "qarz": som(v["summa"] - v["tolangan"]),
+                                       "balans": som(v["tolangan"] - v["summa"]),
                                        "ombor_nakladnoylari": som(v["ombor"]) if v["ombor"] else None,
                                        "oxirgi_sana": dmy(v["oxirgi"])} for k, v in rows[:MAX_ROWS]],
                     "malumot_holati": synced()}
         w = norm(qidiruv)
         names = sorted({r["kimga"] for r in sp if w in norm(r["kimga"])} | {r["supplier"] for r in st if w in norm(r["supplier"])}
-                       | {r["supplier"] or r["member"] for r in cf if w in norm(f"{r['supplier']} {r['member']}")})
+                       | {r["kimga"] for r in cf if w in norm(r["kimga"])})
         if not names:
             return {"xato": f"{qidiruv!r} bo'yicha kontragent topilmadi — kontragentlar() bilan ro'yxatni ko'ring"}
         out = []
         for n in names[:10]:
-            bills = [r for r in sp if r["kimga"] == n]
-            pays = [r for r in cf if n in (r["supplier"], r["member"])]
-            stock = [r for r in st if r["supplier"] == n]
-            total, paid = sum(r["amount"] for r in bills), sum(r["paid"] for r in bills)
+            bills = [r for r in sp if norm(r["kimga"]) == norm(n)]
+            pays = [r for r in cf if norm(r["kimga"]) == norm(n)]
+            stock = [r for r in st if norm(r["supplier"]) == norm(n)]
+            total, paid = sum(r["amount"] for r in bills), paid_of(pays)
             out.append({"nomi": n, "schyotlar_jami": som(total), "tolangan": som(paid), "qarz": som(total - paid),
+                        "balans": som(paid - total),
+                        "schyotga_bog'langan_tolov": som(sum(r["paid"] for r in bills)),
                         "schyotlar": [spend_view(r) for r in bills[:200]],
                         "kassadan_tolovlar": [{"sana": dmy(r["date"]), "turi": r["type"], "summa": som(r["amount"]),
                                                "kassa": r["cash_desk"], "izoh": r["comment"] or None,
                                                "kiritdi": r["created_by"] or None} for r in pays[:200]],
-                        "kassadan_tolovlar_jami": som(sum(abs(r["amount"]) for r in pays if r["type"] == "SPENDING")
-                                                      - sum(abs(r["amount"]) for r in pays if r["type"] == "MONEYBACK")),
+                        "kassadan_tolovlar_jami": som(paid),
                         "ombor_nakladnoylari": [{"sana": dmy(r["date"]), "raqam": r["number"], "turi": r["type"],
                                                  "summa": som(r["total"]), "izoh": r["comments"] or None} for r in stock[:200]]})
         return {"davr": f"{dmy(a)} – {dmy(b)}", "kontragentlar": out, "malumot_holati": synced()}

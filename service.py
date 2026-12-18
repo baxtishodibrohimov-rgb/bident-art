@@ -10,6 +10,7 @@ from pathlib import Path
 
 import details
 import finance
+import sana
 import material_payments
 from client import CliniccardsClient, CliniccardsError
 from dataclasses import dataclass
@@ -288,18 +289,34 @@ class Service:
         return details.expenses_by_recipient(finance.split_spendings(self.spendings(period))["material"])
 
     def invoice_detail(self, period: Period) -> list[details.Group]:
-        """Kontragentlar: shifokor/assistent oyligi va «Ishxona» chiqarib tashlangan, qolgan hamma xarajat."""
-        rows = [sp for sp in finance.split_spendings(self._spendings_history(period))["material"]
-                if finance.spending_name(sp.get("spendings_category")).casefold() != "ishxona"]
-        return details.expenses_by_recipient(rows)
+        """Kontragentlar (Cliniccards «Контрагенты» kabi, oluvchi bo'yicha): kamida bitta kontragent schyoti bor
+        oluvchi — uning BARCHA schyotlari bilan (balans Cliniccards bilan bir xil chiqishi uchun). Faqat oylik
+        (shifokor/assistent), xodimga berilgan pul yoki «Ishxona» schyotlari bor oluvchi chiqarib tashlanadi."""
+        groups, _skip = self._counterparty_groups(period)
+        return groups
+
+    def _counterparty_groups(self, period: Period) -> tuple[list[details.Group], set[str]]:
+        hist = self._spendings_history(period)
+        keep = {details.name_key(" ".join(details.expense_row(sp)["supplier"].split()))
+                for sp in hist if material_payments.is_counterparty(sp)}
+        groups = details.expenses_by_recipient(hist)
+        return [g for g in groups if g.key in keep], {g.name for g in groups if g.key not in keep}
 
     def _cash_flow(self, p: Period) -> list[dict]:
-        return self._cached(f"cash-flow:{p.start}:{p.end}", lambda: [
-            row for a, b in month_ranges(p.start, p.end, 12) for row in self.client.cash_flow_operations(a, b)])
+        def load():
+            parts = [(a, b, self.client.cash_flow_operations(a, b)) for a, b in month_ranges(p.start, p.end, 12)]
+            order = sana.detect_order(r.get("date_issued") for _, _, rows in parts for r in rows)
+            # «05.03.2026» = 5-mart: kassa sanalari so'ralgan davr va klinika tartibi bo'yicha ISO ga o'giriladi
+            return [row for a, b, rows in parts for row in sana.normalize([dict(r) for r in rows], a, b, order=order)]
+        return self._cached(f"cash-flow:{p.start}:{p.end}", load)
 
     def counterparty_payments(self, p: Period, groups: list[details.Group] | None = None) -> list[material_payments.Payment]:
         invoices = (row for group in groups or () for row in group.rows)
-        return material_payments.counterparty_payments(self._cash_flow(p), p, invoices)
+        try:
+            _groups, skip = self._counterparty_groups(p)
+        except CliniccardsError:
+            skip = set()
+        return material_payments.counterparty_payments(self._cash_flow(p), p, invoices, skip)
 
     def material_payment_report(self, period, *, with_invoices: bool = False) -> material_payments.PaymentReport:
         p = as_period(period)

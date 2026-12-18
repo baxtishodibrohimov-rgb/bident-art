@@ -459,6 +459,50 @@ def test_finance_shows_counterparties_without_salaries_and_office(svc, monkeypat
     assert "Xodim A" not in c.get("/material?oy=2026-11").text
 
 
+def test_finance_balance_matches_cliniccards(svc, monkeypatch):
+    """Cliniccards «Контрагенты»: to'langan = kassadan berilgan barcha pul (dd.mm.yyyy sana, schyotsiz to'lov,
+    qaytarish minus); aralash kontragentning «Oshxonaga» schyoti ham hisobda; faqat oylik oluvchi chiqadi."""
+    svc.start_date = date(2026, 1, 1)
+    monkeypatch.setattr("db.today", lambda: "2026-12-18")
+    bills = [
+        {"id": 1, "date_issued": "2026-02-20", "supplier": {"id": 9, "name": "Jahongir"}, "amount": "3370200", "paid": "3370200",
+         "spendings_category": {"name": "Material"}, "spendings_subcategory": {"name": "Ortodontiya"},
+         "payments": [{"amount": -3000000, "cash_desk_id": 2, "cash_desk_name": "Karta"},
+                      {"amount": -370200, "cash_desk_id": 1, "cash_desk_name": "Naqd so'm"}]},
+        {"id": 2, "date_issued": "2026-08-07", "supplier": {"id": 9, "name": "Jahongir"}, "amount": "14520000", "paid": "0",
+         "spendings_category": {"name": "Material"}, "spendings_subcategory": {"name": "Ortodontiya"}},
+        {"id": 3, "date_issued": "2026-10-29", "supplier": {"id": 9, "name": "Jahongir"}, "amount": "800000", "paid": "0",
+         "spendings_category": {"name": "Ishxona"}, "spendings_subcategory": {"name": "Oshxonaga"}},
+        {"id": 4, "date_issued": "2026-12-01", "supplier": {"id": 8, "name": "Havoxon"}, "amount": "1680000", "paid": "1680000",
+         "spendings_category": {"name": "Oyliklar"}, "spendings_subcategory": {"name": "Asistentlar oyligi"}},
+    ]
+    ops = [  # Cliniccards kassa harakati: dd.mm.yyyy
+        {"type": "SPENDING", "date_issued": "05.03.2026", "amount": "3000000", "cash_desk_id": "2", "cash_desk_name": "Karta",
+         "currency": "UZS", "supplier": "Jahongir", "spendings_category": "Material"},
+        {"type": "SPENDING", "date_issued": "11.03.2026", "amount": "370200", "cash_desk_id": "1",
+         "cash_desk_name": "Naqd so'm", "currency": "UZS", "supplier": "Jahongir"},
+        {"type": "SPENDING", "date_issued": "10.09.2026", "amount": "8000000", "cash_desk_id": "1",
+         "cash_desk_name": "Naqd so'm", "currency": "UZS", "supplier": "Jahongir"},        # schyotga bog'lanmagan
+        {"type": "MONEYBACK", "date_issued": "04.10.2026", "amount": "100000", "cash_desk_id": "1",
+         "cash_desk_name": "Naqd so'm", "currency": "UZS", "supplier": "Jahongir"},        # qaytarish
+        {"type": "SPENDING", "date_issued": "01.12.2026", "amount": "1680000", "cash_desk_id": "1",
+         "cash_desk_name": "Naqd so'm", "currency": "UZS", "supplier": "Havoxon"},
+    ]
+    monkeypatch.setattr(svc.client, "spendings", lambda a, b: [x for x in bills if a.isoformat() <= x["date_issued"] <= b.isoformat()])
+    monkeypatch.setattr(svc.client, "cash_flow_operations", lambda a, b: [
+        o for o in ops if a.isoformat() <= f"{o['date_issued'][6:]}-{o['date_issued'][3:5]}-{o['date_issued'][:2]}" <= b.isoformat()])
+    c = _client(svc, monkeypatch)
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    res = c.get("/moliya")
+    st = res.context["statements"]
+    assert list(st) == ["jahongir"]                                   # Havoxon (faqat oylik) — yo'q
+    j = st["jahongir"]
+    assert j.invoices.total == 18690200 and j.paid_total == 11270200 and j.balance == -7420000
+    assert sorted(p.date for p in j.payments) == ["2026-03-05", "2026-03-11", "2026-09-10", "2026-10-04"]
+    mar = c.get("/moliya?oy=2026-03").context["statements"]["jahongir"]
+    assert mar.paid_total == 3370200                                  # 05.03 va 11.03 — mart (may/noyabr emas)
+
+
 def test_finance_shows_counterparty_payments_without_invoice(svc, monkeypatch):
     svc.start_date = date(2026, 2, 1)
     monkeypatch.setattr("db.today", lambda: "2026-03-10")

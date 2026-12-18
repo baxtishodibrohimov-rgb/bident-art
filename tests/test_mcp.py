@@ -93,7 +93,7 @@ def fake_api(request: httpx.Request) -> httpx.Response:
              "supplier": {"id": 78, "name": "Rasuljonov Abdulatif"}, "spendings_category": {"id": 2, "name": "Oyliklar"}},
         ] if inside(x["date_issued"])]
     elif p.endswith("/cash-flow-operations"):
-        mdy = lambda n: (T + timedelta(days=n)).strftime("%m.%d.%Y")  # noqa: E731
+        mdy = lambda n: (T + timedelta(days=n)).strftime("%d.%m.%Y")  # noqa: E731  (klinikada dd.mm.yyyy)
         data = [x for x in [
             {"date_issued": mdy(-3), "type": "PAYMENT", "amount": "250000", "cash_desk_name": "Naqd", "cash_desk_id": "5",
              "patient": "Karimov Anvar", "patient_id": "1", "created_by": "Admin"},
@@ -131,8 +131,8 @@ def fake_api(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"result": "success", "data": data})
 
 
-def day_of(mdy: str) -> str:
-    m, d, y = mdy.split(".")
+def day_of(dmy: str) -> str:
+    d, m, y = dmy.split(".")
     return f"{y}-{m}-{d}"
 
 
@@ -467,3 +467,83 @@ def test_sklad_holati(built, monkeypatch):
     assert sent == [("GET", "sklad", {"dan": "2026-12-10"})]
     assert r["davr"] == "10.12.2026 – 17.12.2026" and r["klinika_ishladi"] == {"17.12.2026": "ishladi"}
     assert r["hisobotlar"][0]["sana"] == "17.12.2026" and r["kam_qolgan"][0]["oxirgi_narx"] == "45 000 so'm"
+
+
+def test_cash_flow_dates_and_no_duplicates(tmp_path):
+    """Kassa harakati: «01.12.2026» = 1-dekabr; qayta yuklashda takrorlanmaydi, bir kundagi ikkita bir xil to'lov qoladi."""
+    from datetime import date as _date
+    import sana
+    assert sana.parse_day("05.03.2026") == "2026-03-05" and sana.parse_day("01.12.2026") == "2026-12-01"
+    assert sana.parse_day("21.01.2025") == "2025-01-21" and sana.parse_day("01.21.2025") == "2025-01-21"
+    assert sana.parse_day("05.03.2026", order="mdy") == "2026-05-03"
+    # davr ichida faqat bitta o'qish to'g'ri kelsa — o'shasi (tartib mdy bo'lsa ham)
+    assert sana.parse_day("05.03.2026", _date(2026, 3, 1), _date(2026, 3, 31), order="mdy") == "2026-03-05"
+    assert sana.detect_order(["01.12.2026", "18.12.2026"]) == "dmy" and sana.detect_order(["12.18.2026"]) == "mdy"
+    assert sana.detect_order(["01.12.2026"]) is None
+
+    small = [T - timedelta(days=n) for n in range(1, 59) if (T - timedelta(days=n)).day <= 12
+             and (T - timedelta(days=n)).day != (T - timedelta(days=n)).month][:2]
+    old = next(T - timedelta(days=n) for n in range(90, 180) if (T - timedelta(days=n)).day <= 12
+               and (T - timedelta(days=n)).day != (T - timedelta(days=n)).month)
+    truth = [  # (haqiqiy sana, summa, oluvchi)
+        (small[0], 1680000, "Havoxon"), (small[0], 50000, "Senich"), (small[0], 50000, "Senich"),  # 2 ta bir xil — ikkalasi haqiqiy
+        (small[1], 700000, "Jahongir"), (old, 1830000, "Jahongir"), (T - timedelta(days=1), 2500000, "Jahongir")]
+
+    def api(request):
+        p, prm = request.url.path, dict(request.url.params)
+        if p.endswith("/cash-flow-operations"):
+            a, b = _date.fromisoformat(prm["from"]), _date.fromisoformat(prm["to"])
+            return httpx.Response(200, json={"result": "success", "data": [
+                {"date_issued": d.strftime("%d.%m.%Y"), "type": "SPENDING", "amount": str(x), "cash_desk_id": "5",
+                 "cash_desk_name": "Naqd so'm", "currency": "UZS", "supplier": who, "created_by": "Admin"}
+                for d, x, who in truth if a <= d <= b]})
+        return fake_api(request)
+    client = CliniccardsClient("t", transport=httpx.MockTransport(api), limiter=RateLimiter(10_000, 1))
+    db = tmp_path / "m.db"
+    mirror.full_sync(client, db, T - timedelta(days=200), log=lambda *_: None)
+    for _ in range(3):                              # har soatlik tez yangilash
+        mirror.quick_sync(client, db, log=lambda *_: None)
+    c = sqlite3.connect(db)
+    got = sorted(c.execute("SELECT date, amount, supplier FROM cash_flow").fetchall())
+    assert got == sorted((d.isoformat(), float(x), who) for d, x, who in truth)
+    assert c.execute("SELECT COUNT(DISTINCT id) FROM cash_flow").fetchone()[0] == len(truth)
+    assert c.execute("SELECT value FROM meta WHERE key='sxema'").fetchone()[0] == mirror.SCHEMA_VERSION
+    c.close()
+    assert not mirror.needs_full(db)
+    c = sqlite3.connect(db)
+    c.execute("UPDATE meta SET value='1' WHERE key='sxema'")
+    c.commit()
+    c.close()
+    assert mirror.needs_full(db)                    # eski tuzilish → keyingi yangilash to'liq
+
+
+def test_counterparty_balance_like_cliniccards(built):
+    """To'langan — kassadan shu kontragentga berilgan BARCHA pul (schyotga bog'lanmagani ham), qaytarish minus;
+    oylik / ishxona kontragenti chiqadi, aralash kontragent esa barcha schyotlari bilan qoladi."""
+    server, db, _ = built
+    c = sqlite3.connect(db)
+    c.executemany("INSERT INTO spendings(id, date, amount, paid, supplier, category, subcategory) VALUES(?,?,?,?,?,?,?)", [
+        ("j1", D(-30), 3370200, 3370200, "Jahongir", "Material", "Ortodontiya"),
+        ("j2", D(-20), 14520000, 2000000, "Jahongir", "Material", "Ortodontiya"),
+        ("j3", D(-10), 800000, 0, "Jahongir", "Ishxona", "Oshxonaga"),
+        ("h1", D(-10), 1680000, 1680000, "Havoxon", "Oyliklar", "Asistentlar oyligi"),
+        ("i1", D(-10), 500000, 500000, "Ishxona (Saidahmad aka)", "Ishxona", "Ishxonaga")])
+    c.executemany("INSERT INTO cash_flow(id, date, type, amount, cash_desk, supplier, category) VALUES(?,?,?,?,?,?,?)", [
+        ("c1", D(-30), "SPENDING", 3000000, "Karta", "Jahongir", "Material"),
+        ("c2", D(-29), "SPENDING", 370200, "Naqd", "Jahongir", ""),
+        ("c3", D(-20), "SPENDING", 2000000, "Naqd", "Jahongir", "Material"),
+        ("c4", D(-5), "SPENDING", 6000000, "Naqd", "Jahongir", ""),          # schyotga bog'lanmagan
+        ("c5", D(-4), "MONEYBACK", 100000, "Naqd", "Jahongir", ""),          # qaytarish
+        ("c6", D(-10), "SPENDING", 1680000, "Naqd", "Havoxon", ""),
+        ("c7", D(-10), "SPENDING", 500000, "Naqd", "Ishxona (Saidahmad aka)", "")])
+    c.commit()
+    c.close()
+    t = tools(server)
+    k = {r["nomi"]: r for r in t["kontragentlar"](None, None, None)["kontragentlar"]}
+    assert "Havoxon" not in k and "Ishxona (Saidahmad aka)" not in k
+    j = k["Jahongir"]
+    assert j["summa"] == "18 690 200 so'm" and j["tolangan"] == "11 270 200 so'm" and j["balans"] == "-7 420 000 so'm"
+    allk = {r["nomi"]: r for r in t["kontragentlar"](None, None, None, True)["kontragentlar"]}
+    assert allk["Havoxon"]["balans"] == "0 so'm" and allk["Ishxona (Saidahmad aka)"]["balans"] == "0 so'm"
+    d = t["kontragentlar"]("jahongir", None, None)["kontragentlar"][0]
+    assert d["tolangan"] == "11 270 200 so'm" and len(d["kassadan_tolovlar"]) == 5 and d["balans"] == "-7 420 000 so'm"

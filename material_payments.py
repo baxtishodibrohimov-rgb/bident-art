@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
+import sana
 from finance import member_info, spending_kind, spending_name
 from report import Period, money
 
@@ -51,13 +52,9 @@ class PaymentReport:
 
 
 def payment_day(value) -> str:
-    raw = str(value or "").strip()[:10]
-    for pattern in ("%Y-%m-%d", "%m.%d.%Y", "%d.%m.%Y"):
-        try:
-            return datetime.strptime(raw, pattern).date().isoformat()
-        except ValueError:
-            continue
-    return ""
+    """'2026-03-05' yoki '05.03.2026' (klinika tartibi dd.mm) → '2026-03-05'. Kassa harakati Service da
+    oldindan sana.normalize bilan o'giriladi; bu yerda qolgani uchun standart tartib."""
+    return sana.parse_day(value)
 
 
 def _key(row: dict, supplier, amount: Decimal) -> PaymentKey | None:
@@ -97,7 +94,12 @@ def _payment(operation: dict, day: str, recipient: str, kind: str, invoice: dict
     )
 
 
-def counterparty_payments(operations: list[dict], period: Period, invoices: Iterable[dict] = ()) -> list[Payment]:
+def counterparty_payments(operations: list[dict], period: Period, invoices: Iterable[dict] = (),
+                          skip: Iterable[str] = ()) -> list[Payment]:
+    """Kontragentlarga kassadan berilgan barcha pul (schyotga bog'langan-bog'lanmaganidan qat'i nazar), qaytarishlar minus.
+    invoices — kontragent schyotlari (shular nomi bo'yicha oluvchi aniqlanadi; ular kontragent hisoblanadi);
+    skip — kontragent emas deb topilgan oluvchilar (oylik, ishxona) nomlari: ularga to'lov kirmaydi."""
+    skip = {_key_name(n) for n in skip}
     invoice_names, supplier_names, member_names, payment_names = {}, {}, {}, {}
     for invoice in invoices:
         if not invoice["supplier"]:
@@ -111,13 +113,12 @@ def counterparty_payments(operations: list[dict], period: Period, invoices: Iter
         for entry in invoice["payments"]:
             if entry["id"]:
                 payment_names[entry["id"]] = invoice["supplier"]
+    known = {_key_name(n) for n in (*invoice_names.values(), *supplier_names.values(), *member_names.values())}
     rows = []
     seen = set()
     for operation in operations:
         kind = str(operation.get("type") or "").strip().upper()
         if kind not in ("SPENDING", "MONEYBACK") or operation.get("patient") or operation.get("patient_id"):
-            continue
-        if not is_counterparty(operation):
             continue
         supplier = operation.get("supplier")
         supplier_id = (supplier.get("id") if isinstance(supplier, dict) else None) or operation.get("supplier_id")
@@ -128,6 +129,9 @@ def counterparty_payments(operations: list[dict], period: Period, invoices: Iter
                      or spending_name(supplier) or spending_name(operation.get("supplier_name"))
                      or member_names.get(member_id) or spending_name(member_name))
         if not recipient or (row_id and row_id in seen):
+            continue
+        rkey = _key_name(recipient)
+        if rkey in skip or (rkey not in known and not is_counterparty(operation)):
             continue
         day = payment_day(operation.get("date_issued") or operation.get("date"))
         if day and not period.contains(day):
@@ -151,6 +155,10 @@ def _operation_kind(operation: dict) -> str | None:
 
 
 NOT_COUNTERPARTY = ("doctors", "assistants", "clinic", "salary")
+
+
+def _key_name(value) -> str:
+    return " ".join(spending_name(value).replace("ʻ", "'").replace("’", "'").replace("‘", "'").casefold().split())
 
 
 def is_counterparty(operation: dict) -> bool:
