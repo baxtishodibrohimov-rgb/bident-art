@@ -319,29 +319,31 @@ def setup(app, templates, auth, service):
 
     @router.post("/bot/xodimlar")
     def person_add(name: str = Form(...), is_taker: str = Form(""), is_checker: str = Form(""), is_admin: str = Form(""),
-                   is_attendance: str = Form(""), _=Depends(auth)):
+                   is_attendance: str = Form(""), is_super: str = Form(""), _=Depends(auth)):
         if not name.strip():
             raise HTTPException(400, "Ismini kiriting")
-        get_db().run("INSERT INTO people(name, is_taker, is_checker, is_admin, is_attendance, token) VALUES(?,?,?,?,?,?)",
+        get_db().run("INSERT INTO people(name, is_taker, is_checker, is_admin, is_attendance, is_super, token) "
+                     "VALUES(?,?,?,?,?,?,?)",
                      (name.strip(), int(bool(is_taker)), int(bool(is_checker)), int(bool(is_admin)),
-                      int(bool(is_attendance)), new_token()))
+                      int(bool(is_attendance)), int(bool(is_super)), new_token()))
         return RedirectResponse("/bot/xodimlar", status_code=303)
 
     @router.post("/bot/xodimlar/{pid}")
     def person_edit(pid: int, name: str = Form(...), is_taker: str = Form(""), is_checker: str = Form(""),
-                    is_admin: str = Form(""), is_attendance: str = Form(""), delete: str = Form(""), unlink: str = Form(""),
-                    _=Depends(auth)):
+                    is_admin: str = Form(""), is_attendance: str = Form(""), is_super: str = Form(""), delete: str = Form(""),
+                    unlink: str = Form(""), _=Depends(auth)):
         db = get_db()
         if delete:
             if db.one("SELECT 1 FROM reports WHERE person_id=? OR checked_by=?", (pid, pid)) or \
                     db.one("SELECT 1 FROM clinic_days WHERE reported_by=?", (pid,)):
-                db.run("UPDATE people SET is_taker=0, is_checker=0, is_admin=0, is_attendance=0, chat_id=NULL WHERE id=?", (pid,))
+                db.run("UPDATE people SET is_taker=0, is_checker=0, is_admin=0, is_attendance=0, is_super=0, chat_id=NULL "
+                       "WHERE id=?", (pid,))
             else:
                 db.run("DELETE FROM people WHERE id=?", (pid,))
         else:
-            db.run("UPDATE people SET name=?, is_taker=?, is_checker=?, is_admin=?, is_attendance=? WHERE id=?",
+            db.run("UPDATE people SET name=?, is_taker=?, is_checker=?, is_admin=?, is_attendance=?, is_super=? WHERE id=?",
                    (name.strip(), int(bool(is_taker)), int(bool(is_checker)), int(bool(is_admin)),
-                    int(bool(is_attendance)), pid))
+                    int(bool(is_attendance)), int(bool(is_super)), pid))
             if unlink:
                 db.run("UPDATE people SET chat_id=NULL, tg_name='', linked_at=NULL, token=? WHERE id=?", (new_token(), pid))
         return RedirectResponse("/bot/xodimlar", status_code=303)
@@ -436,6 +438,11 @@ def setup(app, templates, auth, service):
                     stock.sync(db, svc.client, stock.start_date(db, svc.start_date))
                     if get_bot():
                         get_bot().propose_orders()
+                import datchik
+                try:
+                    datchik.run_if_synced(db, get_bot())     # Cliniccards nusxasi yangilangan bo'lsa — datchiklar
+                except Exception as e:
+                    print("datchik:", e)
                 t = _dt.now(TZ)
                 if get_bot() and t.strftime("%H:%M") >= at and db.meta("last_unwritten_day") != t.strftime("%Y-%m-%d"):
                     db.set_meta("last_unwritten_day", t.strftime("%Y-%m-%d"))

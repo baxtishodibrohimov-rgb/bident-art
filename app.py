@@ -222,7 +222,53 @@ def index(request: Request, p: Period = Depends(get_period), _=Depends(auth)):
         t = datetime.now(TZ).date()
         p = Period(t, t)   # standart: bugun
     o = service().overview(p, staff_salary(p))
-    return templates.TemplateResponse(request, "index.html", {"o": o, **nav("bosh"), **period_context(p)})
+    signals = sklad_routes.get_db().one("SELECT COUNT(*) AS n FROM signallar WHERE korildi=0")["n"]
+    return templates.TemplateResponse(request, "index.html", {"o": o, "signals": signals, **nav("bosh"),
+                                                              **period_context(p)})
+
+
+# --- Datchik signallari ----------------------------------------------------------------------------
+@app.get("/signallar")
+def signals_page(request: Request, tur: str = "", hammasi: int = 0, _=Depends(auth)):
+    import datchik
+    db = sklad_routes.get_db()
+    sql, args = "SELECT * FROM signallar WHERE 1=1", []
+    if tur:
+        sql += " AND tur=?"
+        args.append(tur)
+    if not hammasi:
+        sql += " AND korildi=0"
+    rows = db.q(sql + " ORDER BY id DESC LIMIT 300", tuple(args))
+    counts = {r["tur"]: r["n"] for r in db.q("SELECT tur, COUNT(*) AS n FROM signallar WHERE korildi=0 GROUP BY tur")}
+    supers = db.q("SELECT name, chat_id FROM people WHERE is_super=1")
+    return templates.TemplateResponse(request, "signals.html", {
+        "rows": rows, "counts": counts, "turlar": datchik.TUR_UZ, "tur": tur, "hammasi": hammasi, "supers": supers,
+        "since": db.meta("datchik_boshi"), "checked": db.meta("datchik_synced"), **nav("signallar")})
+
+
+@app.post("/signallar/korildi")
+async def signals_seen(request: Request, _=Depends(auth)):
+    form = await request.form()
+    db = sklad_routes.get_db()
+    ids = [int(x) for x in form.getlist("id") if str(x).isdigit()]
+    if form.get("hammasi"):
+        db.run("UPDATE signallar SET korildi=1 WHERE korildi=0")
+    for i in ids:
+        db.run("UPDATE signallar SET korildi=1 WHERE id=?", (i,))
+    return RedirectResponse("/signallar?xabar=Belgilandi", status_code=303)
+
+
+@app.post("/signallar/tekshir")
+def signals_check(_=Depends(auth)):
+    import datchik
+    db = sklad_routes.get_db()
+    db.set_meta("datchik_synced", "")
+    try:
+        n = datchik.run_if_synced(db, sklad_routes.get_bot())
+        msg = f"Tekshirildi: {n} ta yangi signal"
+    except Exception as e:
+        msg = f"Tekshirib bo'lmadi: {e}"
+    return RedirectResponse(f"/signallar?xabar={quote(msg)}", status_code=303)
 
 
 @app.get("/ishlar")
@@ -235,9 +281,41 @@ def done_work(request: Request, p: Period = Depends(get_period), _=Depends(auth)
 @app.get("/kassa")
 def kassa(request: Request, p: Period = Depends(get_period), _=Depends(auth)):
     groups = service().kassa_detail(p)
+    total = sum((g.total for g in groups), Decimal(0))
     return templates.TemplateResponse(request, "detail_kassa.html", {
-        "groups": groups, "treating": service().treating_doctors(), "total": sum((g.total for g in groups), Decimal(0)),
+        "split": _money_split(p, total),
+        "groups": groups, "treating": service().treating_doctors(), "total": total,
         "currencies": len({g.extra for g in groups if g.extra}), **nav("bosh"), **period_context(p)})
+
+
+def _money_split(p: Period, total: Decimal) -> dict:
+    """Kassaga tushgan pul taqsimoti: klinika %, investor %, har shifokorga o'z foizi (to'lov kuni qabul qilgan
+    shifokor, bo'lmasa kurator — «Shifokor oyligi» bilan bir xil), qolgani xarajatlar uchun."""
+    svc = service()
+    clinic_pct = Decimal(str(svc.percents.clinic_percent()))
+    inv_name, inv_pct = svc.percents.investor()
+    inv_pct = Decimal(str(inv_pct))
+    q2 = lambda v: Decimal(v).quantize(Decimal("1"))  # noqa: E731
+    rows = [("Klinika", clinic_pct, q2(total * clinic_pct / 100))]
+    if inv_pct:
+        rows.append((inv_name or "Investor", inv_pct, q2(total * inv_pct / 100)))
+    doctors, unassigned, error = [], Decimal(0), ""
+    conn = ichki.mirror()
+    if conn is None:
+        error = "Cliniccards nusxasi hali yuklanmagan — shifokor ulushlari Sozlamalar → 6 dan keyin chiqadi."
+    else:
+        from mcp_server import oylik
+        try:
+            res = oylik.compute(conn, p.start.isoformat(), p.end.isoformat())
+            doctors = [(d["name"], Decimal(str(d["percent"])), q2(Decimal(str(d["ulush"]))), q2(Decimal(str(d["tushum"]))))
+                       for d in res["doctors"]]
+            unassigned = q2(Decimal(str(res["unassigned"]["tushum"])))
+        except Exception as e:  # nusxa eski sxemada bo'lsa ham kassa sahifasi ochilaversin
+            error = f"Shifokor ulushini hisoblab bo'lmadi: {e}"
+        finally:
+            conn.close()
+    given = sum((r[2] for r in rows), Decimal(0)) + sum((d[2] for d in doctors), Decimal(0))
+    return {"rows": rows, "doctors": doctors, "rest": total - given, "unassigned": unassigned, "error": error}
 
 
 @app.get("/kassa/excel")

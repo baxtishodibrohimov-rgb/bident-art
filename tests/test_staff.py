@@ -54,46 +54,62 @@ def test_payroll_rules(env):
 
 
 def test_attendance_bot(env, monkeypatch):
+    """Bitta xabarda hamma xodim: ✅ keldi · ❌ kelmadi · ➕ ko'proq · ➖ kamroq; super admin tahrirlaydi."""
     db, tg, bot = env
     a, b, c = add_worker(db, "Aziza", 150000, 50000), add_worker(db, "Bekzod", 120000, 40000), add_worker(db, "Dilshod", 100000, 30000)
-    tok, boss = new_token(), new_token()
+    tok, boss, sup, tok2 = new_token(), new_token(), new_token(), new_token()
     db.run("INSERT INTO people(name, is_attendance, token) VALUES(?,?,?)", ("Ma'mura", 1, tok))
+    db.run("INSERT INTO people(name, is_attendance, token) VALUES(?,?,?)", ("Havoxon", 1, tok2))
     db.run("INSERT INTO people(name, is_admin, token) VALUES(?,?,?)", ("Bosh shifokor", 1, boss))
+    db.run("INSERT INTO people(name, is_super, token) VALUES(?,?,?)", ("Men", 1, sup))
     bot.handle(msg(301, f"/start {tok}"))
     bot.handle(msg(302, f"/start {boss}"))
+    bot.handle(msg(303, f"/start {sup}"))
+    bot.handle(msg(304, f"/start {tok2}"))
     assert "kunlik davomat" in tg.last(301)[1]
     monkeypatch.setattr("bot.today", lambda: "2026-11-13")
-    assert bot.ask_attendance() == 1
+    assert bot.ask_attendance() == 2
     chat, text, buttons = tg.last(301)
-    assert "klinika ishladimi" in text and buttons == ["att:w:2026-11-13:1", "att:w:2026-11-13:0"]
-    bot.handle(btn(301, buttons[0]))
-    chat, text, buttons = tg.last(301)
-    assert "Kimlar keldi" in text and buttons == [f"att:t:{a}", f"att:t:{b}", f"att:t:{c}", "att:ok"]
-    edits_before = tg.n
-    bot.handle(btn(301, f"att:t:{c}"))           # Dilshod kelmadi
-    assert db.state(301)["sel"] == [a, b]
-    bot.handle(btn(301, "att:ok"))
-    chat, text, buttons = tg.last(301)
-    assert "normadan ko'p" in text and buttons == [f"att:t:{a}", f"att:t:{b}", "att:ok"]
-    bot.handle(btn(301, f"att:t:{b}"))           # Bekzod normadan ko'p
-    bot.handle(btn(301, "att:ok"))
-    final = tg.last(301)[1]
-    assert "Aziza — 150 000" in final and "Bekzod (+qo'shimcha) — 160 000" in final and "Jami: 310 000" in final
-    assert "Davomat 13.11.2026" in tg.last(302)[1]       # adminga ham
-    assert db.one("SELECT worked FROM clinic_days WHERE day='2026-11-13'")["worked"] == 1
-    assert {r["worker_id"]: r["extra"] for r in db.q("SELECT * FROM attendance")} == {a: 0, b: 1}
-    assert bot.ask_attendance() == 0                      # bugun allaqachon javob berilgan
-    bot.handle(btn(301, "att:ok"))
-    assert "allaqachon" in tg.last(301)[1]
+    assert "bugun kim keldi" in text and "13.11.2026" in text
+    day = "2026-11-13"
+    assert f"att:s:{day}:{a}:keldi" in buttons and f"att:s:{day}:{c}:kam" in buttons and f"att:save:{day}" in buttons
+    bot.handle(btn(301, f"att:s:{day}:{c}:yoq"))         # Dilshod kelmadi
+    bot.handle(btn(301, f"att:s:{day}:{b}:qoshimcha"))   # Bekzod ko'proq
+    bot.handle(btn(301, f"att:s:{day}:{a}:kam"))         # Aziza kamroq
+    assert db.state(301)["marks"] == {str(a): "kam", str(b): "qoshimcha", str(c): "yoq"}
+    bot.handle(btn(301, f"att:save:{day}"))
+    final = [m for m in tg.sent if m[0] == 301][-1][1]
+    assert "Aziza: ➖ kamroq ishladi — 100 000" in final and "Bekzod: ➕ ko'proq ishladi — 160 000" in final
+    assert "Dilshod: ❌ kelmadi" in final and "Jami: 260 000" in final
+    assert {r["worker_id"]: r["extra"] for r in db.q("SELECT * FROM attendance")} == {a: -1, b: 1}
+    assert "Davomat 13.11.2026" in tg.last(302)[1]                       # adminga
+    assert tg.last(303)[2] == [f"att:e:{day}"] and "Yubordi: Ma'mura" in tg.last(303)[1]   # super adminga tahrirlash bilan
+    assert bot.ask_attendance() == 0                                     # bugun allaqachon javob berilgan
+    # ikkinchi davomatchi kechroq saqlasa — o'zgartirmaydi
+    bot.handle(btn(304, f"att:s:{day}:{c}:keldi"))
+    assert "allaqachon yubordi" in tg.last(304)[1]
+    assert not db.one("SELECT 1 FROM attendance WHERE worker_id=?", (c,))
+    # oddiy xodim tahrirlay olmaydi, super admin tahrirlaydi
+    bot.handle(btn(301, f"att:e:{day}"))
+    assert "faqat super admin" in tg.last(301)[1]
+    bot.handle(btn(303, f"att:e:{day}"))
+    assert "tahrirlash" in tg.last(303)[1] and db.state(303)["marks"][str(c)] == "yoq"
+    bot.handle(btn(303, f"att:s:{day}:{c}:keldi"))
+    bot.handle(btn(303, f"att:save:{day}"))
+    assert {r["worker_id"]: r["extra"] for r in db.q("SELECT * FROM attendance")} == {a: -1, b: 1, c: 0}
+    assert "Men davomatni tahrirladi" in tg.last(302)[1] and "Oldin" in tg.last(302)[1]
     # boshqa kuni: klinika ishlamadi
     monkeypatch.setattr("bot.today", lambda: "2026-11-14")
     bot.ask_attendance()
-    bot.handle(btn(301, tg.last(301)[2][1]))
-    assert "ishlamadi" in tg.last(301)[1]
+    bot.handle(btn(301, "att:off:2026-11-14"))
+    assert "ishlamadi" in [m for m in tg.sent if m[0] == 301][-1][1]
     assert db.one("SELECT worked FROM clinic_days WHERE day='2026-11-14'")["worked"] == 0
     # davomat vazifasi yo'q odam tugmani bossa — hech narsa
-    bot.handle(btn(302, "att:w:2026-11-15:1"))
+    bot.handle(btn(302, "att:save:2026-11-15"))
     assert not db.one("SELECT 1 FROM clinic_days WHERE day='2026-11-15'")
+    # dam olish kuni kamroq ishlagan — qo'shimcha yo'q, ayriladi
+    staff.set_mark(db, "2026-11-15", a, "kam")
+    assert staff.payroll(db, date(2026, 11, 15), date(2026, 11, 15))[0].total == 100000
 
 
 def test_staff_pages(env, tmp_path, monkeypatch):

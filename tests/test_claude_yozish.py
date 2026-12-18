@@ -372,7 +372,9 @@ def test_staff_overview_and_app_sql(mirror_db):
     # SELECT: maxfiy ustun NULL, yozish va boshqa amallar rad etiladi
     r = ichki.app_select(db, "SELECT name, token, token AS t FROM people ORDER BY id")
     assert r["ustunlar"] == ["name", "token", "t"] and r["qatorlar"][0] == ["Karimova Madina", None, None]
-    assert all(v is None for row in ichki.app_select(db, "SELECT * FROM people")["qatorlar"] for v in row[-6:-5])
+    allp = ichki.app_select(db, "SELECT * FROM people")
+    ti = allp["ustunlar"].index("token")
+    assert all(row[ti] is None for row in allp["qatorlar"])
     assert "secret-tok" not in str(ichki.app_select(db, "SELECT * FROM people"))
     assert "secret-tok" not in str(ichki.app_select(db, "SELECT group_concat(token) FROM people"))
     for bad in ("DELETE FROM people", "UPDATE people SET name='x'", "SELECT 1; DELETE FROM people",

@@ -6,22 +6,22 @@
 <section class="panel"><div class="scroll"><table class="sched">
   <thead>
     <tr><th>Hamshira</th>{% for d in days %}<th class="c {{ 'rest' if d.weekday() in rest }}">{{ d.day }}<br><span class="muted">{{ wd[d.weekday()] }}</span></th>{% endfor %}
-      <th class="r">Kun</th><th class="r">Qo'sh.</th><th class="r">Jami</th></tr>
-    <tr><td class="muted">Klinika</td>{% for d in days %}{% set c = clinic.get(d.isoformat()) %}<td class="c {{ 'rest' if d.weekday() in rest }}">{% if c == 1 %}<span style="color:var(--good)">●</span>{% elif c == 0 %}<span class="muted">—</span>{% endif %}</td>{% endfor %}<td colspan="3"></td></tr>
+      <th class="r">Kun</th><th class="r">Qo'sh.</th><th class="r">Kam</th><th class="r">Jami</th></tr>
+    <tr><td class="muted">Klinika</td>{% for d in days %}{% set c = clinic.get(d.isoformat()) %}<td class="c {{ 'rest' if d.weekday() in rest }}">{% if c == 1 %}<span style="color:var(--good)">●</span>{% elif c == 0 %}<span class="muted">—</span>{% endif %}</td>{% endfor %}<td colspan="4"></td></tr>
   </thead>
   <tbody>
   {% for w in pays %}
     <tr><td><b>{{ w.worker.full_name }}</b><br><span class="muted">{{ w.worker.position }}</span></td>
-      {% for d in days %}{% set m = marks.get((d.isoformat(), w.worker.id)) %}{% set plus = m is not none and (m == 1 or d.weekday() in rest) %}
+      {% for d in days %}{% set m = marks.get((d.isoformat(), w.worker.id)) %}{% set plus = m is not none and m != -1 and (m == 1 or d.weekday() in rest) %}{% set minus = m == -1 %}
         <td class="c {{ 'rest' if d.weekday() in rest }}"><form method="post" action="/grafik/belgi" class="inline">
           <input type="hidden" name="day" value="{{ d.isoformat() }}"><input type="hidden" name="worker_id" value="{{ w.worker.id }}"><input type="hidden" name="back" value="/grafik?{{ q }}">
-          <input type="hidden" name="state" value="{{ 'keldi' if m is none else ('yoq' if (m == 1 or d.weekday() in rest) else 'qoshimcha') }}">
-          <button class="cell {{ 'on' if m is not none }} {{ 'plus' if plus }}" type="submit" aria-label="{{ w.worker.full_name }}, {{ d.isoformat() }}">{{ '' if m is none else ('✓+' if plus else '✓') }}</button>
+          <input type="hidden" name="state" value="{{ 'keldi' if m is none else ('yoq' if minus else ('kam' if plus else 'qoshimcha')) }}">
+          <button class="cell {{ 'on' if m is not none }} {{ 'plus' if plus }}" type="submit" aria-label="{{ w.worker.full_name }}, {{ d.isoformat() }}">{{ '' if m is none else ('✓−' if minus else ('✓+' if plus else '✓')) }}</button>
         </form></td>{% endfor %}
-      <td class="r">{{ w.worked|length }}</td><td class="r">{{ w.extra_days|length }}</td><td class="r"><b>{{ w.total|pul }}</b></td></tr>
-  {% else %}<tr><td colspan="{{ days|length + 4 }}" class="muted">Hamshira yo'q.</td></tr>{% endfor %}
+      <td class="r">{{ w.worked|length }}</td><td class="r">{{ w.extra_days|length }}</td><td class="r">{{ w.less_days|length or '' }}</td><td class="r"><b>{{ w.total|pul }}</b></td></tr>
+  {% else %}<tr><td colspan="{{ days|length + 5 }}" class="muted">Hamshira yo'q.</td></tr>{% endfor %}
   </tbody>
-  <tfoot><tr><td colspan="{{ days|length + 3 }}">Jami maosh</td><td class="r">{{ total|pul }}</td></tr></tfoot>
+  <tfoot><tr><td colspan="{{ days|length + 4 }}">Jami maosh</td><td class="r">{{ total|pul }}</td></tr></tfoot>
 </table></div></section>
-<p class="muted" style="margin:0;font-size:13px">Har kuni bot davomat beradigan hamshiradan so'raydi. Katakni bosib o'zgartiring: bo'sh → ✓ → ✓+ → bo'sh. Sariq ustun — dam olish kuni (qo'shimcha avtomatik).</p>
+<p class="muted" style="margin:0;font-size:13px">Har kuni bot davomat beradigan hamshiradan so'raydi. Katakni bosib o'zgartiring: bo'sh → ✓ → ✓+ (ko'proq ishladi) → ✓− (kamroq ishladi: qo'shimcha summa ayriladi) → bo'sh. Sariq ustun — dam olish kuni (qo'shimcha avtomatik).</p>
 {% endblock %}

@@ -9,6 +9,7 @@
   <a class="btn" href="/excel?{{ q }}" title="Shu davr bo'yicha barcha shifokorlar maoshi">⬇ Excel</a>
   <a class="btn" href="/kassa?{{ q }}" title="Kassada shifokorni tanlab, faqat uning Excelini olish">Shifokor bo'yicha →</a>
 </div>
+{% if signals %}<a class="warnbox" href="/signallar" style="display:block;text-decoration:none;margin:0 0 12px">🚨 <b>{{ signals }} ta yangi signal</b> — akt boshqa shifokor nomida, ish/akt kamaygan yoki to'lov eski sana bilan kiritilgan. Ko'rish →</a>{% endif %}
 <div class="kpis">
   <a class="kpi" href="/ishlar?{{ q }}"><span class="k">Bajarilgan ishlar</span>
     <span class="v num">{{ o.done_total|pul }}<small>so'm</small></span><span class="hint">{{ o.done_count }} ta ish · tafsilot →</span></a>

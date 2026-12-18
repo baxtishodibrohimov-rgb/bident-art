@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Signallar{% endblock %}
+{% block content %}
+<div class="titlerow"><h1>🚨 Signallar (datchik)</h1>
+  <form method="post" action="/signallar/tekshir" class="inline"><button class="btn" type="submit">Hozir tekshirish</button></form></div>
+<p class="muted" style="margin:0 0 10px">Dastur Cliniccards ma'lumoti har yangilanganda (har soatda) o'zi tekshiradi va yangi signalni
+  <b>super admin</b>larga Telegram'da yuboradi{% if supers %} ({{ supers|map(attribute='name')|join(', ') }}{% if not supers|selectattr('chat_id')|list %} — <b>hali botga ulanmagan</b>{% endif %}){% else %} — <b>super admin belgilanmagan</b>: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a> da «Super admin» ni belgilang{% endif %}.
+  {% if since %}Kuzatuv {{ since[:16] }} dan boshlangan (undan oldingi tarix bo'yicha signal berilmaydi).{% endif %}
+  {% if checked %}Oxirgi tekshirilgan ma'lumot: {{ checked }}.{% endif %}</p>
+<div class="controls" style="flex-wrap:wrap;gap:6px">
+  <a class="btn{{ ' primary' if not tur }}" href="/signallar{{ '?hammasi=1' if hammasi }}">Hammasi{% if counts %} ({{ counts.values()|sum }}){% endif %}</a>
+  {% for k, name in turlar.items() %}{% if counts.get(k) or tur == k %}
+  <a class="btn{{ ' primary' if tur == k }}" href="/signallar?tur={{ k }}{{ '&hammasi=1' if hammasi }}">{{ name }} ({{ counts.get(k, 0) }})</a>{% endif %}{% endfor %}
+  <a class="btn" href="/signallar?{{ 'tur=' ~ tur ~ '&' if tur }}hammasi={{ 0 if hammasi else 1 }}">{{ "Faqat yangilari" if hammasi else "Ko'rilganlarni ham ko'rsatish" }}</a>
+</div>
+<form method="post" action="/signallar/korildi">
+<section class="panel">
+  {% for r in rows %}
+  <div style="border-bottom:1px solid var(--line);padding:10px 0;{{ 'opacity:.55' if r.korildi }}">
+    <label style="display:flex;gap:10px;align-items:flex-start">
+      {% if not r.korildi %}<input type="checkbox" name="id" value="{{ r.id }}" style="margin-top:4px">{% endif %}
+      <span><span class="pill warn">{{ turlar.get(r.tur, r.tur) }}</span> <span class="muted" style="font-size:13px">{{ r.vaqt[:16] }}{% if r.yuborildi %} · Telegram'ga yuborildi{% endif %}</span>
+        <div style="white-space:pre-line;margin-top:4px">{{ r.xabar }}</div></span>
+    </label>
+  </div>
+  {% else %}<p class="muted">Signal yo'q. ✅</p>{% endfor %}
+</section>
+{% if rows and not hammasi %}<div class="savebar"><button class="btn" type="submit">Belgilanganlarni «ko'rildi»</button>
+  <button class="btn" type="submit" name="hammasi" value="1">Hammasini «ko'rildi»</button></div>{% endif %}
+</form>
+{% endblock %}

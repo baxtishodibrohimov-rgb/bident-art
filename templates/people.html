@@ -10,7 +10,8 @@
 <div class="card">
   <p style="margin:0 0 8px"><b>Vazifalar:</b> <b>Oladi</b> — har kuni bot «skladdan narsa oldingizmi?» deb so'raydi. <b>Tekshiradi</b> — admin yuborgan hisobotni skladda tekshiradi.
   <b>Admin</b> — xodimlar nima olgani, «spisat qilinmagan» eslatmasi, buyurtma takliflari va davomat natijasi keladi.
-  <b>Davomat</b> — har kuni «bugun klinika ishladimi, kimlar keldi?» deb so'raladi.</p>
+  <b>Davomat</b> — har kuni «bugun kimlar keldi?» deb so'raladi.
+  <b>Super admin</b> — datchik signallari (akt boshqa shifokor nomida, ish/akt summasi kamaydi, to'lov eski sana bilan) va davomatni tahrirlash tugmasi keladi.</p>
   <p class="muted" style="margin:0">Ulash: «📤 Telegram orqali yuborish» ni bosing → Telegram ochiladi → odamni tanlab yuboring (biznes akkauntdan ham bo'ladi).
   U havolani ochib «Start» bossa, shu yerda <b>✓ Ulangan</b> va uning Telegram nomi chiqadi, adminlarga «✅ Botga ulandi» xabari keladi. Sklad so'rovi: <b>{{ ask_time }}</b>, davomat so'rovi: <b>{{ att_time }}</b> (Toshkent vaqti; SKLAD_SOROV_VAQTI, DAVOMAT_VAQTI).</p>
 </div>
@@ -20,11 +21,12 @@
   <label><input type="checkbox" name="is_checker" value="1"> Tekshiradi</label>
   <label><input type="checkbox" name="is_admin" value="1"> Admin</label>
   <label><input type="checkbox" name="is_attendance" value="1"> Davomat</label>
+  <label><input type="checkbox" name="is_super" value="1"> Super admin</label>
   <button class="primary" type="submit">Qo'shish</button>
 </form>
 <div class="card">
 <table>
-  <thead><tr><th>Ism</th><th>Oladi</th><th>Tekshiradi</th><th>Admin</th><th>Davomat</th><th>Telegram</th><th></th></tr></thead>
+  <thead><tr><th>Ism</th><th>Oladi</th><th>Tekshiradi</th><th>Admin</th><th>Davomat</th><th>Super admin</th><th>Telegram</th><th></th></tr></thead>
   <tbody>
   {% for x in rows %}
     <tr>
@@ -33,11 +35,12 @@
       <td><input form="fx{{ x.id }}" type="checkbox" name="is_checker" value="1" {{ 'checked' if x.is_checker }} aria-label="Tekshiradi"></td>
       <td><input form="fx{{ x.id }}" type="checkbox" name="is_admin" value="1" {{ 'checked' if x.is_admin }} aria-label="Admin"></td>
       <td><input form="fx{{ x.id }}" type="checkbox" name="is_attendance" value="1" {{ 'checked' if x.is_attendance }} aria-label="Davomat"></td>
+      <td><input form="fx{{ x.id }}" type="checkbox" name="is_super" value="1" {{ 'checked' if x.is_super }} aria-label="Super admin"></td>
       <td>{{ tgcell(x, 'fx' ~ x.id, 'p') }}</td>
       <td class="n"><form id="fx{{ x.id }}" method="post" action="/bot/xodimlar/{{ x.id }}"></form>
         <button form="fx{{ x.id }}" type="submit">Saqlash</button> <button form="fx{{ x.id }}" type="submit" name="delete" value="1">O'chirish</button></td>
     </tr>
-  {% else %}<tr><td colspan="7" class="muted">Xodim yo'q. Kamida bitta «Oladi», bitta «Tekshiradi» va bitta «Admin» qo'shing.</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="8" class="muted">Xodim yo'q. Kamida bitta «Oladi», bitta «Tekshiradi» va bitta «Admin» qo'shing.</td></tr>{% endfor %}
   </tbody>
 </table>
 </div>

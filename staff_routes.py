@@ -20,6 +20,7 @@ BOT_ROLES = [
     ("is_checker", "Skladni tekshiradi", "ertalab skladni sanab, qoldiqni tasdiqlaydi"),
     ("is_attendance", "Davomat beradi", "har kuni davomat vaqtida «kimlar keldi?» deb so'raladi"),
     ("is_admin", "Admin xabarlarini oladi", "Cliniccards eslatmalari va buyurtma takliflari keladi"),
+    ("is_super", "Super admin", "datchik signallari keladi, davomatni tahrirlay oladi"),
 ]
 ROLE_KEYS = {k for k, _, _ in BOT_ROLES}
 
@@ -108,7 +109,7 @@ def setup(app, templates, auth, get_period, period_context):
             date.fromisoformat(day)
         except ValueError:
             raise HTTPException(400, "Sana noto'g'ri")
-        if state not in ("yoq", "keldi", "qoshimcha"):
+        if state not in ("yoq", "keldi", "qoshimcha", "kam"):
             raise HTTPException(400, "Holat noto'g'ri")
         staff.set_mark(get_db(), day, worker_id, state)
         return RedirectResponse(back if back.startswith("/grafik") else "/grafik", status_code=303)

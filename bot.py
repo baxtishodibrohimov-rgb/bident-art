@@ -135,82 +135,130 @@ class Bot:
         return sent
 
     # ------------------------------------------------------------------ davomat
+    def supers(self):
+        return self.db.q("SELECT * FROM people WHERE is_super=1 AND chat_id IS NOT NULL")
+
+    def to_supers(self, text, markup=None) -> int:
+        n = 0
+        for a in self.supers():
+            self.send(a["chat_id"], text, markup)
+            n += 1
+        return n
+
+    # ------------------------------------------------------------------ davomat
+    ATT_BTN = (("keldi", "✅"), ("yoq", "❌"), ("qoshimcha", "➕"), ("kam", "➖"))
+
     def ask_attendance(self, force: bool = False) -> int:
         day = today()
         if not force and self.db.one("SELECT 1 FROM clinic_days WHERE day=?", (day,)):
             return 0
-        d = datetime.fromisoformat(day)
         sent = 0
         for p in self.db.q("SELECT * FROM people WHERE is_attendance=1 AND chat_id IS NOT NULL"):
-            self.send(p["chat_id"], f"Davomat: bugun {d:%d.%m.%Y} ({staff.WEEKDAYS[d.weekday()]}) klinika ishladimi?",
-                      kb([("Ha, ishladi", f"att:w:{day}:1"), ("Yo'q, dam olish", f"att:w:{day}:0")]))
-            sent += 1
+            if self.open_attendance(p["chat_id"], day, edit=False):
+                sent += 1
         return sent
 
-    def _att_kb(self, ids, selected):
+    def open_attendance(self, chat_id, day, edit: bool) -> bool:
+        marks = staff.day_marks(self.db, day)
+        if not marks:
+            return False
+        if not self.db.one("SELECT 1 FROM attendance WHERE day=?", (day,)):
+            marks = {w: "keldi" for w in marks}          # yangi kun: hamma «keldi», kelmaganini o'zgartiradi
+        self.db.set_state(chat_id, {"step": "att", "day": day, "marks": {str(k): v for k, v in marks.items()},
+                                    "edit": edit})
+        d = datetime.fromisoformat(day)
+        head = "✏️ Davomatni tahrirlash" if edit else "Davomat: bugun kim keldi?"
+        self.send(chat_id, f"{head} — {d:%d.%m.%Y} ({staff.WEEKDAYS[d.weekday()]})\n"
+                           "Har xodim uchun bosing: ✅ keldi · ❌ kelmadi · ➕ ko'proq ishladi · ➖ kamroq ishladi. "
+                           "Keyin «💾 Saqlash».", self._att_kb(day, marks))
+        return True
+
+    def _att_kb(self, day, marks: dict):
         names = {w["id"]: w["full_name"] for w in self.db.q("SELECT id, full_name FROM workers")}
-        rows = [[(("✅ " if i in selected else "⬜ ") + names.get(i, f"#{i}"), f"att:t:{i}")] for i in ids]
-        return kb(*rows, [("Tayyor", "att:ok")])
+        rows = []
+        for wid, state in marks.items():
+            wid = int(wid)
+            rows.append([(f"{names.get(wid, f'#{wid}')}: {staff.STATE_UZ[state]}", "att:n")])
+            rows.append([(("• " if state == k else "") + icon, f"att:s:{day}:{wid}:{k}") for k, icon in self.ATT_BTN])
+        rows.append([("💾 Saqlash", f"att:save:{day}"), ("🏖 Klinika ishlamadi", f"att:off:{day}")])
+        return kb(*rows)
+
+    def _att_summary(self, day) -> str:
+        d = datetime.fromisoformat(day).date()
+        cd = self.db.one("SELECT worked FROM clinic_days WHERE day=?", (day,))
+        if cd and not cd["worked"]:
+            return f"Davomat {d:%d.%m.%Y}: klinika ishlamadi."
+        pays = {wp.worker["id"]: wp for wp in staff.payroll(self.db, d, d)}
+        lines = []
+        for wid, state in staff.day_marks(self.db, day).items():
+            wp = pays.get(wid)
+            name = wp.worker["full_name"] if wp else f"#{wid}"
+            money = f" — {pul(wp.total)} so'm" if wp and wp.worked else ""
+            lines.append(f"• {name}: {staff.STATE_UZ[state]}{money}")
+        total = sum(wp.total for wp in pays.values())
+        rest = "\nBugun dam olish kuni: kelganlarga qo'shimcha hisoblandi." if staff.is_rest_day(d) else ""
+        return f"Davomat {d:%d.%m.%Y}:\n" + "\n".join(lines) + f"\nJami: {pul(total)} so'm.{rest}"
 
     def on_attendance(self, chat_id, p, parts):
         action = parts[0]
         st = self.db.state(chat_id)
-        if action == "w":
-            day, worked = parts[1], parts[2] == "1"
-            if not worked:
-                staff.save_day(self.db, day, False, [], [], p["id"])
-                self.db.set_state(chat_id, None)
-                self.send(chat_id, f"Yozib qo'ydim: {day} — klinika ishlamadi.")
+        is_super = bool(p["is_super"])
+        if action == "n":
+            return
+        if action == "e":                                  # super admin: tahrirlash
+            if not is_super:
+                self.send(chat_id, "Davomatni faqat super admin tahrirlaydi.")
                 return
-            ids = [w["id"] for w in self.db.q("SELECT id FROM workers WHERE active=1 ORDER BY full_name")]
-            if not ids:
-                staff.save_day(self.db, day, True, [], [], p["id"])
-                self.send(chat_id, "Yozib qo'ydim: klinika ishladi. Dasturda hali xodimlar qo'shilmagan.")
-                return
-            self.db.set_state(chat_id, {"step": "att_present", "day": day, "ids": ids, "sel": ids, "extra": []})
-            self.send(chat_id, "Kimlar keldi? Kelmaganlarni bosib olib tashlang, keyin «Tayyor».", self._att_kb(ids, ids))
-        elif action == "t" and st.get("step") in ("att_present", "att_extra"):
-            wid = int(parts[1])
-            key = "sel" if st["step"] == "att_present" else "extra"
-            ids = st["ids"] if st["step"] == "att_present" else st["sel"]
-            cur = set(st[key])
-            cur ^= {wid}
-            st[key] = [i for i in ids if i in cur]
+            self.open_attendance(chat_id, parts[1], edit=True)
+            return
+        if action in ("w", "t", "ok"):                     # eski formatdagi xabar
+            self.send(chat_id, "Bu eski davomat xabari. Yangisi bilan belgilang.")
+            if p["is_attendance"] or is_super:
+                self.open_attendance(chat_id, today(), edit=is_super and not p["is_attendance"])
+            return
+        day = parts[1]
+        if st.get("step") != "att" or st.get("day") != day:
+            self.send(chat_id, "Bu davomat xabari eskirgan yoki allaqachon saqlangan.")
+            return
+        done = self.db.one("SELECT c.*, pe.name FROM clinic_days c LEFT JOIN people pe ON pe.id=c.reported_by WHERE c.day=?",
+                           (day,))
+        if done and not st.get("edit") and not is_super and done["reported_by"] != p["id"]:
+            self.db.set_state(chat_id, None)
+            self.send(chat_id, f"Bugungi davomatni {done['name'] or 'boshqa xodim'} allaqachon yubordi. "
+                               "Xato bo'lsa, super admin tahrirlaydi.")
+            return
+        if action == "s":
+            st["marks"][parts[2]] = parts[3] if parts[3] in staff.STATE_UZ else "keldi"
             self.db.set_state(chat_id, st)
             try:
                 self.api.call("editMessageReplyMarkup", chat_id=chat_id, message_id=self._msg_id,
-                              reply_markup=self._att_kb(ids, set(st[key])))
+                              reply_markup=self._att_kb(day, st["marks"]))
             except Exception:
                 pass
-        elif action == "ok" and st.get("step") == "att_present":
-            if not st["sel"]:
-                staff.save_day(self.db, st["day"], True, [], [], p["id"])
-                self.db.set_state(chat_id, None)
-                self.send(chat_id, "Yozib qo'ydim: klinika ishladi, xodimlardan hech kim belgilanmadi.")
-                return
-            st["step"] = "att_extra"
-            self.db.set_state(chat_id, st)
-            self.send(chat_id, "Kimlar normadan ko'p ishladi? Belgilang (hech kim bo'lmasa, darhol «Tayyor»).",
-                      self._att_kb(st["sel"], set()))
-        elif action == "ok" and st.get("step") == "att_extra":
-            staff.save_day(self.db, st["day"], True, st["sel"], st["extra"], p["id"])
-            self.db.set_state(chat_id, None)
-            day = datetime.fromisoformat(st["day"]).date()
-            pays = {wp.worker["id"]: wp for wp in staff.payroll(self.db, day, day)}
-            lines = []
-            for wid in st["sel"]:
-                wp = pays.get(wid)
-                if wp:
-                    mark = " (+qo'shimcha)" if wp.extra_days else ""
-                    lines.append(f"• {wp.worker['full_name']}{mark} — {pul(wp.total)} so'm")
-            rest = " Bugun dam olish kuni: hammaga qo'shimcha hisoblandi." if staff.is_rest_day(day) else ""
-            text = f"Davomat {day:%d.%m.%Y}:\n" + "\n".join(lines) + f"\nJami: {pul(sum(pays[w].total for w in st['sel'] if w in pays))} so'm.{rest}"
-            self.send(chat_id, "Rahmat! " + text)
-            for a in self.admins():
-                if a["chat_id"] != chat_id:
-                    self.send(a["chat_id"], text)
+            return
+        old = self._att_summary(day) if done else ""
+        if action == "off":
+            staff.save_day(self.db, day, False, [], [], p["id"])
+        elif action == "save":
+            staff.save_marks(self.db, day, {int(k): v for k, v in st["marks"].items()}, p["id"])
         else:
-            self.send(chat_id, "Bu davomat allaqachon yuborilgan.")
+            return
+        self.db.set_state(chat_id, None)
+        text = self._att_summary(day)
+        self.send(chat_id, "Rahmat! Yozib qo'ydim ✅\n" + text)
+        edited = bool(st.get("edit")) or bool(done)
+        note = f"✏️ {p['name']} davomatni tahrirladi.\nOldin: {old}\nEndi: {text}" if edited and old else f"{text}\nYubordi: {p['name']}"
+        sent_to = {chat_id}
+        for a in self.supers():
+            if a["chat_id"] not in sent_to:
+                self.send(a["chat_id"], note, kb([("✏️ Tahrirlash", f"att:e:{day}")]))
+                sent_to.add(a["chat_id"])
+        for a in self.admins():
+            if a["chat_id"] not in sent_to:
+                self.send(a["chat_id"], note)
+                sent_to.add(a["chat_id"])
+        if p["is_super"]:   # super admin o'zi yuborgan bo'lsa ham, keyin tahrirlash tugmasi qolsin
+            self.send(chat_id, "Kerak bo'lsa yana tahrirlang:", kb([("✏️ Tahrirlash", f"att:e:{day}")]))
 
     # ------------------------------------------------------------------ yangilanishlar
     def handle(self, upd: dict) -> None:
@@ -402,7 +450,7 @@ class Bot:
                 self.on_order_decision(chat_id, parts[1], int(parts[2]))
             elif kind == "sup":                           # sotuvchi: qabul qildim
                 self.on_supplier_ack(chat_id, int(parts[1]))
-            elif kind == "att" and p and p["is_attendance"]:  # davomat
+            elif kind == "att" and p and (p["is_attendance"] or p["is_super"]):  # davomat
                 self.on_attendance(chat_id, p, parts[1:])
             elif kind == "nm" and self.db.state(chat_id).get("step") == "ism":   # yangi odam o'zini tanladi
                 self.on_pick_name(chat_id, parts[1], parts[2])

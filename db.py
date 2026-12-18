@@ -111,7 +111,7 @@ CREATE TABLE IF NOT EXISTS clinic_days (   -- klinika shu kuni ishladimi
 CREATE TABLE IF NOT EXISTS attendance (
     day TEXT NOT NULL,
     worker_id INTEGER NOT NULL REFERENCES workers(id),
-    extra INTEGER NOT NULL DEFAULT 0,       -- normadan ko'p ishladi (yoki qo'lda qo'shimcha belgilangan)
+    extra INTEGER NOT NULL DEFAULT 0,       -- 1: normadan ko'p ishladi (+qo'shimcha), -1: kamroq ishladi (−qo'shimcha)
     source TEXT DEFAULT 'bot',
     PRIMARY KEY (day, worker_id)
 );
@@ -178,6 +178,21 @@ CREATE TABLE IF NOT EXISTS tg_users (          -- botga yozgan / ulangan har bir
     tg_ism TEXT NOT NULL DEFAULT '',    -- Telegram profilidagi ism
     username TEXT NOT NULL DEFAULT '',
     birinchi TEXT, oxirgi TEXT
+);
+CREATE TABLE IF NOT EXISTS signallar (          -- datchik: Cliniccards'dagi shubhali o'zgarishlar (super adminga boradi)
+    id INTEGER PRIMARY KEY,
+    vaqt TEXT NOT NULL,
+    tur TEXT NOT NULL,                  -- akt_shifokor | tolov_shifokor | ish_kamaydi | akt_kamaydi | tolov_ozgardi | eski_sana | kop_ozgarish
+    kalit TEXT NOT NULL,
+    bemor_id TEXT, bemor TEXT, sana TEXT, summa REAL,
+    xabar TEXT NOT NULL,
+    yuborildi INTEGER NOT NULL DEFAULT 0,   -- nechta super adminga yuborildi
+    korildi INTEGER NOT NULL DEFAULT 0,     -- veb-sahifada «ko'rildi» bosilgan
+    UNIQUE (tur, kalit)
+);
+CREATE TABLE IF NOT EXISTS datchik_kuzatuv (    -- datchik: oxirgi ko'rgan holat (ish, akt, to'lov summalari)
+    tur TEXT NOT NULL, kalit TEXT NOT NULL, qiymat REAL, malumot TEXT,
+    PRIMARY KEY (tur, kalit)
 );
 CREATE TABLE IF NOT EXISTS tushum_tasdiqlari (  -- kunlik tushum tasdiqlari (Claude yoki veb orqali)
     id INTEGER PRIMARY KEY,
@@ -264,6 +279,7 @@ class DB:
                 ("people", "is_owner", "INTEGER NOT NULL DEFAULT 0"),   # bosh admin: bulutchaga rasm yuboradi
                 ("suppliers", "linked_at", "TEXT"),
                 ("people", "created_at", "TEXT"),
+                ("people", "is_super", "INTEGER NOT NULL DEFAULT 0"),   # super admin: datchik signallari, davomatni tahrirlash
             ):  # eski bazaga yangi ustunlar
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:

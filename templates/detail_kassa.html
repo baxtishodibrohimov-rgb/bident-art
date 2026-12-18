@@ -4,6 +4,23 @@
 <div class="titlerow"><h1>Kassaga tushgan pul</h1>{% set action = "/kassa" %}{% include "_period.html" %}</div>
 {% set docs = [] %}{% for g in groups %}{% for r in g.rows %}{% if r.doctor_id and r.doctor_id != "0" and (r.doctor_id, r.doctor) not in docs %}{% set _ = docs.append((r.doctor_id, r.doctor)) %}{% endif %}{% endfor %}{% endfor %}
 {% set whos = {} %}{% for g in groups %}{% for r in g.rows %}{% set w = r.who or '—' %}{% set _ = whos.update({w: [whos.get(w, [0, 0])[0] + 1, whos.get(w, [0, 0])[1] + r.amount]}) %}{% endfor %}{% endfor %}
+{% if groups and split %}
+<section class="panel">
+  <div class="panel-h"><h2>Pul taqsimoti</h2><span class="muted" style="font-size:13px">kassaga tushgan {{ total|pul }} so'm</span></div>
+  <div class="scroll"><table>
+    <thead><tr><th>Kimga</th><th class="r">Foiz</th><th class="r">Summa</th><th class="muted">Asos</th></tr></thead>
+    <tbody>
+    {% for name, pct, amount in split.rows %}<tr><td><b>{{ name }}</b></td><td class="r">{{ pct|foiz }}%</td><td class="r">{{ amount|pul }}</td><td class="muted">kassaning {{ pct|foiz }}%</td></tr>{% endfor %}
+    {% for name, pct, amount, base in split.doctors %}<tr><td><b>{{ name }}</b></td><td class="r">{{ pct|foiz }}%</td><td class="r">{{ amount|pul }}</td>
+      <td class="muted">{{ base|pul }} so'mning {{ pct|foiz }}% (o'sha kuni qabul qilgan / kurator)</td></tr>{% endfor %}
+    </tbody>
+    <tfoot><tr><td colspan="2">Qoldi (xarajatlar, hamshiralar, material uchun)</td><td class="r">{{ split.rest|pul }}</td><td></td></tr></tfoot>
+  </table></div>
+  {% if split.unassigned %}<p class="muted" style="margin:6px 0 0">{{ split.unassigned|pul }} so'm hech bir shifokorga yozilmadi (o'sha kuni qabul ham, kurator ham yo'q).</p>{% endif %}
+  {% if split.error %}<p class="muted" style="margin:6px 0 0">{{ split.error }}</p>{% endif %}
+  <p class="muted" style="margin:6px 0 0;font-size:13px">Foizlar: <a class="rowlink" href="/sozlamalar">⚙ Sozlamalar</a>. Batafsil: <a class="rowlink" href="/oylik?dan={{ p.start }}&gacha={{ p.end }}">Shifokor oyligi</a>.</p>
+</section>
+{% endif %}
 {% if groups %}
 <form class="controls" id="kFilter" onsubmit="return false">
   <input class="btn" id="kq" placeholder="Bemor ism-familiyasi" aria-label="Bemor bo'yicha qidirish" style="flex:1;min-width:180px">
