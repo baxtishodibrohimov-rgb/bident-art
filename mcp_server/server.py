@@ -100,13 +100,43 @@ def _digits(s: str) -> str:
     return re.sub(r"\D", "", s or "")
 
 
+_CYR = dict(zip("абвгдезийклмнопрстуфхцчшщъыьэюяёўқғҳ",
+                ["a", "b", "v", "g", "d", "e", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u", "f",
+                 "h", "ts", "ch", "sh", "sh", "", "i", "", "e", "yu", "ya", "yo", "o", "q", "g", "h"]))
+_CYR["ж"] = "j"
+
+
+def norm(s: str | None) -> str:
+    """Ismni solishtirish uchun: kirill → lotin, x/kh → h, tutuq belgisiz, qo'sh harflarsiz (Abdullatif = Абдулатиф)."""
+    t = "".join(_CYR.get(ch, ch) for ch in str(s or "").lower())
+    t = re.sub(r"['`ʻʼ‘’]", "", t).replace("kh", "h").replace("x", "h")
+    t = re.sub(r"(.)\1+", r"\1", t)
+    return " ".join(re.sub(r"[^a-z0-9 ]", " ", t).split())
+
+
+def same_person(a: str | None, b: str | None) -> bool:
+    """Ikki ism bitta odammi: familiya va ism (har biri birinchi 4 harfi bo'yicha) mos."""
+    wa, wb = norm(a).split(), norm(b).split()
+    if len(wa) < 2 or len(wb) < 2:
+        return False
+    pb = {w[:4] for w in wb}
+    return wa[0][:4] in pb and wa[1][:4] in pb
+
+
+def people() -> dict[str, str]:
+    """Xodimlar va kuratorlar: {id: ism} (ishdan ketgan, lekin kurator bo'lib qolganlar ham)."""
+    out = {r["curator_id"]: r["curator"] for r in q("SELECT DISTINCT curator_id, curator FROM patients WHERE curator_id IS NOT NULL")}
+    out.update({r["id"]: r["full_name"] for r in q("SELECT id, full_name FROM staff")})
+    return out
+
+
 def find_doctor(s: str | None) -> list[str] | None:
-    """Shifokor id si yoki ismining bir qismi → mos id lar."""
+    """Shifokor id si yoki ismining bir qismi (lotin yoki kirill) → mos id lar."""
     if not s:
         return None
-    rows = q("SELECT id, full_name FROM staff")
-    ids = [r["id"] for r in rows if r["id"] == s.strip()] or \
-          [r["id"] for r in rows if all(w in r["full_name"].lower() for w in s.lower().split())]
+    rows = people()
+    words = norm(s).split()
+    ids = [i for i in rows if i == s.strip()] or [i for i, n in rows.items() if all(w in norm(n) for w in words)]
     if not ids:
         raise ValueError(f"Shifokor topilmadi: {s!r}. Ro'yxat: klinika_royxatlari")
     return ids
@@ -127,7 +157,9 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         instructions=("Bident art stomatologiya klinikasi ma'lumotlari (Cliniccards'dan ko'chirilgan, faqat o'qish). "
                       "Javoblarni o'zbek tilida bering, summalarni so'mda, minglik bo'shliq bilan (1 250 000 so'm). "
                       "Avval tayyor toollardan foydalaning (bemor_qidirish, bemor_kartasi, qabullar, bajarilgan_ishlar, "
-                      "moliya_hisoboti, narxlar, klinika_royxatlari); ular yetmasa — baza_sxemasi, keyin sql_sorov. "
+                      "moliya_hisoboti, xarajatlar, kontragentlar, kassa_harakati, ombor, shifokor_hisobi, narxlar, "
+                      "klinika_royxatlari); ular yetmasa — baza_sxemasi, keyin sql_sorov. "
+                      "Shifokor daromadi bemor kartasidagi KURATOR bo'yicha hisoblanadi (akt kimning nomiga ochilgani muhim emas). "
                       "Bemorlarning shaxsiy ma'lumotlarini faqat so'ralganda ko'rsating. Ma'lumot har soatda yangilanadi."),
         host="127.0.0.1", port=int(os.environ.get("MCP_PORT", "8096")),
         streamable_http_path=f"/mcp/{key}", stateless_http=True, json_response=True,
@@ -158,7 +190,8 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
     def bemor_kartasi(bemor: str) -> dict:
         """Bitta bemorning to'liq kartasi: shaxsiy ma'lumotlar; balans (qilingan ish, to'langan, qarz yoki avans);
         bajarilgan ishlar (xizmat, tish, shifokor, narx, to'langan qismi); davolash rejasi (hali bajarilmagan ishlar);
-        to'lovlar (sana, kassa, kim qabul qildi); qabullar (o'tgan va kelgusi, holati bilan).
+        to'lovlar (sana, kassa, kim qabul qildi); qabullar (o'tgan va kelgusi, holati bilan); davolash rejalari;
+        davolash tarixi (bosqichlar, shifokor izohlari — oxirgi 30 ta); depozitlar; eslatmalar.
         Qachon: aniq bir bemor haqida savol — "qancha qarzi bor", "nima davolangan", "qachon keladi", "qancha to'lagan".
         bemor — id (bemor_qidirish natijasidan), karta raqami yoki F.I.Sh. (bitta bemorga mos kelsa)."""
         s = (bemor or "").strip()
@@ -178,6 +211,7 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         visits = q("SELECT * FROM visits WHERE patient_id=? ORDER BY start", (pid,))
         today = date.today().isoformat()
         statuses = {r["id"]: r["name"] for r in q("SELECT * FROM patient_statuses")}
+        staff_names = people()
         import json
         debt = p["debt"] or 0
 
@@ -208,6 +242,21 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
                 "kelgusi": [{"vaqt": dmy(v["start"]), "shifokor": v["doctor"], "kabinet": v["cabinet"],
                              "holat": VISIT_STATUS.get(v["status"], v["status"]), "izoh": v["note"] or None}
                             for v in visits if v["start"][:10] >= today]},
+            "davolash_rejalari": [{"nomi": r["name"], "sana": dmy(r["date_created"])[:10], "jami": som(r["total_with_discount"]),
+                                   "bajarilgani": som(r["total_done_with_discount"]),
+                                   "shifokor": staff_names.get(r["doctor_id"]) or r["doctor_id"]}
+                                  for r in q("SELECT * FROM plans WHERE patient_id=? ORDER BY date_created", (pid,))],
+            "davolash_tarixi": [{"sana": dmy(st["date"]), "bosqich": st["name"], "matn": st["text"] or None,
+                                 "yozdi": st["created_by"] or None,
+                                 "izohlar": [{"sana": dmy(c["date"]), "matn": c["text"], "yozdi": c["created_by"]}
+                                             for c in q("SELECT * FROM stage_comments WHERE stage_id=? ORDER BY date", (st["id"],))
+                                             if c["text"]]}
+                                for st in q("SELECT * FROM stages WHERE patient_id=? ORDER BY date DESC LIMIT 30", (pid,))],
+            "depozitlar": [{"sana": dmy(d["date"]), "summa": som(d["amount"]), "qaytarish": bool(d["is_return"]),
+                            "izoh": d["comment"] or None}
+                           for d in q("SELECT * FROM deposits WHERE patient_id=? ORDER BY date", (pid,))] or None,
+            "eslatmalar": [{"sana": dmy(r["date"]), "matn": r["note"], "holat": r["status"], "kim": r["creator"]}
+                           for r in q("SELECT * FROM reminders WHERE patient_id=? ORDER BY date DESC LIMIT 20", (pid,))] or None,
             "malumot_holati": synced(),
         }
 
@@ -284,6 +333,7 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         """Davr bo'yicha moliyaviy hisobot (so'mda):
         - tushum: kassaga tushgan pul, to'lovlar soni; kassa bo'yicha va kim qabul qilgani bo'yicha;
         - bajarilgan ish: davrda bajarilgan ishlar summasi, shundan to'langani va to'lanmagani;
+        - xarajatlar: davrdagi klinika xarajatlari jami (batafsil — xarajatlar tooli);
         - qarzlar: HOZIRGI holatda bemorlarning umumiy qarzi, avanslari va eng katta 20 qarzdor (davrga bog'liq emas);
         - shifokor_kesimi=true bo'lsa: har shifokor bo'yicha bajargan ishi va bemorlari soni.
         Qachon: "noyabrda qancha tushum bo'ldi", "kim qancha ishladi", "qarzlar qancha".
@@ -301,12 +351,15 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         dsum = sum(i["price_with_discount"] for i in done)
         dpaid = sum(min(i["paid"], i["price_with_discount"]) for i in done)
         debts = q("SELECT id, full_name, phone, debt FROM patients WHERE debt > 0 ORDER BY debt DESC")
+        spent = q("SELECT amount, paid FROM spendings WHERE date BETWEEN ? AND ?", (a, b))
         adv = one("SELECT COUNT(*) AS n, -COALESCE(SUM(debt),0) AS s FROM patients WHERE debt < 0")
         out = {
             "davr": f"{dmy(a)} – {dmy(b)}",
             "tushum": {"jami": som(sum(x["amount"] for x in pays)), "tolovlar_soni": len(pays),
                        "kassa_boyicha": fmt(by_desk), "kim_qabul_qildi": fmt(by_who)},
             "bajarilgan_ish": {"soni": len(done), "jami": som(dsum), "tolangan": som(dpaid), "tolanmagan": som(dsum - dpaid)},
+            "xarajatlar": {"jami": som(sum(r["amount"] for r in spent)), "tolangan": som(sum(r["paid"] for r in spent)),
+                           "schyotlar_soni": len(spent), "batafsil": "xarajatlar tooli"},
             "qarzlar_hozir": {"qarzdorlar_soni": len(debts), "umumiy_qarz": som(sum(d["debt"] for d in debts)),
                               "avansli_bemorlar": adv["n"], "umumiy_avans": som(adv["s"]),
                               "eng_katta_20": [{"bemor": d["full_name"], "id": d["id"], "telefon": d["phone"], "qarz": som(d["debt"])}
@@ -344,13 +397,18 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
     @mcp.tool()
     def klinika_royxatlari() -> dict:
         """Klinikaning ma'lumotnomasi: xodimlar (shifokorlar, assistentlar, adminlar — roli bilan), kabinetlar, kassalar,
-        bemor statuslari. Qachon: shifokor nomini aniqlashtirish kerak bo'lsa yoki "qanday shifokorlar bor" savolida.
+        bemor statuslari, kuratorlar (nechta bemori bilan), filiallar, sug'urta kompaniyalari. Qachon: shifokor nomini aniqlashtirish kerak bo'lsa yoki "qanday shifokorlar bor" savolida.
         Boshqa toollardagi shifokor filtriga shu yerdagi nom yoki id ni berish mumkin."""
         return {"xodimlar": [{"id": r["id"], "ism": r["full_name"], "roli": r["role"]} for r in q("SELECT * FROM staff ORDER BY full_name")],
                 "kabinetlar": [r["name"] for r in q("SELECT * FROM cabinets ORDER BY name")],
                 "kassalar": [{"nomi": r["name"], "turi": r["type"], "valyuta": r["currency"], "holati": r["status"]}
                              for r in q("SELECT * FROM cash_desks ORDER BY name")],
-                "bemor_statuslari": [r["name"] for r in q("SELECT * FROM patient_statuses ORDER BY name")],
+                "bemor_statuslari": [r["name"] for r in q("SELECT * FROM patient_statuses ORDER BY order_index, name")],
+                "kuratorlar": [{"id": r["curator_id"], "ism": r["curator"], "bemorlar": r["n"]} for r in q(
+                    "SELECT curator_id, curator, COUNT(*) AS n FROM patients WHERE curator_id IS NOT NULL "
+                    "GROUP BY curator_id ORDER BY n DESC")],
+                "filiallar": [r["name"] for r in q("SELECT * FROM subclinics ORDER BY name")] or None,
+                "sugurta_kompaniyalari": [r["name"] for r in q("SELECT * FROM insurance_companies ORDER BY name")] or None,
                 "malumot_holati": synced()}
 
     @mcp.tool()
@@ -368,15 +426,25 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         cols = {}
         for t in tables:
             sql = one("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (t,))["sql"]
-            inner = sql[sql.index("(") + 1:sql.rindex(")")]
-            cols[t] = [re.sub(r"--.*", "", c).strip().split()[0] for c in inner.split(",") if c.strip() and not c.strip().startswith("--")]
+            inner = re.sub(r"--[^\n]*", "", sql[sql.index("(") + 1:sql.rindex(")")])
+            cols[t] = [c.split()[0] for c in inner.split(",") if c.strip()]
         return {"jadvallar": cols, "qollanma": (
             "SQLite. Bog'lanishlar: visits.patient_id, plan_items.patient_id, payments.patient_id → patients.id; "
             "visits.doctor_id, plan_items.done_by_doctor_id → staff.id. Sanalar matn: 'YYYY-MM-DD HH:MM:SS' — "
             "kun bo'yicha: substr(date,1,10) BETWEEN '2026-12-01' AND '2026-12-31'. Bajarilgan ish: plan_items.status IN "
             "('DONE','INVOICED'), sanasi marked_done_date; summa — price_with_discount, to'langani — paid. "
             "patients.debt > 0 — qarz, < 0 — avans. Summalar so'mda. Qabul holati: visits.status (PLANNED, DID_NOT_COME, "
-            "CANCELLED, MOVED ...)."), "malumot_holati": synced()}
+            "CANCELLED, MOVED ...). patients.curator_id — kurator (shifokor daromadi shu bo'yicha). "
+            "Xarajatlar: spendings (date — 'YYYY-MM-DD', amount — summa, paid — to'langan, supplier — kontragent, "
+            "member — xodim, category/subcategory — toifa), to'lov kassalari — spending_payments.spending_id → spendings.id. "
+            "Kassa harakati: cash_flow (type: PAYMENT kirim, SPENDING chiqim, MONEYBACK qaytarish; amount musbat). "
+            "Ombor: stock_products, stock_invoices (sign +1 kirim, -1 chiqim, 0 ko'chirish), "
+            "stock_invoice_items.invoice_id → stock_invoices.id, product_id → stock_products.id. "
+            "Aktlar: invoices + invoice_items.invoice_id. Davolash rejalari: plans (patient_id), plan_items.plan_id. "
+            "Davolash tarixi: stages + stage_comments.stage_id. Kontragentlar ro'yxati: suppliers. "
+            "Shifokor foizlari: doctor_percents (yo'q bo'lsa meta.foiz_standart). Sozlamalar: settings (JSON)."),
+            "api_xatolari": (one("SELECT value FROM meta WHERE key='xatolar'") or {}).get("value") or None,
+            "malumot_holati": synced()}
 
     @mcp.tool()
     def sql_sorov(sql: str) -> dict:
@@ -405,6 +473,284 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
             conn.close()
         return {"ustunlar": cols, "qatorlar": [list(r) for r in rows[:MAX_ROWS]], "soni": min(len(rows), MAX_ROWS),
                 "kesildi": len(rows) > MAX_ROWS}
+
+    # --- moliya: xarajatlar, kontragentlar, kassa, ombor, shifokor hisobi ---------------------------
+    def spend_rows(a: str, b: str) -> list[dict]:
+        rows = q("SELECT * FROM spendings WHERE date BETWEEN ? AND ? ORDER BY date, id", (a, b))
+        desks: dict = {}
+        for r in q("SELECT spending_id, group_concat(DISTINCT cash_desk) AS d FROM spending_payments "
+                   "WHERE spending_id IN (SELECT id FROM spendings WHERE date BETWEEN ? AND ?) GROUP BY spending_id", (a, b)):
+            desks[r["spending_id"]] = r["d"]
+        for r in rows:
+            r["kassa"] = desks.get(r["id"])
+            r["kimga"] = r["supplier"] or r["member"] or "—"
+        return rows
+
+    def spend_view(r: dict) -> dict:
+        return {"sana": dmy(r["date"]), "toifa": r["category"] or None, "ichki_toifa": r["subcategory"] or None,
+                "kontragent": r["supplier"] or None, "xodim": r["member"] or None, "summa": som(r["amount"]),
+                "tolangan": som(r["paid"]), "holat": r["payment_status"] or None, "kassa": r["kassa"],
+                "izoh": r["note"] or None, "kiritdi": r["created_by"] or None}
+
+    def group(rows, key, val="amount", paid="paid") -> list[dict]:
+        g: dict = {}
+        for r in rows:
+            k = key(r)
+            v = g.setdefault(k, [0, 0.0, 0.0])
+            v[0] += 1
+            v[1] += r[val] or 0
+            v[2] += (r[paid] or 0) if paid else 0
+        out = []
+        for k, v in sorted(g.items(), key=lambda x: -abs(x[1][1])):
+            d = {"nomi": k, "soni": v[0], "summa": som(v[1])}
+            if paid:
+                d["tolangan"] = som(v[2])
+            out.append(d)
+        return out
+
+    @mcp.tool()
+    def xarajatlar(dan: str, gacha: str, toifa: str | None = None, kontragent: str | None = None) -> dict:
+        """Klinika xarajatlari (Cliniccards «Расходы» schyotlari) sana oralig'ida: sana, toifa va ichki toifa,
+        kontragent yoki xodim, summa, to'langani, to'lov holati, kassa, izoh.
+        Jamlanma: umumiy summa, to'langan/to'lanmagan, toifalar bo'yicha va kimga bo'yicha.
+        Qachon: "dekabrda qancha xarajat bo'ldi", "material uchun qancha ketdi", "oyliklarga qancha berildi".
+        dan/gacha — YYYY-MM-DD; toifa — toifa/ichki toifa nomining bir qismi; kontragent — kontragent yoki xodim ismining bir qismi."""
+        a, b = _period(dan, gacha)
+        rows = spend_rows(a, b)
+        if toifa:
+            w = norm(toifa)
+            rows = [r for r in rows if w in norm(f"{r['category']} {r['subcategory']}")]
+        if kontragent:
+            w = norm(kontragent)
+            rows = [r for r in rows if w in norm(f"{r['supplier']} {r['member']}")]
+        total, paid = sum(r["amount"] for r in rows), sum(r["paid"] for r in rows)
+        return {"davr": f"{dmy(a)} – {dmy(b)}", "soni": len(rows), "jami": som(total), "tolangan": som(paid),
+                "tolanmagan": som(total - paid),
+                "toifa_boyicha": group(rows, lambda r: " → ".join(x for x in (r["category"], r["subcategory"]) if x) or "toifasiz"),
+                "kimga_boyicha": group(rows, lambda r: r["kimga"])[:50],
+                "royxat": [spend_view(r) for r in rows[:MAX_ROWS]], "kesildi": len(rows) > MAX_ROWS,
+                "malumot_holati": synced()}
+
+    @mcp.tool()
+    def kontragentlar(qidiruv: str | None = None, dan: str | None = None, gacha: str | None = None) -> dict:
+        """Kontragentlar (yetkazib beruvchilar, laboratoriyalar, ustalar va xarajat yozilgan xodimlar) va ular bilan hisob-kitob.
+        qidiruv bo'sh — hammasi ro'yxati: schyotlar soni, summasi, to'langani, qarz (to'lanmagan qismi), ombor nakladnoylari summasi, oxirgi sana.
+        qidiruv berilsa (nomining bir qismi) — shu kontragentning to'liq tarixi: schyotlar, kassadan to'lovlar (sana, kassa, summa),
+        ombor nakladnoylari, jami va qarz.
+        dan/gacha (YYYY-MM-DD) berilmasa — butun ko'chirilgan davr.
+        Qachon: "falon laboratoriyaga qancha qarzmiz", "yetkazib beruvchilarga qancha to'langan", "X ga qachon pul berilgan"."""
+        start = (one("SELECT value FROM meta WHERE key='start'") or {}).get("value") or "2000-01-01"
+        a, b = _period(dan or start, gacha or "2100-12-31")
+        sp = spend_rows(a, b)
+        st = q("SELECT * FROM stock_invoices WHERE date BETWEEN ? AND ? AND supplier<>'' ORDER BY date", (a, b))
+        cf = q("SELECT * FROM cash_flow WHERE date BETWEEN ? AND ? AND (supplier<>'' OR member<>'') ORDER BY date", (a, b))
+        if not qidiruv:
+            agg: dict = {}
+            for r in sp:
+                v = agg.setdefault(r["kimga"], {"schyotlar": 0, "summa": 0.0, "tolangan": 0.0, "ombor": 0.0, "oxirgi": ""})
+                v["schyotlar"] += 1
+                v["summa"] += r["amount"]
+                v["tolangan"] += r["paid"]
+                v["oxirgi"] = max(v["oxirgi"], r["date"])
+            for r in st:
+                v = agg.setdefault(r["supplier"], {"schyotlar": 0, "summa": 0.0, "tolangan": 0.0, "ombor": 0.0, "oxirgi": ""})
+                v["ombor"] += r["total"] * (1 if r["sign"] >= 0 else -1)
+                v["oxirgi"] = max(v["oxirgi"], r["date"])
+            rows = sorted(agg.items(), key=lambda x: -(x[1]["summa"] - x[1]["tolangan"]))
+            return {"davr": f"{dmy(a)} – {dmy(b)}", "soni": len(rows),
+                    "umumiy_qarz": som(sum(max(v["summa"] - v["tolangan"], 0) for _, v in rows)),
+                    "kontragentlar": [{"nomi": k, "schyotlar": v["schyotlar"], "summa": som(v["summa"]),
+                                       "tolangan": som(v["tolangan"]), "qarz": som(v["summa"] - v["tolangan"]),
+                                       "ombor_nakladnoylari": som(v["ombor"]) if v["ombor"] else None,
+                                       "oxirgi_sana": dmy(v["oxirgi"])} for k, v in rows[:MAX_ROWS]],
+                    "malumot_holati": synced()}
+        w = norm(qidiruv)
+        names = sorted({r["kimga"] for r in sp if w in norm(r["kimga"])} | {r["supplier"] for r in st if w in norm(r["supplier"])}
+                       | {r["supplier"] or r["member"] for r in cf if w in norm(f"{r['supplier']} {r['member']}")})
+        if not names:
+            return {"xato": f"{qidiruv!r} bo'yicha kontragent topilmadi — kontragentlar() bilan ro'yxatni ko'ring"}
+        out = []
+        for n in names[:10]:
+            bills = [r for r in sp if r["kimga"] == n]
+            pays = [r for r in cf if n in (r["supplier"], r["member"])]
+            stock = [r for r in st if r["supplier"] == n]
+            total, paid = sum(r["amount"] for r in bills), sum(r["paid"] for r in bills)
+            out.append({"nomi": n, "schyotlar_jami": som(total), "tolangan": som(paid), "qarz": som(total - paid),
+                        "schyotlar": [spend_view(r) for r in bills[:200]],
+                        "kassadan_tolovlar": [{"sana": dmy(r["date"]), "turi": r["type"], "summa": som(r["amount"]),
+                                               "kassa": r["cash_desk"], "izoh": r["comment"] or None,
+                                               "kiritdi": r["created_by"] or None} for r in pays[:200]],
+                        "kassadan_tolovlar_jami": som(sum(abs(r["amount"]) for r in pays if r["type"] == "SPENDING")
+                                                      - sum(abs(r["amount"]) for r in pays if r["type"] == "MONEYBACK")),
+                        "ombor_nakladnoylari": [{"sana": dmy(r["date"]), "raqam": r["number"], "turi": r["type"],
+                                                 "summa": som(r["total"]), "izoh": r["comments"] or None} for r in stock[:200]]})
+        return {"davr": f"{dmy(a)} – {dmy(b)}", "kontragentlar": out, "malumot_holati": synced()}
+
+    def flow_kind(r: dict) -> str:
+        t = (r["type"] or "").upper()
+        if t == "PAYMENT":
+            return "kirim"
+        if t == "SPENDING":
+            return "chiqim"
+        if t == "MONEYBACK":
+            return "chiqim" if r["patient_id"] or r["patient"] else "kirim"
+        return "chiqim" if (r["amount"] or 0) < 0 else "kirim"
+
+    @mcp.tool()
+    def kassa_harakati(dan: str, gacha: str, kassa: str | None = None, turi: str | None = None) -> dict:
+        """Kassa harakati (Cliniccards «Движение денег»): barcha kirim va chiqimlar — bemor to'lovlari (PAYMENT),
+        xarajatlar (SPENDING), qaytarishlar (MONEYBACK: bemorga — chiqim, kontragentdan — kirim) va boshqalar.
+        Jamlanma: kirim, chiqim, sof qoldiq o'zgarishi; kassalar va turlar bo'yicha; kunlar bo'yicha.
+        Qachon: "bugun kassaga qancha kirdi-chiqdi", "naqd kassada oy davomida harakat", "kim pul chiqardi".
+        dan/gacha — YYYY-MM-DD; kassa — kassa nomining bir qismi; turi — PAYMENT, SPENDING, MONEYBACK va h.k."""
+        a, b = _period(dan, gacha)
+        rows = q("SELECT * FROM cash_flow WHERE date BETWEEN ? AND ? ORDER BY date, id", (a, b))
+        if kassa:
+            rows = [r for r in rows if norm(kassa) in norm(r["cash_desk"])]
+        if turi:
+            rows = [r for r in rows if (r["type"] or "").upper() == turi.strip().upper()]
+        for r in rows:
+            r["yonalish"] = flow_kind(r)
+            r["val"] = abs(r["amount"] or 0) * (1 if r["yonalish"] == "kirim" else -1)
+        kirim = sum(r["val"] for r in rows if r["val"] > 0)
+        chiqim = -sum(r["val"] for r in rows if r["val"] < 0)
+
+        def split(key):
+            g: dict = {}
+            for r in rows:
+                v = g.setdefault(key(r), [0, 0.0, 0.0])
+                v[0] += 1
+                v[1 if r["val"] > 0 else 2] += abs(r["val"])
+            return [{"nomi": k, "soni": v[0], "kirim": som(v[1]), "chiqim": som(v[2]), "sof": som(v[1] - v[2])}
+                    for k, v in sorted(g.items())]
+        return {"davr": f"{dmy(a)} – {dmy(b)}", "soni": len(rows), "kirim": som(kirim), "chiqim": som(chiqim),
+                "sof": som(kirim - chiqim),
+                "kassa_boyicha": split(lambda r: r["cash_desk"] or "—"), "tur_boyicha": split(lambda r: r["type"] or "—"),
+                "kun_boyicha": split(lambda r: dmy(r["date"])) if len({r["date"] for r in rows}) <= 62 else None,
+                "royxat": [{"sana": dmy(r["date"]), "yonalish": r["yonalish"], "turi": r["type"], "summa": som(abs(r["amount"] or 0)),
+                            "kassa": r["cash_desk"], "bemor": r["patient"] or None, "kontragent": r["supplier"] or None,
+                            "xodim": r["member"] or None,
+                            "toifa": " → ".join(x for x in (r["category"], r["subcategory"]) if x) or None,
+                            "izoh": r["comment"] or None, "kiritdi": r["created_by"] or None,
+                            "valyuta": r["currency"] if r["currency"] not in ("", "UZS") else None} for r in rows[:MAX_ROWS]],
+                "kesildi": len(rows) > MAX_ROWS, "malumot_holati": synced()}
+
+    @mcp.tool()
+    def ombor(qidiruv: str | None = None, dan: str | None = None, gacha: str | None = None) -> dict:
+        """Ombor (sklad): mahsulotlar va ularning harakati Cliniccards nakladnoylari bo'yicha — kirim (INCOME),
+        chiqim/spisaniye, ko'chirish. Har mahsulot uchun: kirim, chiqim, hisobiy qoldiq, oxirgi kirim narxi va sanasi.
+        qidiruv — mahsulot, toifa, brend yoki kod bo'yicha; 1-5 ta mahsulot topilsa, har birining nakladnoylar tarixi ham.
+        dan/gacha berilsa — shu davrdagi harakat va nakladnoylar ro'yxati.
+        Diqqat: Cliniccards API qoldiqni bermaydi — qoldiq ko'chirish boshlangan sanadan beri nakladnoylardan hisoblanadi.
+        Qachon: "skladda implant qancha qoldi", "dekabrda qancha material kirdi", "qaysi mahsulot ko'p ishlatildi"."""
+        start = (one("SELECT value FROM meta WHERE key='start'") or {}).get("value") or ""
+        a, b = _period(dan or start or "2000-01-01", gacha or "2100-12-31")
+        prods = q("SELECT * FROM stock_products ORDER BY name")
+        if qidiruv:
+            w = norm(qidiruv)
+            prods = [p for p in prods if all(x in norm(f"{p['name']} {p['category']} {p['brand']} {p['code']} {p['barcode']}")
+                                             for x in w.split())]
+        ids = {p["id"] for p in prods}
+        mov = q("""SELECT i.product_id, v.sign, v.date, v.type, v.number, v.supplier, v.room, v.user, i.count, i.price, i.total
+                   FROM stock_invoice_items i JOIN stock_invoices v ON v.id=i.invoice_id
+                   WHERE v.date BETWEEN ? AND ? ORDER BY v.date""", (a, b))
+        agg: dict = {}
+        for m in mov:
+            if m["product_id"] not in ids:
+                continue
+            v = agg.setdefault(m["product_id"], {"kirim": 0.0, "chiqim": 0.0, "kirim_summa": 0.0, "narx": None, "sana": None})
+            if m["sign"] > 0:
+                v["kirim"] += m["count"]
+                v["kirim_summa"] += m["total"]
+                v["narx"], v["sana"] = m["price"], m["date"]
+            elif m["sign"] < 0:
+                v["chiqim"] += m["count"]
+        num = lambda x: int(x) if float(x).is_integer() else round(x, 2)  # noqa: E731
+        items = []
+        for p in prods:
+            v = agg.get(p["id"])
+            if not v and (dan or gacha):
+                continue
+            v = v or {"kirim": 0.0, "chiqim": 0.0, "kirim_summa": 0.0, "narx": None, "sana": None}
+            items.append({"id": p["id"], "mahsulot": p["name"], "toifa": p["category"] or None, "brend": p["brand"] or None,
+                          "birlik": p["measure"] or None, "kirim": num(v["kirim"]), "chiqim": num(v["chiqim"]),
+                          "qoldiq": num(v["kirim"] - v["chiqim"]), "kirim_summasi": som(v["kirim_summa"]),
+                          "oxirgi_narx": som(v["narx"]) if v["narx"] is not None else None, "oxirgi_kirim": dmy(v["sana"]) or None})
+        out = {"davr": f"{dmy(a)} – {dmy(b)}", "mahsulotlar_soni": len(items), "mahsulotlar": items[:MAX_ROWS],
+               "kesildi": len(items) > MAX_ROWS,
+               "izoh": f"Qoldiq {dmy(start)} dan beri ko'chirilgan nakladnoylar bo'yicha hisoblangan (API qoldiqni bermaydi).",
+               "malumot_holati": synced()}
+        if qidiruv and 0 < len(prods) <= 5:
+            out["tarix"] = {p["name"]: [{"sana": dmy(m["date"]), "turi": m["type"], "raqam": m["number"],
+                                         "soni": num(m["count"] * (m["sign"] or 1)), "narx": som(m["price"]),
+                                         "kontragent": m["supplier"] or None, "xona": m["room"] or None, "kim": m["user"] or None}
+                                        for m in mov if m["product_id"] == p["id"]] for p in prods}
+        if dan or gacha:
+            out["nakladnoylar"] = [{"sana": dmy(r["date"]), "raqam": r["number"], "turi": r["type"], "summa": som(r["total"]),
+                                    "kontragent": r["supplier"] or None, "kim": r["user"] or None, "izoh": r["comments"] or None}
+                                   for r in q("SELECT * FROM stock_invoices WHERE date BETWEEN ? AND ? ORDER BY date", (a, b))][:MAX_ROWS]
+        return out
+
+    @mcp.tool()
+    def shifokor_hisobi(dan: str, gacha: str, shifokor: str | None = None, foiz: float | None = None,
+                        asos: str = "tushum") -> dict:
+        """Shifokor hisobi davr bo'yicha. QOIDA: shifokorning daromadi bemor kartasidagi KURATOR bo'yicha hisoblanadi —
+        akt kimning nomiga ochilgani (ishni kim bajargan deb belgilangani) muhim emas.
+        Har shifokor uchun: kurator bo'lgan bemorlari; davrda shu bemorlarga bajarilgan ish (summa, shundan to'langan);
+        davrda shu bemorlardan kassaga tushgan pul (tushum); foiz; ulushi; shu davrda unga kontragent/xodim sifatida
+        berilgan pul (xarajatlardan, ro'yxati bilan); qolgan qarz = ulush − berilgan (manfiy bo'lsa — ortiqcha berilgan).
+        foiz — berilmasa hisobot dasturining «Sozlamalar»idagi shifokor foizi (yo'q bo'lsa 25%).
+        asos — "tushum" (standart: ulush = tushum × foiz) yoki "ish" (ulush = bajarilgan ish × foiz).
+        shifokor — ism (lotin yoki kirill) yoki id; berilmasa — davrda faoliyati bor barcha kuratorlar.
+        Qachon: "Abdullatifga dekabr uchun qancha berish kerak", "shifokorlar oyligi qancha qoldi"."""
+        a, b = _period(dan, gacha)
+        names = people()
+        ids = find_doctor(shifokor) if shifokor else [r["curator_id"] for r in q(
+            """SELECT DISTINCT p.curator_id FROM patients p WHERE p.curator_id IS NOT NULL AND (
+               p.id IN (SELECT patient_id FROM payments WHERE substr(date,1,10) BETWEEN ? AND ?) OR
+               p.id IN (SELECT patient_id FROM plan_items WHERE status IN ('DONE','INVOICED')
+                        AND substr(marked_done_date,1,10) BETWEEN ? AND ?))""", (a, b, a, b))]
+        pct_map = {r["doctor_id"]: r["percent"] for r in q("SELECT * FROM doctor_percents")}
+        default = float((one("SELECT value FROM meta WHERE key='foiz_standart'") or {}).get("value") or 25)
+        spends = spend_rows(a, b)
+        out, totals = [], {"ulush": 0.0, "berilgan": 0.0}
+        for did in ids:
+            name = names.get(did, did)
+            pts = {r["id"] for r in q("SELECT id FROM patients WHERE curator_id=?", (did,))}
+            items = [i for i in q("""SELECT i.*, p.full_name FROM plan_items i JOIN patients p ON p.id=i.patient_id
+                                     WHERE p.curator_id=? AND i.status IN ('DONE','INVOICED')
+                                     AND substr(i.marked_done_date,1,10) BETWEEN ? AND ?""", (did, a, b))]
+            pays = q("""SELECT x.* FROM payments x JOIN patients p ON p.id=x.patient_id
+                        WHERE p.curator_id=? AND substr(x.date,1,10) BETWEEN ? AND ?""", (did, a, b))
+            work = sum(i["price_with_discount"] for i in items)
+            work_paid = sum(min(i["paid"], i["price_with_discount"]) for i in items)
+            others = [i for i in items if i["done_by_doctor_id"] and i["done_by_doctor_id"] != did]
+            income = sum(x["amount"] for x in pays)
+            pct = float(foiz) if foiz is not None else float(pct_map.get(did, default))
+            base = work if asos == "ish" else income
+            share = round(base * pct / 100, 2)
+            given = [r for r in spends if r["member_id"] == did or same_person(name, r["member"]) or same_person(name, r["supplier"])]
+            paid_out = sum((r["paid"] if r["paid"] else r["amount"]) for r in given)
+            totals["ulush"] += share
+            totals["berilgan"] += paid_out
+            out.append({
+                "shifokor": name, "id": did, "kurator_bemorlari": len(pts),
+                "bajarilgan_ish": {"soni": len(items), "summa": som(work), "tolangan": som(work_paid),
+                                   "tolanmagan": som(work - work_paid),
+                                   "boshqa_shifokor_nomiga_yozilgan": {"soni": len(others),
+                                                                       "summa": som(sum(i["price_with_discount"] for i in others))}},
+                "tushum": {"tolovlar_soni": len(pays), "summa": som(income)},
+                "foiz": f"{pct:g}%", "asos": "bajarilgan ish" if asos == "ish" else "tushum (kassaga tushgan pul)",
+                "ulush": som(share),
+                "berilgan": {"summa": som(paid_out), "royxat": [spend_view(r) for r in given]},
+                "qolgan_qarz": som(share - paid_out),
+            })
+        return {"davr": f"{dmy(a)} – {dmy(b)}",
+                "qoida": "Daromad bemor kartasidagi kurator bo'yicha; akt kimning nomiga ochilgani hisobga olinmaydi.",
+                "shifokorlar": out,
+                "jami": {"ulush": som(totals["ulush"]), "berilgan": som(totals["berilgan"]),
+                         "qolgan_qarz": som(totals["ulush"] - totals["berilgan"])} if len(out) > 1 else None,
+                "malumot_holati": synced()}
 
     return mcp
 

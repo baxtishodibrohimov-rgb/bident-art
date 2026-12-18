@@ -32,9 +32,11 @@ def fake_api(request: httpx.Request) -> httpx.Response:
         allp = [
             {"patient_id": 1, "code": "A-1", "lastname": "Karimov", "firstname": "Anvar", "phone": "+998 90 123-45-67",
              "balance_issued": "1500000", "balance_paid": "250000", "important_note": "Allergiya: lidokain",
-             "statuses": [7], "next_visit_date": D(1)},
+             "statuses": [7], "next_visit_date": D(1),
+             "curator_id": "11", "curator": "Rasuljonov Abdullatif", "plans": [5]},
             {"patient_id": 2, "code": "A-2", "lastname": "Olimova", "firstname": "Zarina", "phone": "998911112233",
-             "balance_issued": "300000", "balance_paid": "500000"},
+             "balance_issued": "300000", "balance_paid": "500000",
+             "curator_id": "10", "curator": "Собиров Ахрорхон"},
         ] + [{"patient_id": 100 + i, "lastname": f"Test{i}", "firstname": "X"} for i in range(600)]
         off, lim = int(prm.get("offset", 0)), int(prm.get("limit", 500))
         data = allp[off:off + lim]
@@ -79,12 +81,66 @@ def fake_api(request: httpx.Request) -> httpx.Response:
             {"payment_id": 2, "patient_id": 2, "date": f"{D(-2)} 11:00:00", "amount": "500000", "created_by": "Admin",
              "cash_desk": {"id": 5, "name": "Naqd", "currency": "UZS"}},
         ] if inside(x["date"])]
+    elif p.endswith("/spendings/"):
+        data = [x for x in [
+            {"id": 1, "amount": "800000", "paid": "500000", "payment_status": "Partially", "date_issued": D(-2),
+             "supplier": {"id": 77, "name": "Dental Lab"}, "spendings_category": {"id": 1, "name": "Laboratoriya"},
+             "payments": [{"amount": -500000, "cash_desk_id": 5, "cash_desk_name": "Naqd", "payment_type": "SPENDING"}]},
+            {"id": 2, "amount": "300000", "paid": "300000", "date_issued": D(-1),
+             "member": {"id": 11, "lastname": "Rasuljonov", "firstname": "Abdullatif"},
+             "spendings_category": {"id": 2, "name": "Oyliklar"}, "spendings_subcategory": {"id": 3, "name": "Shifokor oyligi"}},
+            {"id": 3, "amount": "100000", "paid": "100000", "date_issued": D(-1),
+             "supplier": {"id": 78, "name": "Rasuljonov Abdulatif"}, "spendings_category": {"id": 2, "name": "Oyliklar"}},
+        ] if inside(x["date_issued"])]
+    elif p.endswith("/cash-flow-operations"):
+        mdy = lambda n: (T + timedelta(days=n)).strftime("%m.%d.%Y")  # noqa: E731
+        data = [x for x in [
+            {"date_issued": mdy(-3), "type": "PAYMENT", "amount": "250000", "cash_desk_name": "Naqd", "cash_desk_id": "5",
+             "patient": "Karimov Anvar", "patient_id": "1", "created_by": "Admin"},
+            {"date_issued": mdy(-2), "type": "SPENDING", "amount": "500000", "cash_desk_name": "Naqd", "cash_desk_id": "5",
+             "supplier": "Dental Lab", "spendings_category": "Laboratoriya"},
+            {"date_issued": mdy(-2), "type": "MONEYBACK", "amount": "50000", "cash_desk_name": "Naqd", "cash_desk_id": "5",
+             "patient": "Olimova Zarina", "patient_id": "2"},
+        ] if inside(day_of(x["date_issued"]))]
+    elif p.endswith("/stock-products"):
+        data = [{"product_id": 900, "product_name": "Implant Osstem 4.0", "category_name": "Implant", "measure_name": "dona"},
+                {"product_id": 901, "product_name": "Kofferdam", "category_name": "Material"}]
+    elif p.endswith("/stock-invoices"):
+        data = [x for x in [
+            {"invoice_id": 1, "invoice_number": "K-1", "type": "INCOME", "date": D(-5), "supplier_id": 77,
+             "supplier_name": "Implant Market", "total_price": "1000000",
+             "invoice_items": [{"product_id": 900, "count": 10, "price": 100000, "total_price": 1000000}]},
+            {"invoice_id": 2, "invoice_number": "S-1", "type": "WRITE_OFF", "date": D(-1), "total_price": "300000",
+             "invoice_items": [{"product_id": 900, "count": 3, "price": 100000, "total_price": 300000}]},
+        ] if inside(x["date"])]
+    elif p.endswith("/plans"):
+        data = [{"plan_id": 5, "plan_name": "Implantatsiya rejasi", "doctor_id": 10, "date_created": f"{D(-10)} 10:00:00",
+                 "plan_total_with_discount": "1500000", "plan_total_done_with_discount": "1200000"}] \
+            if inside(D(-10)) else []
+    elif p.endswith("/stages/"):
+        data = [{"patient_id": 1, "id": "s1", "date": f"{D(-3)} 10:00:00", "name": "Implant qo'yildi", "text": "<p>36 tish</p>",
+                 "created_by": "Sobirov Ahror", "comments": [{"date": f"{D(-3)} 10:05:00", "text": "<p>Og'riq yo'q</p>"}]}] \
+            if prm.get("offset") == "0" else []
+    elif "/deposits-list/" in p:
+        data = [{"id": 1, "amount": 200000, "return": False, "issue_date": f"{D(-2)} 11:00:00", "comment": "Avans"}] \
+            if p.endswith("/2") else []
+    elif p.endswith("/clinic-profile"):
+        data = {"name": "Bident art", "logo": "data:image/png;base64,AAAA"}
+    elif p.endswith("/sub-clinics"):
+        data = [{"id": 1, "name": "Asosiy filial", "status": "ACTIVE"}]
     return httpx.Response(200, json={"result": "success", "data": data})
+
+
+def day_of(mdy: str) -> str:
+    m, d, y = mdy.split(".")
+    return f"{y}-{m}-{d}"
 
 
 @pytest.fixture()
 def built(tmp_path, monkeypatch):
     db = tmp_path / "mirror.db"
+    (tmp_path / "foizlar.json").write_text(json.dumps({"default": 0, "doctors": {"11": 30}}))
+    monkeypatch.setenv("FOIZLAR_FAYL", str(tmp_path / "foizlar.json"))
     client = CliniccardsClient("test-token", transport=httpx.MockTransport(fake_api), limiter=RateLimiter(10_000, 1))
     mirror.full_sync(client, db, T - timedelta(days=200), log=lambda *_: None)
     monkeypatch.setenv("MCP_BAZA", str(db))
@@ -125,7 +181,8 @@ def test_tools(built):
     server, *_ = built
     t = tools(server)
     assert set(t) == {"bemor_qidirish", "bemor_kartasi", "qabullar", "bajarilgan_ishlar", "moliya_hisoboti",
-                      "narxlar", "klinika_royxatlari", "baza_sxemasi", "sql_sorov"}
+                      "narxlar", "klinika_royxatlari", "baza_sxemasi", "sql_sorov", "xarajatlar", "kontragentlar",
+                      "kassa_harakati", "ombor", "shifokor_hisobi"}
     r = t["bemor_qidirish"]("karimov anvar")
     assert r["topildi"] == 1 and r["bemorlar"][0]["qarz"] == "1 250 000 so'm"
     assert t["bemor_qidirish"]("90 123 45")["bemorlar"][0]["id"] == "1"
@@ -221,3 +278,90 @@ def test_http_secret_path(built):
     finally:
         srv.should_exit = True
         th.join(5)
+
+
+def test_mirror_all_sources(built):
+    _, db, client = built
+    c = sqlite3.connect(db)
+    n = lambda t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]  # noqa: E731
+    assert (n("spendings"), n("spending_payments"), n("cash_flow"), n("stock_products"), n("stock_invoices"),
+            n("stock_invoice_items"), n("plans"), n("stages"), n("stage_comments"), n("deposits"), n("subclinics")) == \
+        (3, 1, 3, 2, 2, 2, 1, 1, 1, 1, 1)
+    assert c.execute("SELECT date FROM cash_flow WHERE type='PAYMENT'").fetchone()[0] == D(-3)
+    assert c.execute("SELECT patient_id FROM plans").fetchone()[0] == "1"
+    assert c.execute("SELECT text FROM stages").fetchone()[0] == "36 tish"
+    assert "logo" not in c.execute("SELECT value FROM settings WHERE key='clinic-profile'").fetchone()[0]
+    assert c.execute("SELECT percent FROM doctor_percents WHERE doctor_id='11'").fetchone()[0] == 30
+    assert {r[0] for r in c.execute("SELECT name FROM suppliers")} == {"Dental Lab", "Rasuljonov Abdulatif", "Implant Market"}
+    assert c.execute("SELECT sign FROM stock_invoices WHERE id='2'").fetchone()[0] == -1
+    c.close()
+    # tez yangilash: oyna qayta yoziladi, takrorlanmaydi
+    mirror.quick_sync(client, db, log=lambda *_: None)
+    c = sqlite3.connect(db)
+    assert (n("spendings"), n("spending_payments"), n("cash_flow"), n("stock_invoice_items"), n("stages")) == (3, 1, 3, 2, 1)
+    c.close()
+
+
+def test_quick_sync_keeps_rows_when_api_fails(built):
+    _, db, _ = built
+
+    def broken(request):
+        if request.url.path.endswith("/cash-flow-operations"):
+            return httpx.Response(200, json={"result": "error", "error": "No access"})
+        return fake_api(request)
+    client = CliniccardsClient("test-token", transport=httpx.MockTransport(broken), limiter=RateLimiter(10_000, 1))
+    mirror.quick_sync(client, db, log=lambda *_: None)
+    c = sqlite3.connect(db)
+    assert c.execute("SELECT COUNT(*) FROM cash_flow").fetchone()[0] == 3
+    assert "No access" in c.execute("SELECT value FROM meta WHERE key='xatolar'").fetchone()[0]
+
+
+def test_new_tools(built):
+    server, *_ = built
+    t = tools(server)
+    x = t["xarajatlar"](D(-7), D(0), None, None)
+    assert x["jami"] == "1 200 000 so'm" and x["tolanmagan"] == "300 000 so'm"
+    assert t["xarajatlar"](D(-7), D(0), "oylik", None)["jami"] == "400 000 so'm"
+
+    k = t["kontragentlar"](None, None, None)
+    assert k["kontragentlar"][0]["nomi"] == "Dental Lab" and k["kontragentlar"][0]["qarz"] == "300 000 so'm"
+    d = t["kontragentlar"]("dental", None, None)["kontragentlar"][0]
+    assert d["kassadan_tolovlar_jami"] == "500 000 so'm" and d["kassadan_tolovlar"][0]["sana"] == server.dmy(D(-2))
+
+    f = t["kassa_harakati"](D(-7), D(0), None, None)
+    assert (f["kirim"], f["chiqim"], f["sof"]) == ("250 000 so'm", "550 000 so'm", "-300 000 so'm")
+    assert t["kassa_harakati"](D(-7), D(0), "naqd", "SPENDING")["chiqim"] == "500 000 so'm"
+
+    o = t["ombor"]("implant", None, None)
+    assert o["mahsulotlar"][0]["qoldiq"] == 7 and o["mahsulotlar"][0]["oxirgi_narx"] == "100 000 so'm"
+    assert len(o["tarix"]["Implant Osstem 4.0"]) == 2
+
+    # kurator bo'yicha: bemor 1 ning kuratori Rasuljonov (ishni Sobirov bajargan bo'lsa ham)
+    h = t["shifokor_hisobi"](D(-7), D(0), "abdullatif", None, "tushum")["shifokorlar"][0]
+    assert h["id"] == "11" and h["bajarilgan_ish"]["summa"] == "1 200 000 so'm"
+    assert h["bajarilgan_ish"]["boshqa_shifokor_nomiga_yozilgan"]["soni"] == 1
+    assert h["tushum"]["summa"] == "250 000 so'm" and h["foiz"] == "30%" and h["ulush"] == "75 000 so'm"
+    assert h["berilgan"]["summa"] == "400 000 so'm" and h["qolgan_qarz"] == "-325 000 so'm"
+    assert t["shifokor_hisobi"](D(-7), D(0), "Abdullatif", 25, "ish")["shifokorlar"][0]["ulush"] == "300 000 so'm"
+    s = t["shifokor_hisobi"](D(-7), D(0), "Собиров", None, "tushum")["shifokorlar"][0]
+    assert s["id"] == "10" and s["foiz"] == "25%" and s["tushum"]["summa"] == "500 000 so'm"
+    assert t["shifokor_hisobi"](D(-7), D(0), None, None, "tushum")["jami"] is not None
+
+    k = t["bemor_kartasi"]("1")
+    assert k["davolash_rejalari"][0]["nomi"] == "Implantatsiya rejasi"
+    assert k["davolash_tarixi"][0]["izohlar"][0]["matn"] == "Og'riq yo'q"
+    assert t["bemor_kartasi"]("2")["depozitlar"][0]["summa"] == "200 000 so'm"
+    r = t["klinika_royxatlari"]()
+    assert r["kuratorlar"][0]["bemorlar"] >= 1 and r["filiallar"] == ["Asosiy filial"]
+    sx = t["baza_sxemasi"](None)
+    assert {"spendings", "cash_flow", "stock_invoices", "plans", "stages", "suppliers"} <= set(sx["jadvallar"])
+    assert "debt" in sx["jadvallar"]["patients"] and "<" not in sx["jadvallar"]["patients"]
+    assert t["moliya_hisoboti"](D(-7), D(0), False)["xarajatlar"]["jami"] == "1 200 000 so'm"
+
+
+def test_name_matching():
+    from mcp_server.server import norm, same_person
+    assert norm("Собиров Ахрорхон") == "sobirov ahrorhon"
+    assert same_person("Собиров Ахрорхон", "Sobirov Ahror")
+    assert same_person("Rasuljonov Abdullatif", "Расулжонов Абдулатиф")
+    assert not same_person("Собиров Ахрорхон", "Собирова Сарвиноз")

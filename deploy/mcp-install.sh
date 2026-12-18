@@ -7,6 +7,9 @@
 #     `nginx -t` o'tmasa nusxa qaytariladi).
 # Kalit faqat /opt/bident_mcp/.env da (root, 600) — GitHub'ga tushmaydi.
 set -euo pipefail
+if [ "${1:-}" = "--manzil" ]; then
+    echo "https://${MCP_DOMEN:-hisobot.tishduxtir.com}/mcp/$(sed -n 's/^MCP_KALIT=//p' /opt/bident_mcp/.env)"; exit 0
+fi
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 APP=/opt/cliniccards_hisobot          # asosiy dastur (mirror shu yerdan ishlaydi — install.sh ko'chirgan)
 M=/opt/bident_mcp
@@ -34,6 +37,7 @@ if ! grep -q '^MCP_KALIT=.\{32,\}' "$M/.env" 2>/dev/null; then
     umask 077
     printf 'MCP_KALIT=%s\nMCP_DOMEN=%s\n' "$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')" "$DOMEN" > "$M/.env"
     echo ">>> Yangi maxfiy kalit yaratildi"
+    YANGI_KALIT=1
 fi
 chown root:root "$M/.env"; chmod 600 "$M/.env"
 
@@ -41,10 +45,11 @@ chown root:root "$M/.env"; chmod 600 "$M/.env"
 cp "$SRC/deploy/bident-mcp.service" "$SRC/deploy/bident-mirror.service" "$SRC/deploy/bident-mirror.timer" /etc/systemd/system/
 systemctl daemon-reload
 
-if [ ! -f "$DATA/mirror.db" ]; then
-    echo ">>> Cliniccards'dan birinchi marta ma'lumot olinmoqda (2-5 daqiqa)..."
-    systemctl start bident-mirror.service || { journalctl -u bident-mirror -n 20 --no-pager; echo "!!! Ma'lumot olinmadi"; exit 1; }
-fi
+# Ma'lumotni hozir yangilash: birinchi marta yoki kod yangilanib jadvallar o'zgargan bo'lsa — to'liq (bir necha daqiqa),
+# aks holda tez yangilash. Taymer ishlab turgan bo'lsa, tugashini kutadi.
+echo ">>> Cliniccards'dan ma'lumot olinmoqda (yangi jadvallar bo'lsa 5-15 daqiqa)..."
+systemctl start bident-mirror.service || { journalctl -u bident-mirror -n 20 --no-pager; echo "!!! Ma'lumot olinmadi"; exit 1; }
+journalctl -u bident-mirror -n 3 --no-pager -o cat | grep -E "yangilandi|XATO" || true
 systemctl enable --now bident-mirror.timer >/dev/null
 systemctl enable bident-mcp >/dev/null
 systemctl restart bident-mcp
@@ -95,7 +100,12 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL" -H 'Content-Type: a
 bad=$(curl -s -o /dev/null -w '%{http_code}' -X POST "https://$DOMEN/mcp/notogri-kalit" || true)
 echo "Tekshiruv: to'g'ri kalit → $code (200 bo'lishi kerak), noto'g'ri kalit → $bad (404 bo'lishi kerak)"
 echo
-echo "================ Claude connector manzili (MAXFIY — hech kimga, chatga ham yubormang) ================"
-echo "$URL"
-echo "======================================================================================================="
+if [ "${YANGI_KALIT:-0}" = 1 ]; then
+    echo "================ Claude connector manzili (MAXFIY — hech kimga, chatga ham yubormang) ================"
+    echo "$URL"
+    echo "======================================================================================================="
+else
+    echo ">>> Connector manzili o'zgarmadi — Claude'dagi connector'ga tegish shart emas."
+    echo "    (Manzilni ko'rish kerak bo'lsa: bash $SRC/deploy/mcp-install.sh --manzil)"
+fi
 echo "Ma'lumot holati: journalctl -u bident-mirror -n 5 --no-pager"
