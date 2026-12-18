@@ -1,0 +1,10 @@
+{% set xp = request.url.path %}
+<nav class="xtabs noprint" aria-label="Xodimlar">
+  <a href="/shifokorlar" class="{{ 'on' if xp.startswith('/shifokor') or xp.startswith('/maosh') }}">🩺 Shifokorlar</a>
+  <a href="/xodimlar{% if q is defined %}?{{ q }}{% endif %}" class="{{ 'on' if xp in ('/xodimlar', '/grafik', '/vazifalar') }}">👩‍⚕️ Hamshiralar</a>
+</nav>
+<style>
+.xtabs { display:flex; gap:6px; margin:0 0 12px; border-bottom:2px solid var(--line); }
+.xtabs a { padding:9px 18px; font-weight:600; font-size:16px; color:var(--muted); text-decoration:none; border-bottom:3px solid transparent; margin-bottom:-2px; }
+.xtabs a.on { color:var(--fg); border-bottom-color:var(--accent, #2b7bb9); }
+</style>

@@ -139,6 +139,7 @@ def test_staff_pages(env, tmp_path, monkeypatch):
     assert r.status_code == 200 and "550 000" in r.text      # 3 × 150 000 + 2 × 50 000 (yakshanba va qo'shimcha)
     assert c.get("/grafik?dan=2026-01-01&gacha=2026-12-31").status_code == 400
     assert "550 000" in c.get("/xodimlar?oy=2026-11").text
+    assert "🩺 Shifokorlar" in c.get("/xodimlar?oy=2026-11").text
 
     # xarajatlarda klinika 410 000 + shifokorlar 450 000 + xodimlar 550 000 + material 900 000
     x = c.get("/xarajatlar?oy=2026-11").text

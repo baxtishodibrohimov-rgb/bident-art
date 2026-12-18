@@ -79,7 +79,7 @@ def setup(app, templates, auth, service, get_period, period_context):
                 "since_earned": sum(i["plan"].earned for i in items if not i["plan"].paid_up),
                 "start": salary.start_date(db, today()), "openings": salary.openings(db),
                 "staff": sorted(service().doctor_names().items(), key=lambda x: x[1].lower()),
-                "section": "shifokorlar", **period_context(p)})
+                "section": "xodimlar", **period_context(p)})
         rep = service().month_report(p)
         start = salary.start_date(db, today())
         tracked = salary.clip(p, start)
@@ -97,7 +97,7 @@ def setup(app, templates, auth, service, get_period, period_context):
             "given": sum(s.given for s in stats.values()), "avans": sum(s.avans for s in stats.values()),
             "not_given": sum(s.left for s in stats.values()), "openings": salary.openings(db),
             "staff": sorted(service().doctor_names().items(), key=lambda x: x[1].lower()),
-            "section": "shifokorlar", **period_context(p)})
+            "section": "xodimlar", **period_context(p)})
 
     @router.get("/shifokor/{doctor_id}")
     def doctor_page(request: Request, doctor_id: str, _=Depends(auth)):

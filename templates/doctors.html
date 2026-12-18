@@ -2,6 +2,7 @@
 {% block title %}Shifokorlar — {{ p.label }}{% endblock %}
 {% block content %}
 <h1 class="sr-only">Shifokorlarga beriladigan summa · {{ p.label }}</h1>
+{% include "_xodim_tabs.html" %}
 <div class="controls" style="flex-wrap:wrap;gap:8px">
   {% if since is not defined %}{% set action = "/shifokorlar" %}{% include "_period.html" %}{% endif %}
   <a class="btn{{ ' primary' if since is not defined and p.start == p.end and p.start == today_date }}" href="/shifokorlar">Bugun</a>

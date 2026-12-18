@@ -19,11 +19,11 @@
       Maosh hisoboti</a>
     <nav class="nav" aria-label="Bo'limlar">
       {% for key, href, name in [("bosh", "/", "Bosh ekran"), ("moliya", "/moliya", "Moliya"),
-                                 ("shifokorlar", "/shifokorlar", "Shifokorlar"),
-                                 ("sklad", "/sklad", "Sklad"), ("xodimlar", "/xodimlar", "Hamshiralar"), ("audit", "/audit", "Audit"),
+                                 ("xodimlar", "/shifokorlar", "Xodimlar"),
+                                 ("sklad", "/sklad", "Sklad"), ("audit", "/audit", "Audit"),
                                  ("bot", "/bot", "Telegram bot"), ("sozlamalar", "/sozlamalar", "⚙ Sozlamalar"),
                                  ("qanday", "/qanday-ishlaydi", "Qanday ishlaydi")] %}
-        <a href="{{ href }}{% if q is defined and key in ('bosh', 'xodimlar') %}?{{ q }}{% endif %}" {% if sec == key %}aria-current="page"{% endif %}>{{ name }}</a>
+        <a href="{{ href }}{% if q is defined and key == 'bosh' %}?{{ q }}{% endif %}" {% if sec == key %}aria-current="page"{% endif %}>{{ name }}</a>
       {% endfor %}
     </nav>
     <form method="post" action="/logout" class="inline"><button class="logout" type="submit">Chiqish</button></form>
