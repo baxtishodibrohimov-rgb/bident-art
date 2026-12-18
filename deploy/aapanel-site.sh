@@ -23,6 +23,18 @@ command -v certbot >/dev/null || apt-get install -y -qq certbot
 
 PROXY="    client_max_body_size 5m;
     location /.well-known/acme-challenge/ { root $ACME; }
+    location ^~ /mcp/ {
+        proxy_pass http://127.0.0.1:8096;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header Connection \"\";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+        access_log off;
+    }
     location / {
         proxy_pass http://127.0.0.1:$PORT;
         proxy_set_header Host \$host;

@@ -1,0 +1,11 @@
+# /etc/systemd/system/bident-mirror.timer
+[Unit]
+Description=Bident art: MCP ma'lumotini har soatda yangilash
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

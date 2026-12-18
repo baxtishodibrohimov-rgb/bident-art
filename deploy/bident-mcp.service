@@ -1,0 +1,34 @@
+# /etc/systemd/system/bident-mcp.service — Claude uchun FAQAT O'QIYDIGAN MCP server
+# Kalit (MCP_KALIT) /opt/bident_mcp/.env da (root:root 600) — xizmat foydalanuvchisi uni o'qiy olmaydi,
+# systemd o'zi o'qib beradi. Ma'lumot faylini faqat o'qish huquqi bor.
+[Unit]
+Description=Bident art MCP server (faqat o'qish)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=bidentmcp
+Group=bidentmcp
+WorkingDirectory=/opt/bident_mcp/app
+EnvironmentFile=/opt/bident_mcp/.env
+Environment=MCP_BAZA=/var/lib/bident_mcp/mirror.db
+Environment=MCP_PORT=8096
+ExecStart=/opt/bident_mcp/.venv/bin/python /opt/bident_mcp/app/server.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+InaccessiblePaths=/opt/cliniccards_hisobot /var/lib/cliniccards_hisobot
+ReadOnlyPaths=/var/lib/bident_mcp
+
+[Install]
+WantedBy=multi-user.target

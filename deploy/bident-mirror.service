@@ -1,0 +1,21 @@
+# /etc/systemd/system/bident-mirror.service — Cliniccards → /var/lib/bident_mcp/mirror.db
+# API'dan faqat GET bilan o'qiydi. Taymer har soatda ishga tushiradi: sutkada bir marta to'liq, qolganda tez.
+[Unit]
+Description=Bident art: Cliniccards ma'lumotini MCP uchun yangilash
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=hisobot
+UMask=0027
+WorkingDirectory=/opt/cliniccards_hisobot
+EnvironmentFile=/opt/cliniccards_hisobot/.env
+Environment=MCP_BAZA=/var/lib/bident_mcp/mirror.db
+ExecStart=/opt/cliniccards_hisobot/.venv/bin/python -m mcp_server.mirror --avto
+TimeoutStartSec=2h
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/bident_mcp

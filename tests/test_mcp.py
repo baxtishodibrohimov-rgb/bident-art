@@ -1,0 +1,223 @@
+"""MCP server (faqat o'qish) testlari. `mcp` paketi alohida venv'da — u yo'q joyda testlar o'tkazib yuboriladi."""
+import json
+import os
+import sqlite3
+import sys
+import threading
+import time
+from datetime import date, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+
+pytest.importorskip("mcp.server.fastmcp")  # mcp 1.x (mcp_server/requirements.txt)
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from client import CliniccardsClient, RateLimiter  # noqa: E402
+from mcp_server import mirror  # noqa: E402
+
+T = date.today()
+D = lambda n: (T + timedelta(days=n)).isoformat()  # noqa: E731
+KEY = "k" * 43
+
+
+def fake_api(request: httpx.Request) -> httpx.Response:
+    assert request.method == "GET"          # faqat o'qish
+    p, prm = request.url.path, dict(request.url.params)
+    inside = lambda d: prm.get("from", "0") <= d[:10] <= prm.get("to", "9")  # noqa: E731
+    data = []
+    if p.endswith("/patients"):
+        allp = [
+            {"patient_id": 1, "code": "A-1", "lastname": "Karimov", "firstname": "Anvar", "phone": "+998 90 123-45-67",
+             "balance_issued": "1500000", "balance_paid": "250000", "important_note": "Allergiya: lidokain",
+             "statuses": [7], "next_visit_date": D(1)},
+            {"patient_id": 2, "code": "A-2", "lastname": "Olimova", "firstname": "Zarina", "phone": "998911112233",
+             "balance_issued": "300000", "balance_paid": "500000"},
+        ] + [{"patient_id": 100 + i, "lastname": f"Test{i}", "firstname": "X"} for i in range(600)]
+        off, lim = int(prm.get("offset", 0)), int(prm.get("limit", 500))
+        data = allp[off:off + lim]
+    elif p.endswith("/staff"):
+        data = [{"doctor_id": 10, "lastname": "Sobirov", "firstname": "Ahror", "role": "doctor"},
+                {"doctor_id": 11, "lastname": "Rasuljonov", "firstname": "Abdullatif", "role": "doctor"}]
+    elif p.endswith("/cabinets"):
+        data = [{"cabinet_id": 1, "name": "1-kabinet"}]
+    elif p.endswith("/cash-desks"):
+        data = [{"id": 5, "name": "Naqd", "type": "cash", "currency": "UZS", "status": "active"}]
+    elif p.endswith("/patientStatuses"):
+        data = [{"status_id": 7, "name": "VIP"}]
+    elif p.endswith("/prices"):
+        data = [{"group_id": 1, "group_name": "Implantatsiya", "item_id": 1, "item_name": "Implant Osstem", "item_price": "4500000"},
+                {"group_id": 2, "group_name": "Terapiya", "item_id": 2, "item_name": "Plomba", "item_price": "350000"}]
+    elif p.endswith("/visits"):
+        data = [v for v in [
+            {"visit_id": 1, "patient_id": 1, "doctor_id": 10, "doctor": "Sobirov Ahror", "cabinet": "1-kabinet",
+             "status": "PLANNED", "visit_start": f"{D(1)} 10:00:00", "visit_end": f"{D(1)} 11:00:00",
+             "price_items": [{"price_item_name": "Plomba", "price": 350000}]},
+            {"visit_id": 2, "patient_id": 2, "doctor_id": 11, "doctor": "Rasuljonov Abdullatif",
+             "status": "CANCELLED", "visit_start": f"{D(1)} 12:00:00", "visit_end": f"{D(1)} 12:30:00"},
+            {"visit_id": 3, "patient_id": 1, "doctor_id": 10, "doctor": "Sobirov Ahror",
+             "status": "DID_NOT_COME", "visit_start": f"{D(-3)} 09:00:00", "visit_end": f"{D(-3)} 09:30:00"},
+        ] if inside(v["visit_start"])]
+    elif "/planItems/" in p:
+        st = p.rsplit("/", 1)[1]
+        data = [i for i in [
+            {"plan_item_id": 1, "patient_id": 1, "name": "Implant Osstem", "tooth": 36, "amount": 1, "price": 4500000,
+             "price_with_discount": 1200000, "paid": 250000, "status": "DONE", "done_by": "Sobirov Ahror",
+             "done_by_doctor_id": 10, "marked_done_date": f"{D(-3)} 10:00:00", "date_created": f"{D(-10)} 10:00:00"},
+            {"plan_item_id": 2, "patient_id": 1, "name": "Koronka", "tooth": 36, "amount": 1, "price": 300000,
+             "price_with_discount": 300000, "paid": 0, "status": "NEW", "date_created": f"{D(-3)} 10:00:00"},
+            {"plan_item_id": 3, "patient_id": 2, "name": "Plomba", "tooth": 11, "amount": 1, "price": 300000,
+             "price_with_discount": 300000, "paid": 300000, "status": "INVOICED", "done_by": "Rasuljonov Abdullatif",
+             "done_by_doctor_id": 11, "marked_done_date": f"{D(-2)} 10:00:00", "date_created": f"{D(-2)} 10:00:00"},
+        ] if i["status"] == st and inside(i["marked_done_date"] if st != "NEW" else i["date_created"])]
+    elif p.endswith("/payments"):
+        data = [x for x in [
+            {"payment_id": 1, "patient_id": 1, "date": f"{D(-3)} 11:00:00", "amount": "250000", "created_by": "Sobir Fahrorxon",
+             "cash_desk": {"id": 5, "name": "Naqd", "currency": "UZS"}},
+            {"payment_id": 2, "patient_id": 2, "date": f"{D(-2)} 11:00:00", "amount": "500000", "created_by": "Admin",
+             "cash_desk": {"id": 5, "name": "Naqd", "currency": "UZS"}},
+        ] if inside(x["date"])]
+    return httpx.Response(200, json={"result": "success", "data": data})
+
+
+@pytest.fixture()
+def built(tmp_path, monkeypatch):
+    db = tmp_path / "mirror.db"
+    client = CliniccardsClient("test-token", transport=httpx.MockTransport(fake_api), limiter=RateLimiter(10_000, 1))
+    mirror.full_sync(client, db, T - timedelta(days=200), log=lambda *_: None)
+    monkeypatch.setenv("MCP_BAZA", str(db))
+    import importlib
+    from mcp_server import server
+    importlib.reload(server)
+    return server, db, client
+
+
+def tools(server):
+    mcp = server.build(KEY, ["127.0.0.1:*", "testserver"])
+    return {t.name: t.fn for t in mcp._tool_manager.list_tools()}
+
+
+def test_mirror_built(built):
+    _, db, client = built
+    c = sqlite3.connect(db)
+    assert c.execute("SELECT COUNT(*) FROM patients").fetchone()[0] == 602
+    assert c.execute("SELECT debt FROM patients WHERE id='1'").fetchone()[0] == 1250000
+    assert c.execute("SELECT COUNT(*) FROM plan_items").fetchone()[0] == 3
+    assert oct(os.stat(db).st_mode)[-3:] == "640"
+    c.close()
+    mirror.quick_sync(client, db, log=lambda *_: None)
+    assert not mirror.needs_full(db)
+    c = sqlite3.connect(db)
+    assert c.execute("SELECT COUNT(*) FROM visits").fetchone()[0] == 3
+    assert c.execute("SELECT COUNT(*) FROM payments").fetchone()[0] == 2
+
+
+def test_som_format():
+    from mcp_server.server import som
+    assert som(1250000) == "1 250 000 so'm"
+    assert som(-5000.4) == "-5 000 so'm"
+    assert som(None) == "0 so'm"
+
+
+def test_tools(built):
+    server, *_ = built
+    t = tools(server)
+    assert set(t) == {"bemor_qidirish", "bemor_kartasi", "qabullar", "bajarilgan_ishlar", "moliya_hisoboti",
+                      "narxlar", "klinika_royxatlari", "baza_sxemasi", "sql_sorov"}
+    r = t["bemor_qidirish"]("karimov anvar")
+    assert r["topildi"] == 1 and r["bemorlar"][0]["qarz"] == "1 250 000 so'm"
+    assert t["bemor_qidirish"]("90 123 45")["bemorlar"][0]["id"] == "1"
+    assert t["bemor_qidirish"]("2")["bemorlar"][0]["fish"] == "Olimova Zarina"
+    assert t["bemor_qidirish"]("Olimova")["bemorlar"][0]["avans"] == "200 000 so'm"
+
+    k = t["bemor_kartasi"]("1")
+    assert k["shaxsiy"]["muhim_izoh"] == "Allergiya: lidokain" and k["shaxsiy"]["statuslar"] == ["VIP"]
+    assert k["balans"]["qarz"] == "1 250 000 so'm"
+    assert k["bajarilgan_ishlar"]["jami"] == "1 200 000 so'm"
+    assert k["davolash_rejasi"]["royxat"][0]["xizmat"] == "Koronka"
+    assert k["tolovlar"]["jami"] == "250 000 so'm"
+    assert len(k["qabullar"]["kelgusi"]) == 1 and k["qabullar"]["otgan"][0]["holat"] == "kelmadi"
+
+    q = t["qabullar"](D(1), None, None, None, False)
+    assert q["jami"] == 1 and q["royxat"][0]["bemor"] == "Karimov Anvar"
+    assert t["qabullar"](D(1), None, None, None, True)["jami"] == 2
+    assert t["qabullar"](D(-5), D(5), "sobirov", None, False)["jami"] == 2
+
+    b = t["bajarilgan_ishlar"](D(-7), D(0), None)
+    assert b["soni"] == 2 and b["jami"] == "1 500 000 so'm" and b["tolanmagan"] == "950 000 so'm"
+    assert t["bajarilgan_ishlar"](D(-7), D(0), "Rasuljonov")["jami"] == "300 000 so'm"
+
+    m = t["moliya_hisoboti"](D(-7), D(0), True)
+    assert m["tushum"]["jami"] == "750 000 so'm" and m["tushum"]["tolovlar_soni"] == 2
+    assert m["qarzlar_hozir"]["umumiy_qarz"] == "1 250 000 so'm" and m["qarzlar_hozir"]["umumiy_avans"] == "200 000 so'm"
+    assert m["shifokor_kesimi"][0]["shifokor"] == "Sobirov Ahror"
+
+    assert t["narxlar"]("implant")["guruhlar"]["Implantatsiya"][0]["narx"] == "4 500 000 so'm"
+    assert len(t["klinika_royxatlari"]()["xodimlar"]) == 2
+    assert "patients" in t["baza_sxemasi"](None)["jadvallar"]
+    assert "debt" in t["baza_sxemasi"]("patients")["tuzilishi"]
+
+
+def test_sql_readonly_and_limit(built):
+    server, db, _ = built
+    sql = tools(server)["sql_sorov"]
+    r = sql("SELECT COUNT(*) AS n FROM patients")
+    assert r["qatorlar"] == [[602]]
+    big = sql("SELECT id FROM patients")
+    assert big["soni"] == 500 and big["kesildi"] is True
+    assert sql("WITH x AS (SELECT 1 AS a) SELECT a FROM x")["qatorlar"] == [[1]]
+    for bad in ("DELETE FROM patients", "UPDATE patients SET debt=0", "INSERT INTO meta VALUES ('a','b')",
+                "DROP TABLE patients", "SELECT 1; DELETE FROM patients", "PRAGMA writable_schema=1",
+                "ATTACH DATABASE '/tmp/x.db' AS x", "WITH x AS (SELECT 1) DELETE FROM patients",
+                "SELECT load_extension('x')"):
+        with pytest.raises(ValueError):
+            sql(bad)
+    # hatto to'g'ridan-to'g'ri ulanishda ham yozib bo'lmaydi
+    conn = server.connect()
+    with pytest.raises(sqlite3.DatabaseError):
+        conn.execute("DELETE FROM patients")
+    conn.close()
+    assert sqlite3.connect(db).execute("SELECT COUNT(*) FROM patients").fetchone()[0] == 602
+
+
+def test_sql_timeout(built, monkeypatch):
+    server, *_ = built
+    monkeypatch.setattr(server, "SQL_TIMEOUT", 0.2)
+    with pytest.raises(ValueError, match="soniya"):
+        tools(server)["sql_sorov"]("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r) SELECT count(*) FROM r")
+
+
+def test_http_secret_path(built):
+    import socket
+    import uvicorn
+    server, *_ = built
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    app = server.build(KEY, ["127.0.0.1:*"]).streamable_http_app()
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    th = threading.Thread(target=srv.run, daemon=True)
+    th.start()
+    for _ in range(50):
+        if srv.started:
+            break
+        time.sleep(0.1)
+    h = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    base = f"http://127.0.0.1:{port}"
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+    try:
+        with httpx.Client(trust_env=False) as c:
+            assert c.post(f"{base}/mcp/notogri", json=init, headers=h).status_code == 404
+            assert c.post(f"{base}/mcp/", json=init, headers=h).status_code == 404
+            r = c.post(f"{base}/mcp/{KEY}", json=init, headers=h)
+            assert r.status_code == 200 and r.json()["result"]["serverInfo"]["name"] == "Bident art"
+            r = c.post(f"{base}/mcp/{KEY}", headers=h, json={"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                       "params": {"name": "bemor_qidirish", "arguments": {"qidiruv": "Karimov"}}})
+            body = json.loads(r.json()["result"]["content"][0]["text"])
+            assert body["bemorlar"][0]["qarz"] == "1 250 000 so'm"
+            bad = c.post(f"{base}/mcp/{KEY}", json=init, headers={**h, "Host": "yomon.uz"})
+            assert bad.status_code in (400, 421)
+    finally:
+        srv.should_exit = True
+        th.join(5)
