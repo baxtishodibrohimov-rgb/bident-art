@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Shifokor oyligi{% endblock %}
+{% block content %}
+<h1 class="sr-only">Shifokor oyligi</h1>
+{% include "_xodim_tabs.html" %}
+<form class="controls noprint" method="get" action="/oylik" style="flex-wrap:wrap;gap:8px">
+  <label>dan <input type="date" name="dan" value="{{ dan }}"></label>
+  <label>gacha <input type="date" name="gacha" value="{{ gacha }}"></label>
+  <button class="btn primary">Ko'rsatish</button>
+  {% if res %}<a class="btn" href="/oylik/excel?dan={{ dan }}&gacha={{ gacha }}">Excel</a>{% endif %}
+</form>
+<p class="muted" style="font-size:13px;margin:4px 0 12px">
+  Qoida: to'lov <b>o'sha kuni bemorni qabul qilgan shifokor</b> hisobiga yoziladi (akt kimning nomiga ochilgani muhim emas).
+  O'sha kuni qabul bo'lmasa — bemor kartasidagi <b>kurator</b> bo'yicha. Ulush = shu to'lovlarning foizi.
+  Berilgan = kassadan shifokorga chiqqan pul.
+  {% if upd.synced %}Cliniccards ma'lumoti: {{ upd.synced[:16]|replace('T', ' ') }}.{% endif %}
+</p>
+{% if not res %}
+<p class="demo-note"><span><b>Cliniccards ma'lumoti hali yuklanmagan.</b> Sozlamalar → 6. Yangilash bo'limida «to'liq» yangilashni bosing.</span></p>
+{% else %}
+{% set ns = namespace(t=0, u=0, b=0) %}{% for d in res.doctors %}{% set ns.t = ns.t + d.tushum %}{% set ns.u = ns.u + d.ulush %}{% set ns.b = ns.b + d.berilgan %}{% endfor %}
+<div class="tiles three">
+  <div class="tile"><div class="k">Tushum</div><div class="v num">{{ ns.t|pul }}<small>so'm</small></div></div>
+  <div class="tile"><div class="k">Shifokorlar ulushi</div><div class="v num">{{ ns.u|pul }}<small>so'm</small></div></div>
+  <div class="tile {{ 'warn' if ns.u - ns.b > 0 else 'good' }}"><div class="k">Berilgan / qoldiq</div><div class="v num">{{ ns.b|pul }}<small>so'm</small></div><div class="hint" style="color:var(--muted)">qoldiq {{ (ns.u - ns.b)|pul }}</div></div>
+</div>
+{% if res.unassigned.tolovlar %}
+<p class="demo-note"><span><b>{{ res.unassigned.tolovlar }} ta to'lov ({{ res.unassigned.tushum|pul }} so'm) hech kimga yozilmadi</b> — o'sha kuni qabul ham, bemorda kurator ham yo'q.</span></p>
+{% endif %}
+<section class="panel">
+  <div class="panel-h"><h2>Shifokorlar</h2></div>
+  <div class="scroll"><table>
+    <thead><tr><th>Shifokor</th><th class="r">To'lovlar</th><th class="r">Qabul bo'yicha</th><th class="r">Kurator bo'yicha</th><th class="r">Tushum</th><th class="r">Foiz</th><th class="r">Ulush</th><th class="r">Berilgan</th><th class="r">Qoldiq</th></tr></thead>
+    <tbody>
+    {% for d in res.doctors %}
+      <tr><td style="font-weight:600"><a href="#doc-{{ d.id }}">{{ d.name }}</a></td>
+        <td class="r">{{ d.tolovlar }}</td><td class="r">{{ d.qabul_boyicha|pul }}</td><td class="r">{{ d.kurator_boyicha|pul }}</td>
+        <td class="r">{{ d.tushum|pul }}</td><td class="r">{{ d.percent|pul }}%</td><td class="r">{{ d.ulush|pul }}</td>
+        <td class="r">{{ d.berilgan|pul }}</td><td class="r" style="font-weight:600">{{ d.qoldiq|pul }}</td></tr>
+    {% else %}<tr><td colspan="9" class="muted">Bu davrda to'lov yo'q.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% for d in res.doctors %}
+<section class="panel" id="doc-{{ d.id }}">
+  <div class="panel-h"><h2>{{ d.name }} · {{ d.percent|pul }}%</h2></div>
+  <h3 style="margin:6px 0">Haftalar</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Hafta</th><th class="r">To'lovlar</th><th class="r">Tushum</th><th class="r">Ulush</th><th class="r">Berilgan</th><th class="r">Qoldiq</th></tr></thead>
+    <tbody>{% for w in d.weekly %}
+      <tr><td class="num">{{ w.dan[8:10] }}.{{ w.dan[5:7] }} – {{ w.gacha[8:10] }}.{{ w.gacha[5:7] }}</td><td class="r">{{ w.tolovlar }}</td>
+        <td class="r">{{ w.tushum|pul }}</td><td class="r">{{ w.ulush|pul }}</td><td class="r">{{ w.berilgan|pul }}</td><td class="r">{{ w.qoldiq|pul }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <details style="margin-top:8px"><summary>Kunma-kun</summary>
+  <div class="scroll"><table>
+    <thead><tr><th>Kun</th><th class="r">To'lovlar</th><th class="r">Tushum</th><th class="r">Ulush</th><th class="r">Berilgan</th><th class="r">Qoldiq</th><th class="r">Jami qoldiq</th></tr></thead>
+    <tbody>{% for r in d.daily %}
+      <tr><td class="num">{{ r.kun[8:10] }}.{{ r.kun[5:7] }}.{{ r.kun[:4] }}</td><td class="r">{{ r.tolovlar }}</td>
+        <td class="r">{{ r.tushum|pul }}</td><td class="r">{{ r.ulush|pul }}</td><td class="r">{{ r.berilgan|pul }}</td><td class="r">{{ r.qoldiq|pul }}</td><td class="r">{{ r.jami_qoldiq|pul }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  </details>
+</section>
+{% endfor %}
+{% endif %}
+{% endblock %}

@@ -269,3 +269,99 @@ def receivers_xlsx(groups, period_label: str, who: str = "") -> bytes:
         _widths(sh, [5, 17, 32, 26, 16, 15])
         sh.freeze_panes = "A3"
     return _save(wb)
+
+
+def doctor_pay_xlsx(res: dict, period_label: str) -> bytes:
+    """Shifokor oyligi (to'lov kuni qabul qilgan shifokor, bo'lmasa kurator bo'yicha): jami, haftalar, har shifokor kunma-kun."""
+    def dm(d: str) -> str:
+        return f"{d[8:10]}.{d[5:7]}.{d[:4]}"
+
+    def bold_last(ws):
+        for c in ws[ws.max_row]:
+            c.font = Font(bold=True)
+
+    def money_cols(ws, cols, start=3):
+        for row in ws.iter_rows(min_row=start):
+            for i in cols:
+                if i < len(row):
+                    row[i].number_format = "#,##0"
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Jami"
+    ws.append([f"Shifokor oyligi · {period_label}"])
+    ws["A1"].font = Font(bold=True, size=14)
+    _header(ws, ["Shifokor", "Foiz", "To'lovlar", "Tushum", "shundan: qabul bo'yicha", "kurator bo'yicha",
+                 "Ulush", "Berilgan", "Qoldiq"])
+    for d in res["doctors"]:
+        ws.append([d["name"], f"{d['percent']:g}%", d["tolovlar"], d["tushum"], d["qabul_boyicha"], d["kurator_boyicha"],
+                   d["ulush"], d["berilgan"], d["qoldiq"]])
+    docs = res["doctors"]
+    ws.append(["JAMI", "", sum(d["tolovlar"] for d in docs), sum(d["tushum"] for d in docs),
+               sum(d["qabul_boyicha"] for d in docs), sum(d["kurator_boyicha"] for d in docs),
+               sum(d["ulush"] for d in docs), sum(d["berilgan"] for d in docs), sum(d["qoldiq"] for d in docs)])
+    bold_last(ws)
+    un = res["unassigned"]
+    if un["tolovlar"]:
+        ws.append([])
+        ws.append([f"Shifokori aniqlanmagan to'lovlar (o'sha kuni qabul ham, kurator ham yo'q): {un['tolovlar']} ta",
+                   "", "", un["tushum"]])
+    ws.append([])
+    ws.append(["Qoida: to'lov o'sha kuni bemorni qabul qilgan shifokorga, qabul bo'lmasa — kartadagi kuratorga yoziladi. "
+               "Berilgan — kassadan shifokorga chiqqan pul."])
+    money_cols(ws, [3, 4, 5, 6, 7, 8])
+    _widths(ws, [30, 8, 10, 16, 18, 16, 16, 16, 16])
+
+    wk = wb.create_sheet("Haftalar")
+    wk.append([f"Haftama-hafta · {period_label}"])
+    wk["A1"].font = Font(bold=True, size=14)
+    _header(wk, ["Shifokor", "Hafta", "To'lovlar", "Tushum", "Ulush", "Berilgan", "Qoldiq"])
+    for d in docs:
+        for w in d["weekly"]:
+            wk.append([d["name"], f"{dm(w['dan'])} – {dm(w['gacha'])}", w["tolovlar"], w["tushum"], w["ulush"],
+                       w["berilgan"], w["qoldiq"]])
+        wk.append([d["name"], "JAMI", d["tolovlar"], d["tushum"], d["ulush"], d["berilgan"], d["qoldiq"]])
+        bold_last(wk)
+    money_cols(wk, [3, 4, 5, 6])
+    _widths(wk, [30, 26, 10, 16, 16, 16, 16])
+
+    for d in docs:
+        sh = wb.create_sheet(re.sub(r"[\[\]:*?/\\]", "-", d["name"])[:31] or d["id"])
+        sh.append([f"{d['name']} · {period_label} · ulush {d['percent']:g}%"])
+        sh["A1"].font = Font(bold=True, size=14)
+        _header(sh, ["Sana", "To'lovlar", "Tushum", "Ulush", "Berilgan", "Qoldiq", "Jami qoldiq"])
+        weeks = {w["dan"]: w for w in d["weekly"]}
+        cur_week = None
+        for day in d["daily"]:
+            from mcp_server.oylik import week_of
+            wkey = week_of(day["kun"]).split("|")[0]
+            if cur_week and wkey != cur_week:
+                w = weeks[cur_week]
+                sh.append([f"Hafta {dm(w['dan'])} – {dm(w['gacha'])}", w["tolovlar"], w["tushum"], w["ulush"], w["berilgan"], w["qoldiq"]])
+                bold_last(sh)
+            cur_week = wkey
+            sh.append([dm(day["kun"]), day["tolovlar"], day["tushum"], day["ulush"], day["berilgan"], day["qoldiq"], day["jami_qoldiq"]])
+        if cur_week:
+            w = weeks[cur_week]
+            sh.append([f"Hafta {dm(w['dan'])} – {dm(w['gacha'])}", w["tolovlar"], w["tushum"], w["ulush"], w["berilgan"], w["qoldiq"]])
+            bold_last(sh)
+        sh.append(["JAMI", d["tolovlar"], d["tushum"], d["ulush"], d["berilgan"], d["qoldiq"]])
+        bold_last(sh)
+        sh.append([])
+        sh.append(["To'lovlar"])
+        sh[sh.max_row][0].font = Font(bold=True, size=12)
+        _header(sh, ["Vaqt", "Bemor", "Summa", "Ulush", "Kimga yozildi", "Kassa"])
+        for p in d["payments"]:
+            sh.append([dm(p["date"]) + p["date"][10:16], p["patient"] or p["patient_id"], p["amount"],
+                       round(p["amount"] * d["percent"] / 100, 2),
+                       "o'sha kuni qabul qilgan" if p["asos"] == "qabul" else "kurator", p["cash_desk"] or ""])
+        if d["given"]:
+            sh.append([])
+            sh.append(["Berilgan (kassadan)"])
+            sh[sh.max_row][0].font = Font(bold=True, size=12)
+            _header(sh, ["Sana", "Kassa", "Summa", "Turi", "Izoh", "Kiritdi"])
+            for g in d["given"]:
+                sh.append([dm(g["date"]), g["cash_desk"] or "", g["summa"], g["type"], g["comment"] or "", g["created_by"] or ""])
+        money_cols(sh, [2, 3, 4, 5, 6])
+        _widths(sh, [24, 28, 16, 16, 18, 16, 16])
+    return _save(wb)

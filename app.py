@@ -8,7 +8,7 @@ import os
 import re
 import threading
 from calendar import monthrange
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -26,6 +26,7 @@ from finance_ledger import Statement, statements_for_period
 from material_payments import UZS_CURRENCIES
 from report import Period
 import finance
+import ichki
 import yangilash
 from service import HERE, Percents, Service, load_env, start_date_from_env
 
@@ -43,6 +44,8 @@ def fmt(value) -> str:
 
 
 templates.env.filters["pul"] = fmt
+templates.env.filters["fromjson"] = lambda v: __import__("json").loads(v) if v else None
+templates.env.globals["holat_uz"] = ichki.HOLAT_UZ
 templates.env.filters["foiz"] = lambda v: f"{float(v):.2f}".rstrip("0").rstrip(".")
 
 
@@ -430,7 +433,105 @@ def settings_page(request: Request, _=Depends(auth)):
         "people": people, "sups": sups, "bot": sklad_routes.get_bot(),
         "owner": db.one("SELECT * FROM people WHERE is_owner=1"),
         "clinic_pct": svc.percents.clinic_percent(), "investor": svc.percents.investor(), "doctors": doctors, "workers": workers,
-        "upd_m": yangilash.mirror_status(), "upd_a": yangilash.app_status(), **nav("sozlamalar")})
+        "upd_m": yangilash.mirror_status(), "upd_a": yangilash.app_status(),
+        "jurnal": db.q("SELECT * FROM yozuv_jurnali ORDER BY id DESC LIMIT 30"),
+        "cc_staff": ichki.staff_list(),
+        "tg_staff": {r["tg_id"]: r for r in db.q("SELECT * FROM tg_staff")}, **nav("sozlamalar")})
+
+
+# --- Claude (MCP) uchun ichki API: faqat 127.0.0.1 va ICHKI_KALIT bilan -----------------------------
+def _client_or_none():
+    token = os.environ.get("CLINICCARDS_TOKEN", "").strip()
+    return service().client if token else None
+
+
+@app.get("/ichki/bot-xabarlari")
+def internal_bot_messages(request: Request, dan: str | None = None, gacha: str | None = None,
+                          xodim: str | None = None, tur: str | None = None):
+    ichki.check_internal(request)
+    try:
+        return ichki.bot_messages(sklad_routes.get_db(), dan, gacha, xodim, tur)
+    except ichki.WriteError as e:
+        return {"xato": str(e)}
+
+
+@app.get("/ichki/jurnal")
+def internal_journal(request: Request, limit: int = 50):
+    ichki.check_internal(request)
+    return {"rows": sklad_routes.get_db().q("SELECT * FROM yozuv_jurnali ORDER BY id DESC LIMIT ?", (min(limit, 500),))}
+
+
+@app.post("/ichki/tushum-tasdiq")
+async def internal_confirm(request: Request):
+    ichki.check_internal(request)
+    body = await request.json()
+    try:
+        return ichki.confirm_revenue(sklad_routes.get_db(), body.get("sana"), body.get("summa"), body.get("kim"), "claude")
+    except ichki.WriteError as e:
+        return {"xato": str(e)}
+
+
+@app.post("/ichki/qabul-holati")
+async def internal_visit(request: Request):
+    ichki.check_internal(request)
+    body = await request.json()
+    try:
+        return ichki.mark_visit(sklad_routes.get_db(), _client_or_none(), body.get("qabul_id"), body.get("holat"),
+                                body.get("kim"), "claude")
+    except ichki.WriteError as e:
+        return {"xato": str(e)}
+
+
+@app.post("/jurnal/{jid}/bekor")
+def journal_undo(jid: int, user: str = Depends(auth)):
+    try:
+        msg = ichki.undo(sklad_routes.get_db(), _client_or_none(), jid, f"{user} (veb)")
+    except ichki.WriteError as e:
+        msg = f"Xato: {e}"
+    return RedirectResponse(f"/sozlamalar?xabar={quote(msg)}#jurnal", status_code=303)
+
+
+# --- Shifokor oyligi: to'lov kuni qabul qilgan shifokor (bo'lmasa kurator) bo'yicha, Cliniccards ko'zgusidan ---------
+def _pay_period(dan: str | None, gacha: str | None) -> tuple[str, str]:
+    from db import TZ
+    t = datetime.now(TZ).date()
+    try:
+        a = date.fromisoformat(dan) if dan else t.replace(day=1)
+        b = date.fromisoformat(gacha) if gacha else t
+    except ValueError:
+        raise HTTPException(400, "Sana YYYY-MM-DD ko'rinishida bo'lsin")
+    return (min(a, b).isoformat(), max(a, b).isoformat())
+
+
+def _doctor_pay(dan, gacha):
+    from mcp_server import oylik
+    a, b = _pay_period(dan, gacha)
+    conn = ichki.mirror()
+    if conn is None:
+        return a, b, None
+    try:
+        return a, b, oylik.compute(conn, a, b)
+    finally:
+        conn.close()
+
+
+@app.get("/oylik")
+def doctor_pay_page(request: Request, dan: str | None = None, gacha: str | None = None, _=Depends(auth)):
+    a, b, res = _doctor_pay(dan, gacha)
+    return templates.TemplateResponse(request, "doctor_pay.html", {
+        "dan": a, "gacha": b, "res": res, "upd": yangilash.mirror_status(), **nav("shifokorlar")})
+
+
+@app.get("/oylik/excel")
+def doctor_pay_excel(dan: str | None = None, gacha: str | None = None, _=Depends(auth)):
+    from excel import doctor_pay_xlsx
+    a, b, res = _doctor_pay(dan, gacha)
+    if res is None:
+        raise HTTPException(503, "Cliniccards ma'lumoti hali yuklanmagan (Sozlamalar → Yangilash)")
+    label = f"{a[8:10]}.{a[5:7]}.{a[:4]} – {b[8:10]}.{b[5:7]}.{b[:4]}"
+    return Response(doctor_pay_xlsx(res, label),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="Shifokor_oyligi_{a}_{b}.xlsx"'})
 
 
 @app.post("/yangilash/malumot")
@@ -475,6 +576,12 @@ async def settings_save(request: Request, _=Depends(auth)):
             else:
                 db.conn.execute("INSERT INTO people(name, is_admin, is_owner, token) VALUES(?,1,1,?)",
                                 (owner_name, new_token()))
+        for key, value in form.items():
+            if key.startswith("tgstaff_") and key[8:].lstrip("-").isdigit():
+                tg = int(key[8:])
+                cur = db.conn.execute("SELECT staff_id FROM tg_staff WHERE tg_id=?", (tg,)).fetchone()
+                if (cur[0] if cur else "") != str(value):
+                    ichki.link_staff(db, tg, str(value))
         name = str(form.get("new_name", "")).strip()
         if name:
             db.conn.execute("INSERT INTO workers(full_name, position, daily_rate, extra_rate, active, created_at) "

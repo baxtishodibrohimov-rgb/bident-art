@@ -182,7 +182,8 @@ def test_tools(built):
     t = tools(server)
     assert set(t) == {"bemor_qidirish", "bemor_kartasi", "qabullar", "bajarilgan_ishlar", "moliya_hisoboti",
                       "narxlar", "klinika_royxatlari", "baza_sxemasi", "sql_sorov", "xarajatlar", "kontragentlar",
-                      "kassa_harakati", "ombor", "shifokor_hisobi"}
+                      "kassa_harakati", "ombor", "shifokor_hisobi", "shifokor_oyligi", "bot_xabarlari",
+                      "yozuvlar_jurnali", "kunlik_tushumni_tasdiqlash", "qabul_holatini_belgilash"}
     r = t["bemor_qidirish"]("karimov anvar")
     assert r["topildi"] == 1 and r["bemorlar"][0]["qarz"] == "1 250 000 so'm"
     assert t["bemor_qidirish"]("90 123 45")["bemorlar"][0]["id"] == "1"
@@ -365,3 +366,57 @@ def test_name_matching():
     assert same_person("Собиров Ахрорхон", "Sobirov Ahror")
     assert same_person("Rasuljonov Abdullatif", "Расулжонов Абдулатиф")
     assert not same_person("Собиров Ахрорхон", "Собирова Сарвиноз")
+
+
+def test_write_and_pay_tools(built, monkeypatch):
+    """Yozish toollari faqat ichki API ga (kalit bilan) boradi; shifokor_oyligi ko'zgudan hisoblaydi."""
+    server, db, _ = built
+    t = tools(server)
+    assert {"shifokor_oyligi", "bot_xabarlari", "yozuvlar_jurnali", "kunlik_tushumni_tasdiqlash",
+            "qabul_holatini_belgilash"} <= set(t)
+    # boshqa yozish tooli yo'q
+    assert not {n for n in t if any(w in n for w in ("ochir", "delete", "update", "insert", "yoz_sql"))}
+    monkeypatch.delenv("ICHKI_KALIT", raising=False)
+    with pytest.raises(RuntimeError, match="ICHKI_KALIT"):
+        t["kunlik_tushumni_tasdiqlash"](D(-1), 100000, "Ali")
+    monkeypatch.setenv("ICHKI_KALIT", "i" * 40)
+    sent = []
+
+    def fake_request(method, url, headers=None, timeout=None, **kw):
+        sent.append((method, url, headers, kw))
+        if url.endswith("/ichki/tushum-tasdiq"):
+            return httpx.Response(200, json={"tasdiq_id": 1, "jurnal_id": 5, "sana": kw["json"]["sana"],
+                                             "summa": 100000, "kassa_summa": 150000, "farq": -50000})
+        if url.endswith("/ichki/qabul-holati"):
+            return httpx.Response(200, json={"xato": "Hali bo'lmagan qabul uchun belgilanmaydi"})
+        return httpx.Response(200, json={"dan": D(-1), "gacha": D(0), "rows": [
+            {"id": 1, "vaqt": f"{D(0)} 10:00:00", "tg_id": 7, "tg_ism": "M", "xodim": "Madina", "staff_id": None,
+             "staff_ism": "", "tur": "tushum", "summa": 2000000, "matn": "jami 2 mln", "javob": "Rahmat"}],
+            "daily": {D(0): {"Madina": {"xabarlar": 1, "tushum_xabarlari": 1, "aytilgan_tushum": 2000000}}},
+            "tasdiqlar": {D(0): {"summa": 2000000, "tasdiqladi": "Ali", "vaqt": f"{D(0)} 11:00:00"}}})
+
+    monkeypatch.setattr(httpx, "request", fake_request)
+    r = t["kunlik_tushumni_tasdiqlash"](D(-1), 100000, "Ali")
+    assert r["farq"] == "-50 000 so'm" and r["kassa_summa"] == "150 000 so'm"
+    method, url, headers, kw = sent[-1]
+    assert method == "POST" and url == "http://127.0.0.1:8095/ichki/tushum-tasdiq"
+    assert headers == {"x-ichki-kalit": "i" * 40} and kw["json"]["kim"] == "Ali"
+    with pytest.raises(ValueError, match="Hali bo'lmagan"):
+        t["qabul_holatini_belgilash"]("123", "keldi")
+    assert sent[-1][3]["json"] == {"qabul_id": "123", "holat": "keldi", "kim": None}
+    b = t["bot_xabarlari"](tur="tushum")
+    assert b["kunlik_jamlanma"][server.dmy(D(0))]["Madina"]["aytilgan_tushum"] == "2 000 000 so'm"
+    assert b["xabarlar"][0]["xodim"] == "Madina" and sent[-1][3]["params"] == {"tur": "tushum"}
+    # qabullar natijasida id bor (qabul_holatini_belgilash uchun)
+    q = t["qabullar"](D(-30), D(30), bekorlarni_qoshish=True)
+    assert all(v["id"] for v in q["royxat"])
+    # shifokor_oyligi — hisobot bilan bir xil hisob
+    pay = t["shifokor_oyligi"](D(-200), D(0))
+    assert "qabul qilgan" in pay["qoida"] and pay["malumot_holati"]
+    for d in pay["shifokorlar"]:
+        assert d["tushum"].endswith("so'm") and d["haftalar"]
+    if pay["shifokorlar"]:
+        one = t["shifokor_oyligi"](D(-200), D(0), pay["shifokorlar"][0]["id"])
+        assert "kunlar" in one["shifokorlar"][0] and "tolovlar" in one["shifokorlar"][0]
+    with pytest.raises(ValueError):
+        t["shifokor_oyligi"](D(-10), D(0), "Mavjudemas Odam")

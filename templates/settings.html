@@ -66,22 +66,30 @@
     {% set nlink = people|selectattr('chat_id')|list|length + sups|selectattr('chat_id')|list|length %}
     {% set ntotal = people|length + sups|length %}
     <p class="muted">Ulangan: <b>{{ nlink }}</b> / {{ ntotal }}. Ulanmaganlarga «📤 Telegram orqali yuborish» bilan havola jo'nating.
-      Rollarni o'zgartirish: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a>.</p>
+      Rollarni o'zgartirish: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a>.
+      «Cliniccards xodimi» — botga yozgan xabarlari Claude'da shu xodim nomi bilan ko'rinadi (ism mos kelsa o'zi bog'lanadi).</p>
     {% if bot and bot.last_error %}<div class="warnbox">Bot xatosi: {{ bot.last_error }}</div>{% endif %}
     <table>
-      <thead><tr><th>Kim</th><th>Vazifasi</th><th>Telegram</th></tr></thead>
+      <thead><tr><th>Kim</th><th>Vazifasi</th><th>Telegram</th><th>Cliniccards xodimi</th></tr></thead>
       <tbody>
       {% for x in people %}
         <tr><td>{{ x.name }}</td>
           <td class="muted" style="font-size:13px">{{ [('oladi', x.is_taker), ('tekshiradi', x.is_checker), ('admin', x.is_admin), ('davomat', x.is_attendance)]|selectattr(1)|map(attribute=0)|join(', ') or '—' }}</td>
-          <td>{{ tgcell(x, '', 'p', False) }}</td></tr>
+          <td>{{ tgcell(x, '', 'p', False) }}</td>
+          <td>{% if x.chat_id %}{% set cur = tg_staff.get(x.chat_id) %}
+            {% if cc_staff %}<select name="tgstaff_{{ x.chat_id }}" class="ccstaff">
+              <option value="">— bog'lanmagan —</option>
+              {% for st in cc_staff %}<option value="{{ st.id }}" {{ 'selected' if cur and cur.staff_id == st.id }}>{{ st.full_name }}</option>{% endfor %}
+            </select>{% if cur and cur.avto %} <span class="muted" title="Ism bo'yicha o'zi bog'landi">avto</span>{% endif %}
+            {% else %}<span class="muted">{{ cur.staff_ism if cur else '—' }}</span>{% endif %}
+          {% else %}<span class="muted">—</span>{% endif %}</td></tr>
       {% endfor %}
       {% for x in sups %}
         <tr><td>{{ x.contact or x.name }}{% if x.contact %} <span class="muted">· {{ x.name }}</span>{% endif %}</td>
           <td class="muted" style="font-size:13px">sotuvchi</td>
-          <td>{{ tgcell(x, '', 's', False) }}</td></tr>
+          <td>{{ tgcell(x, '', 's', False) }}</td><td></td></tr>
       {% endfor %}
-      {% if not ntotal %}<tr><td colspan="3" class="muted">Hali hech kim qo'shilmagan: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a>.</td></tr>{% endif %}
+      {% if not ntotal %}<tr><td colspan="4" class="muted">Hali hech kim qo'shilmagan: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a>.</td></tr>{% endif %}
       </tbody>
     </table>
   </section>
@@ -125,6 +133,31 @@
       <pre class="updlog">{{ upd_a.log|join('\n') }}</pre></details>{% endif %}
   {% endif %}
 </section>
+<section class="panel settings-upd" id="jurnal">
+  <h2>7. Claude yozuvlari jurnali</h2>
+  <p class="muted">Claude faqat ikki narsani yoza oladi: kunlik tushum tasdig'i va qabul holati (keldi/kelmadi).
+    Har bir yozuv shu yerda; noto'g'ri bo'lsa «Bekor qilish» bosing (qabul holati Cliniccards'da ham oldingisiga qaytariladi).</p>
+  {% if jurnal %}
+  <table class="jurnal">
+    <thead><tr><th>#</th><th>Vaqt</th><th>Kim</th><th>Nima</th><th></th></tr></thead>
+    <tbody>
+    {% for j in jurnal %}{% set y = (j.yangi or 'null')|fromjson %}{% set e = (j.eski or 'null')|fromjson %}
+      <tr class="{{ 'muted' if j.bekor_qilingan }}"><td>{{ j.id }}</td><td>{{ j.vaqt[8:10] }}.{{ j.vaqt[5:7] }} {{ j.vaqt[11:16] }}</td>
+        <td>{{ j.kim }}{% if j.manba == 'claude' %} <span class="muted">· Claude</span>{% endif %}</td>
+        <td>{% if j.amal == 'tushum_tasdiq' %}Tushum tasdiqlandi: {{ y.sana[8:10] }}.{{ y.sana[5:7] }} — <b>{{ y.summa|pul }}</b> so'm
+              {% if y.kassa_summa is not none %}<span class="muted">(Cliniccards: {{ y.kassa_summa|pul }})</span>{% endif %}
+            {% elif j.amal == 'qabul_holati' %}Qabul #{{ y.visit_id }}: {{ holat_uz.get(e.holat, e.holat) }} → <b>{{ holat_uz.get(y.holat, y.holat) }}</b>
+            {% else %}↩ {{ j.izoh }}{% endif %}
+          {% if j.izoh and j.amal != 'bekor' %}<div class="muted" style="font-size:12px">{{ j.izoh }}</div>{% endif %}</td>
+        <td>{% if j.amal != 'bekor' and not j.bekor_qilingan %}
+            <form method="post" action="/jurnal/{{ j.id }}/bekor" onsubmit="return confirm('#{{ j.id }} yozuvni bekor qilaymi?')">
+              <button class="btn small">Bekor qilish</button></form>
+            {% elif j.bekor_qilingan %}<span class="muted">bekor qilingan</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">Hali yozuv yo'q.</p>{% endif %}
+</section>
 {% if upd_m.running or upd_a.running %}<script>setTimeout(() => location.replace('/sozlamalar#yangilash'), 10000)</script>{% endif %}
 {% include "_tg_js.html" %}
 <style>
@@ -133,6 +166,9 @@
 .settings-upd h2 { margin:0 0 4px; font-size:18px; }
 .settings-upd h3 { margin:14px 0 4px; font-size:15px; }
 .settings-upd .updrow { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0; }
+.settings-upd table.jurnal td { vertical-align:top; font-size:14px; }
+.settings-upd table.jurnal tr.muted td { opacity:.55; }
+select.ccstaff { max-width:190px; font-size:13px; }
 .settings-upd .updlog { max-height:260px; overflow:auto; font-size:12px; white-space:pre-wrap; }
 .settings .panel { padding:14px 18px; }
 .settings h2 { margin:0 0 4px; font-size:18px; }

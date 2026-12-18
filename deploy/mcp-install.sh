@@ -25,6 +25,7 @@ grep -q '^CLINICCARDS_TOKEN=.\+' "$APP/.env" || { echo "$APP/.env da CLINICCARDS
 id bidentmcp >/dev/null 2>&1 || useradd -r -M -d "$M" -s /usr/sbin/nologin bidentmcp
 mkdir -p "$M/app" "$DATA"
 install -m 644 "$SRC/mcp_server/server.py" "$M/app/server.py"
+install -m 644 "$SRC/mcp_server/oylik.py" "$M/app/oylik.py"
 [ -d "$M/.venv" ] || python3 -m venv "$M/.venv"
 "$M/.venv/bin/pip" install -q --upgrade pip
 "$M/.venv/bin/pip" install -q -r "$SRC/mcp_server/requirements.txt"
@@ -39,7 +40,17 @@ if ! grep -q '^MCP_KALIT=.\{32,\}' "$M/.env" 2>/dev/null; then
     echo ">>> Yangi maxfiy kalit yaratildi"
     YANGI_KALIT=1
 fi
+# Ichki kalit: Claude'ning ikki yozish amali (tushum tasdig'i, qabul holati) asosiy dasturga shu kalit bilan,
+# faqat 127.0.0.1 orqali boradi. Ikkala .env da bir xil bo'ladi; ekranga chiqarilmaydi.
+ICHKI=$(sed -n 's/^ICHKI_KALIT=//p' "$APP/.env" | head -1)
+if [ "${#ICHKI}" -lt 32 ]; then
+    ICHKI=$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')
+    sed -i '/^ICHKI_KALIT=/d' "$APP/.env"; echo "ICHKI_KALIT=$ICHKI" >> "$APP/.env"
+    ICHKI_YANGI=1
+fi
+sed -i '/^ICHKI_KALIT=/d' "$M/.env"; echo "ICHKI_KALIT=$ICHKI" >> "$M/.env"
 chown root:root "$M/.env"; chmod 600 "$M/.env"
+[ -n "${ICHKI_YANGI:-}" ] && systemctl restart cliniccards-hisobot
 
 # 3) systemd
 cp "$SRC/deploy/bident-mcp.service" "$SRC/deploy/bident-mirror.service" "$SRC/deploy/bident-mirror.timer" /etc/systemd/system/

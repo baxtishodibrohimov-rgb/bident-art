@@ -82,6 +82,22 @@ class CliniccardsClient:
             return body.get("data")
         raise CliniccardsError(f"{path}: so'rov bajarilmadi ({last_error})")
 
+    def put(self, path: str, body: dict):
+        """Yagona yozish usuli (faqat qabul holatini o'zgartirish uchun ishlatiladi: PUT /visits).
+        Tarmoq xatosida qayta urinmaydi — natija noma'lum bo'lsa, foydalanuvchi o'zi tekshirsin."""
+        self._limiter.wait()
+        try:
+            resp = self._http.put(path, json=body)
+        except httpx.HTTPError as e:
+            raise CliniccardsError(f"{path}: tarmoq xatosi ({e})")
+        try:
+            data = resp.json()
+        except ValueError:
+            raise CliniccardsError(f"{path}: JSON emas javob (HTTP {resp.status_code})")
+        if resp.status_code >= 400 or data.get("result") != "success":
+            raise CliniccardsError(f"{path}: {data.get('error') or resp.status_code}")
+        return data.get("data")
+
     # --- yuqori daraja -------------------------------------------------
     def staff(self) -> list[dict]:
         return self.get("/staff") or []

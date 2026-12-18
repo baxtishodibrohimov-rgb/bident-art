@@ -24,6 +24,7 @@ from datetime import datetime
 import httpx
 
 import staff
+import botlog
 import stock
 from db import DB, TZ, now, today
 
@@ -66,9 +67,15 @@ class Bot:
         self.username = db.meta("bot_username") or os.environ.get("TELEGRAM_BOT_USERNAME", "")
         self.last_error = ""
         self._msg_id = None
+        self._log: tuple | None = None   # (chat_id, bot_xabarlari.id, tur, summa) — hozir ishlanayotgan xabar
 
     # ------------------------------------------------------------------ yordamchi
     def send(self, chat_id, text, markup=None):
+        if self._log and self._log[0] == chat_id:   # javobni xabar yoniga yozib qo'yamiz (Claude ko'radi)
+            try:
+                botlog.add_reply(self.db, self._log[1], text)
+            except Exception:
+                pass
         try:
             return self.api.call("sendMessage", chat_id=chat_id, text=text, reply_markup=markup)
         except Exception as e:  # bitta xabar yuborilmasa, qolgan ish to'xtamasin
@@ -225,18 +232,32 @@ class Bot:
         elif "message" in upd:
             msg = upd["message"]
             chat_id = msg["chat"]["id"]
-            text = (msg.get("text") or "").strip()
-            if msg.get("photo") or str((msg.get("document") or {}).get("mime_type", "")).startswith("image/"):
-                self.on_photo(chat_id, msg)
-            elif text.startswith("/start"):
-                self.on_start(chat_id, text[6:].strip(), msg.get("from") or {})
-            elif text == "/oldim":
-                self.start_manual_report(chat_id)
-            elif text in ("/bekor", "/cancel"):
-                self.db.set_state(chat_id, None)
-                self.send(chat_id, "Bekor qilindi.")
-            else:
-                self.on_text(chat_id, text)
+            try:
+                step = self.db.state(chat_id).get("step")
+                rid = botlog.log(self.db, msg, step)
+                row = self.db.one("SELECT tur, summa FROM bot_xabarlari WHERE id=?", (rid,))
+                self._log = (chat_id, rid, row["tur"], row["summa"])
+            except Exception as e:  # yozib bo'lmasa ham bot ishlayversin
+                self.last_error = f"Xabarni saqlab bo'lmadi: {e}"
+                self._log = None
+            try:
+                self._handle_message(msg, chat_id)
+            finally:
+                self._log = None
+
+    def _handle_message(self, msg: dict, chat_id) -> None:
+        text = (msg.get("text") or "").strip()
+        if msg.get("photo") or str((msg.get("document") or {}).get("mime_type", "")).startswith("image/"):
+            self.on_photo(chat_id, msg)
+        elif text.startswith("/start"):
+            self.on_start(chat_id, text[6:].strip(), msg.get("from") or {})
+        elif text == "/oldim":
+            self.start_manual_report(chat_id)
+        elif text in ("/bekor", "/cancel"):
+            self.db.set_state(chat_id, None)
+            self.send(chat_id, "Bekor qilindi.")
+        else:
+            self.on_text(chat_id, text)
 
     def on_start(self, chat_id, token, user):
         if token:
@@ -352,6 +373,14 @@ class Bot:
             self.save_list(chat_id, st["report"], text)
         else:
             p = self.person(chat_id)
+            tur, summa = (self._log[2], self._log[3]) if self._log else ("boshqa", None)
+            if p and tur == "tushum":
+                self.send(chat_id, "Rahmat, yozib oldim ✅" + (f" Tushum: {pul(summa)} so'm." if summa else ""))
+                return
+            if p and tur in ("qabul", "material"):
+                self.send(chat_id, "Rahmat, yozib oldim ✅"
+                          + ("\nSkladdan olgan bo'lsangiz, ro'yxat uchun /oldim deb yozing." if tur == "material" and p["is_taker"] else ""))
+                return
             hint = "\nSkladdan narsa olgan bo'lsangiz, /oldim deb yozing." if p and p["is_taker"] else ""
             self.send(chat_id, "Hozir javob kutilayotgan savol yo'q." + hint)
 

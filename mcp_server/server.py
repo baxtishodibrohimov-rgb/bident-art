@@ -100,27 +100,31 @@ def _digits(s: str) -> str:
     return re.sub(r"\D", "", s or "")
 
 
-_CYR = dict(zip("абвгдезийклмнопрстуфхцчшщъыьэюяёўқғҳ",
-                ["a", "b", "v", "g", "d", "e", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u", "f",
-                 "h", "ts", "ch", "sh", "sh", "", "i", "", "e", "yu", "ya", "yo", "o", "q", "g", "h"]))
-_CYR["ж"] = "j"
+try:                                   # repo ichida — paket; serverda (/opt/bident_mcp/app) — yonma-yon fayl
+    from mcp_server import oylik
+except ImportError:                    # pragma: no cover
+    import oylik
+
+norm, same_person = oylik.norm, oylik.same_person
+ICHKI_URL = os.environ.get("MCP_ICHKI_URL", "http://127.0.0.1:8095").rstrip("/")
 
 
-def norm(s: str | None) -> str:
-    """Ismni solishtirish uchun: kirill → lotin, x/kh → h, tutuq belgisiz, qo'sh harflarsiz (Abdullatif = Абдулатиф)."""
-    t = "".join(_CYR.get(ch, ch) for ch in str(s or "").lower())
-    t = re.sub(r"['`ʻʼ‘’]", "", t).replace("kh", "h").replace("x", "h")
-    t = re.sub(r"(.)\1+", r"\1", t)
-    return " ".join(re.sub(r"[^a-z0-9 ]", " ", t).split())
-
-
-def same_person(a: str | None, b: str | None) -> bool:
-    """Ikki ism bitta odammi: familiya va ism (har biri birinchi 4 harfi bo'yicha) mos."""
-    wa, wb = norm(a).split(), norm(b).split()
-    if len(wa) < 2 or len(wb) < 2:
-        return False
-    pb = {w[:4] for w in wb}
-    return wa[0][:4] in pb and wa[1][:4] in pb
+def ichki(method: str, path: str, **kw) -> dict:
+    """Asosiy dasturning ichki API siga murojaat (faqat ro'yxatdagi amallar; kalit .env da)."""
+    import httpx
+    key = os.environ.get("ICHKI_KALIT", "").strip()
+    if len(key) < 32:
+        raise RuntimeError("ICHKI_KALIT sozlanmagan — serverda deploy/mcp-install.sh ni qayta ishga tushiring.")
+    try:
+        r = httpx.request(method, ICHKI_URL + path, headers={"x-ichki-kalit": key}, timeout=60, **kw)
+    except httpx.HTTPError as e:
+        raise RuntimeError(f"Bident art dasturiga ulanib bo'lmadi: {e}") from e
+    if r.status_code >= 400:
+        raise RuntimeError(f"Bident art dasturi xato qaytardi (HTTP {r.status_code}).")
+    data = r.json()
+    if isinstance(data, dict) and data.get("xato"):
+        raise ValueError(data["xato"])
+    return data
 
 
 def people() -> dict[str, str]:
@@ -157,9 +161,12 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         instructions=("Bident art stomatologiya klinikasi ma'lumotlari (Cliniccards'dan ko'chirilgan, faqat o'qish). "
                       "Javoblarni o'zbek tilida bering, summalarni so'mda, minglik bo'shliq bilan (1 250 000 so'm). "
                       "Avval tayyor toollardan foydalaning (bemor_qidirish, bemor_kartasi, qabullar, bajarilgan_ishlar, "
-                      "moliya_hisoboti, xarajatlar, kontragentlar, kassa_harakati, ombor, shifokor_hisobi, narxlar, "
+                      "moliya_hisoboti, xarajatlar, kontragentlar, kassa_harakati, ombor, shifokor_oyligi, bot_xabarlari, narxlar, "
                       "klinika_royxatlari); ular yetmasa — baza_sxemasi, keyin sql_sorov. "
-                      "Shifokor daromadi bemor kartasidagi KURATOR bo'yicha hisoblanadi (akt kimning nomiga ochilgani muhim emas). "
+                      "Shifokor oyligi: to'lov o'sha kuni bemorni QABUL QILGAN shifokor hisobiga, o'sha kuni qabul bo'lmasa — "
+                      "bemor kartasidagi kurator bo'yicha (shifokor_oyligi tooli). "
+                      "Faqat ikkita yozish amali bor: kunlik_tushumni_tasdiqlash va qabul_holatini_belgilash — ularni faqat "
+                      "foydalanuvchi aniq so'raganda chaqiring; har yozuv jurnalga tushadi va dasturda bekor qilinadi. "
                       "Bemorlarning shaxsiy ma'lumotlarini faqat so'ralganda ko'rsating. Ma'lumot har soatda yangilanadi."),
         host="127.0.0.1", port=int(os.environ.get("MCP_PORT", "8096")),
         streamable_http_path=f"/mcp/{key}", stateless_http=True, json_response=True,
@@ -289,7 +296,7 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
             by_status[k] = by_status.get(k, 0) + 1
             by_doc[r["doctor"] or "—"] = by_doc.get(r["doctor"] or "—", 0) + 1
         return {"davr": f"{dmy(a)} – {dmy(b)}", "jami": len(rows), "holat_boyicha": by_status, "shifokor_boyicha": by_doc,
-                "royxat": [{"vaqt": dmy(r["start"]), "tugash": r["end"][11:16], "bemor": r["full_name"], "bemor_id": r["patient_id"],
+                "royxat": [{"id": r["id"], "vaqt": dmy(r["start"]), "tugash": r["end"][11:16], "bemor": r["full_name"], "bemor_id": r["patient_id"],
                             "telefon": r["phone"], "shifokor": r["doctor"], "kabinet": r["cabinet"],
                             "holat": VISIT_STATUS.get(r["status"], r["status"]), "izoh": r["note"] or None,
                             "xizmatlar": r["services"] or None} for r in rows[:MAX_ROWS]],
@@ -694,7 +701,7 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
     @mcp.tool()
     def shifokor_hisobi(dan: str, gacha: str, shifokor: str | None = None, foiz: float | None = None,
                         asos: str = "tushum") -> dict:
-        """Shifokor hisobi davr bo'yicha. QOIDA: shifokorning daromadi bemor kartasidagi KURATOR bo'yicha hisoblanadi —
+        """ESKI qoida (faqat kurator bo'yicha). Oylik uchun shifokor_oyligi dan foydalaning. Shifokor hisobi davr bo'yicha. QOIDA: shifokorning daromadi bemor kartasidagi KURATOR bo'yicha hisoblanadi —
         akt kimning nomiga ochilgani (ishni kim bajargan deb belgilangani) muhim emas.
         Har shifokor uchun: kurator bo'lgan bemorlari; davrda shu bemorlarga bajarilgan ish (summa, shundan to'langan);
         davrda shu bemorlardan kassaga tushgan pul (tushum); foiz; ulushi; shu davrda unga kontragent/xodim sifatida
@@ -751,6 +758,111 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
                 "jami": {"ulush": som(totals["ulush"]), "berilgan": som(totals["berilgan"]),
                          "qolgan_qarz": som(totals["ulush"] - totals["berilgan"])} if len(out) > 1 else None,
                 "malumot_holati": synced()}
+
+    def _pay_view(res: dict, detail: bool) -> dict:
+        docs = []
+        for d in res["doctors"]:
+            v = {"shifokor": d["name"], "id": d["id"], "foiz": f"{d['percent']:g}%", "tolovlar_soni": d["tolovlar"],
+                 "qabul_boyicha": som(d["qabul_boyicha"]), "kurator_boyicha": som(d["kurator_boyicha"]),
+                 "tushum": som(d["tushum"]), "ulush": som(d["ulush"]), "berilgan": som(d["berilgan"]),
+                 "qoldiq": som(d["qoldiq"]),
+                 "haftalar": [{"hafta": f"{dmy(w['dan'])} – {dmy(w['gacha'])}", "tolovlar": w["tolovlar"],
+                               "tushum": som(w["tushum"]), "ulush": som(w["ulush"]), "berilgan": som(w["berilgan"]),
+                               "qoldiq": som(w["qoldiq"])} for w in d["weekly"]]}
+            if detail:
+                v["kunlar"] = [{"kun": dmy(r["kun"]), "tolovlar": r["tolovlar"], "tushum": som(r["tushum"]),
+                                "ulush": som(r["ulush"]), "berilgan": som(r["berilgan"]), "qoldiq": som(r["qoldiq"]),
+                                "jami_qoldiq": som(r["jami_qoldiq"])} for r in d["daily"]]
+                v["berilganlar"] = [{"sana": dmy(g["date"]), "summa": som(g["summa"]), "kassa": g["cash_desk"],
+                                     "izoh": g["comment"] or None} for g in d["given"]]
+                v["tolovlar"] = [{"sana": dmy(p["date"]), "bemor": p["patient"], "summa": som(p["amount"]),
+                                  "asos": p["asos"]} for p in d["payments"]][:MAX_ROWS]
+            docs.append(v)
+        un = res["unassigned"]
+        return {"davr": f"{dmy(res['dan'])} – {dmy(res['gacha'])}",
+                "qoida": ("To'lov o'sha kuni bemorni qabul qilgan shifokor hisobiga; o'sha kuni qabul bo'lmasa — "
+                          "bemor kartasidagi kurator. Ulush = tushum × foiz. Berilgan = kassadan shifokorga chiqqan pul."),
+                "shifokorlar": docs,
+                "jami": {"tushum": som(sum(d["tushum"] for d in res["doctors"])),
+                         "ulush": som(sum(d["ulush"] for d in res["doctors"])),
+                         "berilgan": som(sum(d["berilgan"] for d in res["doctors"])),
+                         "qoldiq": som(sum(d["qoldiq"] for d in res["doctors"]))},
+                "aniqlanmagan": {"tolovlar": un["tolovlar"], "tushum": som(un["tushum"]),
+                                 "royxat": [{"sana": dmy(r["date"]), "bemor": r["patient"], "summa": som(r["amount"])}
+                                            for r in un["rows"][:50]]} if un["tolovlar"] else None,
+                "malumot_holati": synced()}
+
+    @mcp.tool()
+    def shifokor_oyligi(dan: str | None = None, gacha: str | None = None, shifokor: str | None = None) -> dict:
+        """Shifokor oyligi (hisobot dasturidagi «Shifokor oyligi» bo'limi va Excel bilan bir xil hisob).
+        QOIDA: har bir to'lov o'sha kuni bemorni QABUL QILGAN shifokor hisobiga yoziladi (akt kimning nomiga ochilgani
+        muhim emas); o'sha kuni qabul bo'lmasa — bemor kartasidagi kurator bo'yicha. Ulush = shu to'lovlar × shifokor foizi
+        (Sozlamalardagi foiz, standart 25%). Berilgan = kassadan shifokorga (xodim/kontragent) chiqqan pul.
+        Har shifokor uchun: tushum, ulush, berilgan, qoldiq, haftama-hafta; shifokor berilsa — kunma-kun, to'lovlar va
+        berilganlar ro'yxati ham. dan/gacha — YYYY-MM-DD (standart: shu oy boshidan bugungacha).
+        Qachon: "Abdulatifga shu oy qancha berish kerak", "shifokorlar oyligi haftalar bo'yicha"."""
+        today = date.today()
+        a, b = _period(dan or today.replace(day=1).isoformat(), gacha or today.isoformat())
+        conn = connect()
+        try:
+            ids = None
+            if shifokor:
+                ids = oylik.find_doctors(conn, shifokor)
+                if not ids:
+                    raise ValueError(f"Shifokor topilmadi: {shifokor!r}. Ro'yxat: klinika_royxatlari")
+            res = oylik.compute(conn, a, b, ids)
+        finally:
+            conn.close()
+        return _pay_view(res, detail=bool(shifokor))
+
+    @mcp.tool()
+    def bot_xabarlari(dan: str | None = None, gacha: str | None = None, xodim: str | None = None,
+                      tur: str | None = None) -> dict:
+        """Telegram botga xodimlardan kelgan xabarlar (bot javobi bilan) va kunlik jamlanma: kim nechta xabar yozgan,
+        tushum haqida nechta xabar va aytilgan tushum summasi; shu kunlar uchun tasdiqlangan tushum ham.
+        dan/gacha — YYYY-MM-DD (standart: oxirgi 7 kun); xodim — ism yoki Telegram id; tur — tushum / material / qabul / boshqa.
+        Qachon: "kecha hamshiralar botga nima yozdi", "bugun aytilgan tushum kassaga mosmi"."""
+        params = {k: v for k, v in {"dan": dan, "gacha": gacha, "xodim": xodim, "tur": tur}.items() if v}
+        d = ichki("GET", "/ichki/bot-xabarlari", params=params)
+        kunlar = {}
+        for day, who in d.get("daily", {}).items():
+            kunlar[dmy(day)] = {n: {"xabarlar": v["xabarlar"], "tushum_xabarlari": v["tushum_xabarlari"],
+                                    "aytilgan_tushum": som(v["aytilgan_tushum"])} for n, v in who.items()}
+        rows = d.get("rows", [])
+        return {"davr": f"{dmy(d.get('dan'))} – {dmy(d.get('gacha'))}", "jami": len(rows),
+                "kunlik_jamlanma": kunlar,
+                "tasdiqlangan_tushum": {dmy(k): {"summa": som(v["summa"]), "tasdiqladi": v["tasdiqladi"], "vaqt": dmy(v["vaqt"])}
+                                        for k, v in d.get("tasdiqlar", {}).items()},
+                "xabarlar": [{"id": r["id"], "vaqt": dmy(r["vaqt"]), "xodim": r.get("staff_ism") or r.get("xodim") or r.get("tg_ism"),
+                              "telegram_id": r["tg_id"], "staff_id": r.get("staff_id"), "tur": r["tur"],
+                              "summa": som(r["summa"]) if r.get("summa") else None,
+                              "matn": r["matn"], "javob": r.get("javob")} for r in rows[:MAX_ROWS]],
+                "kesildi": len(rows) > MAX_ROWS}
+
+    @mcp.tool()
+    def yozuvlar_jurnali() -> dict:
+        """Claude va dastur qilgan yozuvlar jurnali (oxirgi 50 ta): kim, qachon, nima o'zgardi, bekor qilinganmi.
+        Bekor qilish — faqat hisobot dasturida: Sozlamalar → 7. Claude yozuvlari jurnali."""
+        return ichki("GET", "/ichki/jurnal")
+
+    @mcp.tool()
+    def kunlik_tushumni_tasdiqlash(sana: str, summa: float, kim: str) -> dict:
+        """YOZISH: kunlik tushumni tasdiqlaydi — alohida «tushum tasdiqlari» jadvaliga yozadi (Cliniccards'ga tegmaydi).
+        sana — YYYY-MM-DD; summa — so'mda; kim — kim tasdiqladi (ism). Javobda kassadagi haqiqiy summa va farq ham bor.
+        Faqat foydalanuvchi aniq so'raganda chaqiring. Jurnalga tushadi; bekor qilish — dasturda (Sozlamalar → 7)."""
+        d = ichki("POST", "/ichki/tushum-tasdiq", json={"sana": sana, "summa": summa, "kim": kim})
+        for k in ("summa", "kassa_summa", "farq"):
+            if d.get(k) is not None:
+                d[k] = som(d[k])
+        return d
+
+    @mcp.tool()
+    def qabul_holatini_belgilash(qabul_id: str, holat: str, kim: str | None = None) -> dict:
+        """YOZISH: qabulni «keldi» (VISITED) yoki «kelmadi» (DID_NOT_COME) deb belgilaydi — Bident art jurnaliga va
+        Cliniccards'ga ham yozadi. qabul_id — qabullar toolidagi "id"; holat — keldi / kelmadi; kim — kim so'radi.
+        Kelajakdagi, bekor qilingan yoki ko'chirilgan qabul belgilanmaydi.
+        Faqat foydalanuvchi aniq so'raganda chaqiring. Jurnalga tushadi; bekor qilish — dasturda (Sozlamalar → 7)."""
+        return ichki("POST", "/ichki/qabul-holati", json={"qabul_id": str(qabul_id), "holat": holat, "kim": kim})
 
     return mcp
 

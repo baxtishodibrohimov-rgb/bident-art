@@ -149,6 +149,64 @@ CREATE TABLE IF NOT EXISTS doctor_opening (  -- hisob boshlanishigacha berilmay 
     doctor_id TEXT PRIMARY KEY,
     amount INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS bot_xabarlari (     -- botga xodimlardan kelgan hamma xabar (Claude o'qiydi)
+    id INTEGER PRIMARY KEY,
+    vaqt TEXT NOT NULL,                 -- Toshkent vaqti
+    tg_id INTEGER NOT NULL,             -- yozgan odamning Telegram ID si
+    tg_ism TEXT NOT NULL DEFAULT '',    -- Telegram'dagi ismi (@username bilan)
+    person_id INTEGER,                  -- botdagi xodim (people.id), bo'lsa
+    xodim TEXT NOT NULL DEFAULT '',     -- botdagi ismi
+    staff_id TEXT,                      -- Cliniccards xodim id si (tg_staff bo'yicha), bo'lsa
+    staff_ism TEXT NOT NULL DEFAULT '',
+    matn TEXT NOT NULL DEFAULT '',
+    javob TEXT NOT NULL DEFAULT '',     -- bot shu xabarga nima deb javob berdi
+    tur TEXT NOT NULL DEFAULT 'boshqa', -- tushum | material | qabul | boshqa
+    summa REAL                          -- tushum xabarida aytilgan summa (so'm)
+);
+CREATE INDEX IF NOT EXISTS ix_botx_vaqt ON bot_xabarlari(vaqt);
+CREATE TABLE IF NOT EXISTS tg_staff (          -- Telegram akkaunt ↔ Cliniccards xodimi
+    tg_id INTEGER PRIMARY KEY,
+    staff_id TEXT NOT NULL,
+    staff_ism TEXT NOT NULL DEFAULT '',
+    avto INTEGER NOT NULL DEFAULT 0,    -- 1: ism bo'yicha o'zi bog'langan, 0: admin tanlagan
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tushum_tasdiqlari (  -- kunlik tushum tasdiqlari (Claude yoki veb orqali)
+    id INTEGER PRIMARY KEY,
+    sana TEXT NOT NULL,
+    summa INTEGER NOT NULL,
+    kassa_summa INTEGER,                -- tasdiq paytida Cliniccards'dagi shu kungi to'lovlar jami
+    tasdiqladi TEXT NOT NULL,
+    vaqt TEXT NOT NULL,
+    bekor_vaqt TEXT,                    -- bekor qilingan bo'lsa
+    bekor_qildi TEXT
+);
+CREATE TABLE IF NOT EXISTS qabul_belgilari (    -- qabul holati belgilari: keldi / kelmadi
+    id INTEGER PRIMARY KEY,
+    visit_id TEXT NOT NULL,
+    patient_id TEXT,
+    sana TEXT,
+    eski_holat TEXT,                    -- Cliniccards'dagi oldingi holat (bekor qilinganda qaytariladi)
+    yangi_holat TEXT NOT NULL,          -- VISITED | DID_NOT_COME
+    cliniccards TEXT NOT NULL DEFAULT '',  -- 'yozildi' yoki xato matni
+    kim TEXT NOT NULL,
+    vaqt TEXT NOT NULL,
+    bekor_vaqt TEXT,
+    bekor_qildi TEXT
+);
+CREATE TABLE IF NOT EXISTS yozuv_jurnali (      -- har bir yozish: kim, qachon, nima o'zgardi; bekor qilish shu yerdan
+    id INTEGER PRIMARY KEY,
+    vaqt TEXT NOT NULL,
+    kim TEXT NOT NULL,
+    manba TEXT NOT NULL,                -- claude | veb
+    amal TEXT NOT NULL,                 -- tushum_tasdiq | qabul_holati | bekor
+    jadval TEXT NOT NULL,
+    yozuv_id INTEGER,
+    eski TEXT,                          -- JSON
+    yangi TEXT,                         -- JSON
+    izoh TEXT NOT NULL DEFAULT '',
+    bekor_qilingan INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS bot_state (chat_id INTEGER PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS payment_moves (   -- eski xatolar: to'lov boshqa shifokorga o'tkazilgan
