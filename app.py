@@ -408,8 +408,13 @@ def settings_page(request: Request, _=Depends(auth)):
     doctors_pct, _d = svc.percents.load()
     default = svc.percents.doctor_default()
     doctors = [{"id": i, "name": n, "pct": doctors_pct.get(i, default)} for i, n in _settings_doctors(svc).items()]
-    workers = sklad_routes.get_db().q("SELECT * FROM workers WHERE active=1 ORDER BY full_name")
+    db = sklad_routes.get_db()
+    workers = db.q("SELECT * FROM workers WHERE active=1 ORDER BY full_name")
+    people = db.q("SELECT * FROM people WHERE is_taker+is_checker+is_admin+is_attendance > 0 OR chat_id IS NOT NULL "
+                  "ORDER BY chat_id IS NOT NULL, name")
+    sups = db.q("SELECT * FROM suppliers ORDER BY chat_id IS NOT NULL, name")
     return templates.TemplateResponse(request, "settings.html", {
+        "people": people, "sups": sups, "bot": sklad_routes.get_bot(),
         "clinic_pct": svc.percents.clinic_percent(), "investor": svc.percents.investor(), "doctors": doctors, "workers": workers, **nav("sozlamalar")})
 
 

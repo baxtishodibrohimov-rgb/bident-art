@@ -1,0 +1,7 @@
+<style>.tgbtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.tgbtns .btn{font-size:13px;padding:4px 10px}</style>
+<script>
+document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "✓ Nusxalandi"; }
+  catch (e) { prompt("Havolani nusxalang:", b.dataset.copy); }
+}));
+</script>

@@ -358,3 +358,29 @@ def test_people_page_connect_and_suppliers(env, tmp_path, monkeypatch):
     r = c.post(f"/sotuvchilar/{s['id']}", data={"name": "Ortho Supply", "contact": "Ismoiljon aka", "unlink": "1",
                                                "back": "/bot/xodimlar"}, follow_redirects=True)
     assert r.url.path == "/bot/xodimlar" and db.one("SELECT chat_id FROM suppliers WHERE id=?", (s["id"],))["chat_id"] is None
+
+
+def test_settings_shows_telegram_status(env, tmp_path, monkeypatch):
+    db, client, tg, bot = env
+    monkeypatch.setenv("HISOBOT_PAROL", "maxfiy")
+    import app as webapp
+    import sklad_routes
+    from fastapi.testclient import TestClient
+    from service import Percents, Service
+    svc = Service(client, Percents(tmp_path / "f.json"), start_date=date(2015, 1, 1))
+    svc.treating_doctors = lambda: {}
+    svc.staff = lambda: []
+    monkeypatch.setattr(webapp, "_service", svc)
+    monkeypatch.setitem(sklad_routes._state, "db", db)
+    monkeypatch.setitem(sklad_routes._state, "bot", bot)
+    monkeypatch.setattr(webapp, "attempts", __import__("auth").Attempts())
+    c = TestClient(webapp.app)
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    add_person(db, "Havoxon", admin=1, taker=1)
+    tok = add_person(db, "Sevinch", taker=1)
+    db.run("UPDATE people SET chat_id=5, tg_name='Sevinch @sevi' WHERE token=?", (tok,))
+    db.run("INSERT INTO suppliers(name, contact, token) VALUES('Ortho', 'Ismoiljon aka', ?)", (new_token(),))
+    r = c.get("/sozlamalar")
+    assert r.status_code == 200 and "Ulangan: <b>1</b> / 3" in r.text
+    assert "Sevinch @sevi" in r.text and "oladi, admin" in r.text and "Ismoiljon aka" in r.text
+    assert r.text.count("Telegram orqali yuborish") == 3  # matnda 1 + 2 ta tugma

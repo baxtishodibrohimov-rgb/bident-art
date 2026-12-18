@@ -1,0 +1,13 @@
+{% macro tgcell(x, form, kind, can_unlink=True) %}
+  {% if x.chat_id %}<span class="pill good" style="margin:0">✓ Ulangan</span>
+    {% if x.tg_name %}<div class="muted" style="font-size:13px;margin-top:3px">{{ x.tg_name }}</div>{% endif %}
+    {% if can_unlink %}<label class="muted" style="font-size:13px"><input form="{{ form }}" type="checkbox" name="unlink" value="1"> uzish</label>{% endif %}
+  {% elif bot and bot.username %}{% set url = bot.link(x.token) %}
+    <span class="pill off" style="margin:0">⏳ Ulanmagan</span>
+    <div class="tgbtns">
+      <a class="btn" target="_blank" rel="noopener"
+         href="https://t.me/share/url?url={{ url|urlencode }}&text={{ ('Assalomu alaykum! Biodent klinikasi botiga ulanish uchun havolani oching va «Start» tugmasini bosing.' if kind == 'p' else 'Assalomu alaykum! Biodent klinikasi buyurtmalarini Telegram orqali olish uchun havolani oching va «Start» tugmasini bosing.')|urlencode }}">📤 Telegram orqali yuborish</a>
+      <button type="button" class="btn" data-copy="{{ url }}">Nusxalash</button>
+    </div>
+  {% else %}<span class="muted">bot ishlamayapti — havola yo'q</span>{% endif %}
+{% endmacro %}

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Sozlamalar{% endblock %}
 {% block content %}
+{% from "_tg.html" import tgcell with context %}
 <h1>Sozlamalar</h1>
 <p class="muted" style="margin:-4px 0 14px">Kassaga tushgan pul qanday taqsimlanishi. O'zgartirib, pastdagi «Saqlash» tugmasini bosing — bosh ekran, shifokorlar va sof foyda shu raqamlar bilan hisoblanadi.</p>
 <form method="post" action="/sozlamalar" class="settings">
@@ -51,8 +52,33 @@
     </table>
     <p class="muted" style="margin-top:8px">Hamshirani ro'yxatdan olib tashlash: <a class="rowlink" href="/xodimlar">Hamshiralar</a> → ⚙.</p>
   </section>
+  <section class="panel">
+    <h2>5. Telegram bot — kim ulangan</h2>
+    {% set nlink = people|selectattr('chat_id')|list|length + sups|selectattr('chat_id')|list|length %}
+    {% set ntotal = people|length + sups|length %}
+    <p class="muted">Ulangan: <b>{{ nlink }}</b> / {{ ntotal }}. Ulanmaganlarga «📤 Telegram orqali yuborish» bilan havola jo'nating.
+      Rollarni o'zgartirish: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a>.</p>
+    {% if bot and bot.last_error %}<div class="warnbox">Bot xatosi: {{ bot.last_error }}</div>{% endif %}
+    <table>
+      <thead><tr><th>Kim</th><th>Vazifasi</th><th>Telegram</th></tr></thead>
+      <tbody>
+      {% for x in people %}
+        <tr><td>{{ x.name }}</td>
+          <td class="muted" style="font-size:13px">{{ [('oladi', x.is_taker), ('tekshiradi', x.is_checker), ('admin', x.is_admin), ('davomat', x.is_attendance)]|selectattr(1)|map(attribute=0)|join(', ') or '—' }}</td>
+          <td>{{ tgcell(x, '', 'p', False) }}</td></tr>
+      {% endfor %}
+      {% for x in sups %}
+        <tr><td>{{ x.contact or x.name }}{% if x.contact %} <span class="muted">· {{ x.name }}</span>{% endif %}</td>
+          <td class="muted" style="font-size:13px">sotuvchi</td>
+          <td>{{ tgcell(x, '', 's', False) }}</td></tr>
+      {% endfor %}
+      {% if not ntotal %}<tr><td colspan="3" class="muted">Hali hech kim qo'shilmagan: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a>.</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </section>
   <div class="savebar"><button class="btn primary" type="submit">Saqlash</button></div>
 </form>
+{% include "_tg_js.html" %}
 <style>
 .settings { display:grid; gap:14px; max-width:760px; }
 .settings .panel { padding:14px 18px; }

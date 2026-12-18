@@ -3,19 +3,7 @@
 {% block content %}
 <h1 class="sr-only">Bot xodimlari</h1>
 {% include "_bot_nav.html" %}
-{% macro tgcell(x, form, kind) %}
-  {% if x.chat_id %}<span class="pill good" style="margin:0">✓ Ulangan</span>
-    {% if x.tg_name %}<div class="muted" style="font-size:13px;margin-top:3px">{{ x.tg_name }}</div>{% endif %}
-    <label class="muted" style="font-size:13px"><input form="{{ form }}" type="checkbox" name="unlink" value="1"> uzish</label>
-  {% elif bot and bot.username %}{% set url = bot.link(x.token) %}
-    <span class="pill off" style="margin:0">⏳ Ulanmagan</span>
-    <div class="tgbtns">
-      <a class="btn" target="_blank" rel="noopener"
-         href="https://t.me/share/url?url={{ url|urlencode }}&text={{ ('Assalomu alaykum! Biodent klinikasi botiga ulanish uchun havolani oching va «Start» tugmasini bosing.' if kind == 'p' else 'Assalomu alaykum! Biodent klinikasi buyurtmalarini Telegram orqali olish uchun havolani oching va «Start» tugmasini bosing.')|urlencode }}">📤 Telegram orqali yuborish</a>
-      <button type="button" class="btn" data-copy="{{ url }}">Nusxalash</button>
-    </div>
-  {% else %}<span class="muted">bot ishlamayapti — havola yo'q</span>{% endif %}
-{% endmacro %}
+{% from "_tg.html" import tgcell with context %}
 {% if bot and bot.last_error %}<div class="warnbox">Bot xatosi: {{ bot.last_error }}
   {% if '404' in bot.last_error or '401' in bot.last_error %}<br><b>Bot tokeni noto'g'ri.</b> @BotFather → /mybots → bot → API Token dan tokenni oling va serverda <code>cd /root/bident-art && bash deploy/sozla.sh</code> bilan qayta kiriting. Token tuzalmaguncha ulanish havolalari ishlamaydi.{% endif %}</div>
 {% elif not bot %}<div class="warnbox">Telegram bot ulanmagan: serverda <code>bash deploy/sozla.sh</code> bilan <b>TELEGRAM_BOT_TOKEN</b> kiriting.</div>{% endif %}
@@ -84,13 +72,7 @@
   <form method="post" action="/bot/sorash"><button type="submit">Sklad so'rovini hozir yuborish</button></form>
   <form method="post" action="/bot/davomat"><button type="submit">Davomat so'rovini hozir yuborish</button></form>
   <span class="muted">Sinab ko'rish uchun: savol darhol ketadi.</span></div>{% endif %}
-<style>.tgbtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.tgbtns .btn{font-size:13px;padding:4px 10px}</style>
-<script>
-document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "✓ Nusxalandi"; }
-  catch (e) { prompt("Havolani nusxalang:", b.dataset.copy); }
-}));
-</script>
+{% include "_tg_js.html" %}
 <style>.tgbtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.tgbtns .btn{font-size:13px;padding:4px 10px}</style>
 <script>
 document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
