@@ -399,3 +399,61 @@ def test_settings_shows_telegram_status(env, tmp_path, monkeypatch):
     assert r.status_code == 200 and "Ulangan: <b>1</b> / 3" in r.text
     assert "Sevinch @sevi" in r.text and "oladi, admin" in r.text and "Ismoiljon aka" in r.text
     assert r.text.count("Telegram orqali yuborish") == 3  # matnda 1 + 2 ta tugma
+
+
+def test_owner_photos_cloud_and_excel(env, tmp_path, monkeypatch):
+    db, client, tg, bot = env
+    stock.sync(db, client, date(2015, 1, 1), date(2026, 11, 8))
+    monkeypatch.setenv("HISOBOT_PAROL", "maxfiy")
+    import app as webapp
+    import sklad_routes
+    from fastapi.testclient import TestClient
+    from service import Percents, Service
+    svc = Service(client, Percents(tmp_path / "f.json"), start_date=date(2015, 1, 1))
+    svc.treating_doctors = lambda: {}
+    svc.staff = lambda: []
+    monkeypatch.setattr(webapp, "_service", svc)
+    monkeypatch.setitem(sklad_routes._state, "db", db)
+    monkeypatch.setitem(sklad_routes._state, "bot", bot)
+    monkeypatch.setattr(webapp, "attempts", __import__("auth").Attempts())
+    c = TestClient(webapp.app)
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    assert "Bosh admin belgilanmagan" in c.get("/sklad/bulut").text
+    # sozlamalarda bosh admin → Telegram havolasi
+    r = c.post("/sozlamalar", data={"klinika": "20", "owner_name": "Baxtishod"}, follow_redirects=True)
+    owner = db.one("SELECT * FROM people WHERE is_owner=1")
+    assert owner["name"] == "Baxtishod" and owner["is_admin"] == 1 and "Telegram orqali yuborish" in r.text
+    c.post("/sozlamalar", data={"klinika": "20", "owner_name": "Baxtishod aka"})
+    assert db.one("SELECT COUNT(*) n FROM people WHERE is_owner=1")["n"] == 1
+    bot.handle(msg(300, f"/start {owner['token']}"))
+    # rasm: begona odam yuborsa qabul qilinmaydi, bosh admin yuborsa bulutchaga tushadi
+    png = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")
+    bot.api.download = lambda fid: png
+    photo = lambda chat, cap="": {"update_id": 9, "message": {"chat": {"id": chat}, "photo": [{"file_id": "a"}, {"file_id": "b"}],
+                                                              "caption": cap, "from": {"id": chat}}}
+    bot.handle(photo(999))
+    assert "faqat bosh admin" in tg.last(999)[1] and db.one("SELECT COUNT(*) n FROM photo_inbox")["n"] == 0
+    bot.handle(photo(300, "plomba"))
+    bot.handle(photo(300))
+    assert "bulutchaga tushdi (jami 2 ta)" in tg.last(300)[1]
+    r = c.get("/sklad/bulut")
+    assert r.text.count('class="cph"') == 2 and r.text.count('class="cpr"') == 2 and ">plomba<" in r.text
+    ids = [x["id"] for x in db.q("SELECT id FROM photo_inbox ORDER BY id")]
+    assert c.get(f"/sklad/bulut/rasm/{ids[0]}").content == png
+    assert c.post("/sklad/bulut/biriktir", data={"photo_id": ids[0], "product_id": "1"}).json() == {"ok": True}
+    assert c.get("/sklad/rasm/1").content == png
+    r = c.get("/sklad/bulut")
+    assert r.text.count('class="cph"') == 1 and r.text.count('class="cpr"') == 1
+    # mahsulot rasmi o'chirilsa — bulutchaga qaytadi
+    c.post("/sklad/rasm/1/ochirish")
+    assert c.get("/sklad/rasm/1").status_code == 404
+    assert db.one("SELECT COUNT(*) n FROM photo_inbox")["n"] == 2
+    c.post(f"/sklad/bulut/{ids[1]}/ochirish")
+    assert db.one("SELECT COUNT(*) n FROM photo_inbox")["n"] == 1
+    # Excel
+    x = c.get("/sklad/excel")
+    assert x.status_code == 200 and x.content[:2] == b"PK" and "Sklad_" in x.headers["content-disposition"]
+    import io
+    from openpyxl import load_workbook
+    ws = load_workbook(io.BytesIO(x.content)).active
+    assert ws["B1"].value == "Mahsulot" and {ws["B2"].value, ws["B3"].value} == {"Kompozit plomba A2", "Anestetik Ubistezin"}

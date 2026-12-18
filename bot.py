@@ -46,6 +46,12 @@ class TelegramAPI:
             raise RuntimeError(f"Telegram {method}: {body.get('description')} ({body.get('error_code')})")
         return body["result"]
 
+    def download(self, file_id: str) -> bytes:
+        path = self.call("getFile", file_id=file_id)["file_path"]
+        r = self.http.get(f"https://api.telegram.org/file/bot{self.token}/{path}")
+        r.raise_for_status()
+        return r.content
+
 
 def kb(*rows) -> dict:
     """kb([("Ha", "data"), ...], ...) → inline klaviatura."""
@@ -220,7 +226,9 @@ class Bot:
             msg = upd["message"]
             chat_id = msg["chat"]["id"]
             text = (msg.get("text") or "").strip()
-            if text.startswith("/start"):
+            if msg.get("photo") or str((msg.get("document") or {}).get("mime_type", "")).startswith("image/"):
+                self.on_photo(chat_id, msg)
+            elif text.startswith("/start"):
                 self.on_start(chat_id, text[6:].strip(), msg.get("from") or {})
             elif text == "/oldim":
                 self.start_manual_report(chat_id)
@@ -414,6 +422,28 @@ class Bot:
         for a in self.admins():
             if a["chat_id"] != chat_id:
                 self.send(a["chat_id"], f"✅ {p['name']} tekshirdi: {rep['name']} {day:%d.%m.%Y} kuni olgan narsalar.")
+
+    def on_photo(self, chat_id, msg):
+        """Bosh admin yuborgan rasm «bulutcha»ga tushadi; saytda mahsulotga biriktiriladi."""
+        p = self.person(chat_id)
+        if not p or not p["is_owner"]:
+            self.send(chat_id, "Rasm qabul qilinmadi: rasmni faqat bosh admin yubora oladi.")
+            return
+        if msg.get("photo"):
+            file_id, mime = msg["photo"][-1]["file_id"], "image/jpeg"   # eng katta o'lcham
+        else:
+            file_id, mime = msg["document"]["file_id"], msg["document"]["mime_type"]
+        if mime not in ("image/jpeg", "image/png", "image/webp", "image/gif"):
+            self.send(chat_id, "Bu rasm turi qo'llanmaydi (JPG yoki PNG yuboring).")
+            return
+        data = self.api.download(file_id)
+        if len(data) > 5_000_000:
+            self.send(chat_id, "Rasm juda katta (5 MB dan ko'p).")
+            return
+        self.db.run("INSERT INTO photo_inbox(mime, data, caption, created_at) VALUES(?,?,?,?)",
+                    (mime, data, (msg.get("caption") or "").strip(), now()))
+        n = self.db.one("SELECT COUNT(*) AS n FROM photo_inbox")["n"]
+        self.send(chat_id, f"☁️ Rasm bulutchaga tushdi (jami {n} ta). Saytda Sklad → Bulutcha'dan mahsulotga biriktiring.")
 
     def remind_unwritten(self) -> int:
         """Adminlarga: xodimlar olgan, lekin Cliniccards'da spisat qilinmagan mahsulotlar."""

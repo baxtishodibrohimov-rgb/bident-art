@@ -5,6 +5,15 @@
 <h1>Sozlamalar</h1>
 <p class="muted" style="margin:-4px 0 14px">Kassaga tushgan pul qanday taqsimlanishi. O'zgartirib, pastdagi «Saqlash» tugmasini bosing — bosh ekran, shifokorlar va sof foyda shu raqamlar bilan hisoblanadi.</p>
 <form method="post" action="/sozlamalar" class="settings">
+  <section class="panel" id="admin">
+    <h2>Admin (siz)</h2>
+    <p class="muted">Bosh admin: botga yuborgan rasmlaringiz «Sklad → ☁ Bulutcha»ga tushadi, barcha admin xabarlari ham keladi. Rasmni boshqa hech kim yubora olmaydi.</p>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start">
+      <input type="text" name="owner_name" value="{{ owner.name if owner else '' }}" placeholder="Ismingiz" aria-label="Bosh admin ismi" style="min-width:220px">
+      <div>{% if owner %}{{ tgcell(owner, '', 'p', False) }}{% else %}<span class="muted">Ismingizni yozib «Saqlash» bosing — keyin shu yerda Telegram havolasi chiqadi.</span>{% endif %}</div>
+    </div>
+  </section>
+
   <section class="panel">
     <h2>1. Klinika ulushi</h2>
     <p class="muted">Kassaga tushgan umumiy pulning necha foizi klinikaga qoladi.</p>

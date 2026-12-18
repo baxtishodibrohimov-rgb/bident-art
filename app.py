@@ -415,6 +415,7 @@ def settings_page(request: Request, _=Depends(auth)):
     sups = db.q("SELECT * FROM suppliers ORDER BY chat_id IS NOT NULL, name")
     return templates.TemplateResponse(request, "settings.html", {
         "people": people, "sups": sups, "bot": sklad_routes.get_bot(),
+        "owner": db.one("SELECT * FROM people WHERE is_owner=1"),
         "clinic_pct": svc.percents.clinic_percent(), "investor": svc.percents.investor(), "doctors": doctors, "workers": workers, **nav("sozlamalar")})
 
 
@@ -440,6 +441,14 @@ async def settings_save(request: Request, _=Depends(auth)):
                 wid = int(key[8:])
                 db.conn.execute("UPDATE workers SET daily_rate=?, extra_rate=? WHERE id=?",
                                 (_sum(value), _sum(form.get(f"w_extra_{wid}", "")), wid))
+        owner_name = str(form.get("owner_name", "")).strip()
+        if owner_name:
+            from db import new_token
+            if db.conn.execute("SELECT 1 FROM people WHERE is_owner=1").fetchone():
+                db.conn.execute("UPDATE people SET name=?, is_admin=1 WHERE is_owner=1", (owner_name,))
+            else:
+                db.conn.execute("INSERT INTO people(name, is_admin, is_owner, token) VALUES(?,1,1,?)",
+                                (owner_name, new_token()))
         name = str(form.get("new_name", "")).strip()
         if name:
             db.conn.execute("INSERT INTO workers(full_name, position, daily_rate, extra_rate, active, created_at) "

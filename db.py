@@ -121,6 +121,13 @@ CREATE TABLE IF NOT EXISTS product_photos (
     data BLOB NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS photo_inbox (     -- «bulutcha»: bosh admin botga yuborgan, hali mahsulotga biriktirilmagan rasmlar
+    id INTEGER PRIMARY KEY,
+    mime TEXT NOT NULL,
+    data BLOB NOT NULL,
+    caption TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS worker_tasks (
     id INTEGER PRIMARY KEY,
     worker_id INTEGER NOT NULL REFERENCES workers(id),
@@ -188,6 +195,7 @@ class DB:
                 ("suppliers", "tg_name", "TEXT DEFAULT ''"),
                 ("people", "linked_at", "TEXT"),
                 ("reports", "text", "TEXT DEFAULT ''"),
+                ("people", "is_owner", "INTEGER NOT NULL DEFAULT 0"),   # bosh admin: bulutchaga rasm yuboradi
                 ("suppliers", "linked_at", "TEXT"),
             ):  # eski bazaga yangi ustunlar
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}

@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Bulutcha — rasmlar{% endblock %}
+{% block content %}
+<h1 class="sr-only">Bulutcha: rasmlarni mahsulotlarga biriktirish</h1>
+{% include "_sklad_nav.html" %}
+{% if not owner %}<div class="warnbox">Bosh admin belgilanmagan. <a class="rowlink" href="/sozlamalar#admin">⚙ Sozlamalar → Admin</a>da o'zingizni qo'shing va Telegramni ulang — keyin botga yuborgan rasmlaringiz shu yerga tushadi.</div>
+{% elif not owner.chat_id %}<div class="warnbox">Bosh admin ({{ owner.name }}) hali Telegramga ulanmagan: <a class="rowlink" href="/sozlamalar#admin">⚙ Sozlamalar → Admin</a>.</div>{% endif %}
+<p class="muted" style="margin:0 0 10px">Botga mahsulot rasmini yuboring — u shu yerga tushadi. <b>Rasmni bosing → mahsulotni bosing</b>: ikkalasi biriktiriladi va ro'yxatdan chiqadi.
+  Mahsulot rasmini o'zgartirmoqchi bo'lsangiz, mahsulot sahifasida rasmni o'chiring — rasm bu yerga qaytadi.</p>
+<div class="cloud">
+  <section class="panel">
+    <h2>☁ Rasmlar <span class="muted" id="np">{{ photos|length }}</span></h2>
+    <div class="cgrid" id="photos">
+      {% for ph in photos %}
+        <figure class="cph" data-id="{{ ph.id }}" tabindex="0" role="button" aria-label="Rasm {{ ph.id }}">
+          <img src="/sklad/bulut/rasm/{{ ph.id }}" alt="" loading="lazy">
+          {% if ph.caption %}<figcaption>{{ ph.caption }}</figcaption>{% endif %}
+          <button type="button" class="cdel" data-del="{{ ph.id }}" title="Rasmni o'chirish" aria-label="O'chirish">✕</button>
+        </figure>
+      {% else %}<p class="muted" id="nophotos">Bulutcha bo'sh. Botga rasm yuboring.</p>{% endfor %}
+    </div>
+  </section>
+  <section class="panel">
+    <h2>📦 Rasmsiz mahsulotlar <span class="muted" id="nq">{{ products|length }}</span></h2>
+    <input type="search" id="pq" placeholder="Qidirish..." aria-label="Mahsulot qidirish" style="width:100%;margin-bottom:8px">
+    <div class="clist" id="products">
+      {% for p in products %}
+        <button type="button" class="cpr" data-id="{{ p.id }}" data-s="{{ (p.name ~ ' ' ~ (p.category or ''))|lower }}">
+          <b>{{ p.name }}</b><span class="muted">{{ p.category }} · {{ p.qty|son }} {{ p.unit }}</span></button>
+      {% else %}<p class="muted">Hamma mahsulotning rasmi bor 🎉</p>{% endfor %}
+    </div>
+  </section>
+</div>
+<style>
+.cloud { display:grid; grid-template-columns: 1.3fr 1fr; gap:14px; align-items:start; }
+@media (max-width: 760px) { .cloud { grid-template-columns: 1fr; } }
+.cloud .panel { padding:12px 14px; }
+.cloud h2 { margin:0 0 10px; font-size:17px; }
+.cloud .panel:last-child { position:sticky; top:8px; max-height:calc(100vh - 20px); display:flex; flex-direction:column; }
+.cgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(130px, 1fr)); gap:10px; }
+.cph { position:relative; margin:0; border:3px solid transparent; border-radius:10px; overflow:hidden; cursor:pointer; background:var(--surface-2); }
+.cph img { width:100%; aspect-ratio:1; object-fit:cover; display:block; }
+.cph figcaption { font-size:12px; padding:3px 6px; }
+.cph.sel { border-color:var(--accent-2); box-shadow:0 0 0 3px var(--accent-2); }
+.cph .cdel { position:absolute; top:4px; right:4px; border:0 !important; border-radius:50% !important; width:26px; height:26px; min-height:0; padding:0 !important; background:rgba(0,0,0,.55) !important; color:#fff !important; cursor:pointer; line-height:26px; }
+.clist { display:grid; gap:6px; overflow:auto; }
+.cpr { text-align:left; display:grid; gap:2px; padding:9px 12px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--fg); cursor:pointer; font:inherit; }
+.cpr span { font-size:12px; }
+.cpr:hover { border-color:var(--accent-2); }
+.cloud.picking .cpr { border-color:var(--accent-2); }
+.cpr.ok, .cph.ok { opacity:.2; transition:opacity .4s; pointer-events:none; }
+</style>
+<script>
+(() => {
+  let sel = null;
+  const $ = s => document.querySelector(s), cloud = $(".cloud");
+  const post = (url, data) => fetch(url, {method: "POST", body: new URLSearchParams(data)}).then(r => r.ok ? r.json() : r.text().then(t => Promise.reject(t)));
+  const count = (id, d) => { const e = $(id); e.textContent = Math.max(0, +e.textContent + d); };
+  document.querySelectorAll(".cph").forEach(f => f.addEventListener("click", e => {
+    if (e.target.closest(".cdel")) return;
+    document.querySelectorAll(".cph.sel").forEach(x => x.classList.remove("sel"));
+    sel = sel === f ? null : f;
+    if (sel) sel.classList.add("sel");
+    cloud.classList.toggle("picking", !!sel);
+  }));
+  document.querySelectorAll(".cdel").forEach(b => b.addEventListener("click", () => {
+    if (!confirm("Rasm butunlay o'chirilsinmi?")) return;
+    const f = b.closest(".cph");
+    post(`/sklad/bulut/${b.dataset.del}/ochirish`, {}).then(() => { f.remove(); count("#np", -1); if (sel === f) sel = null; });
+  }));
+  document.querySelectorAll(".cpr").forEach(p => p.addEventListener("click", () => {
+    if (!sel) { alert("Avval chapdagi rasmni bosing."); return; }
+    const f = sel;
+    post("/sklad/bulut/biriktir", {photo_id: f.dataset.id, product_id: p.dataset.id}).then(() => {
+      f.classList.add("ok"); p.classList.add("ok"); sel = null; cloud.classList.remove("picking");
+      setTimeout(() => { f.remove(); p.remove(); }, 400); count("#np", -1); count("#nq", -1);
+    }).catch(t => alert("Xato: " + t));
+  }));
+  $("#pq").addEventListener("input", e => {
+    const q = e.target.value.toLowerCase().trim();
+    document.querySelectorAll(".cpr").forEach(p => p.hidden = q && !q.split(/\s+/).every(w => p.dataset.s.includes(w)));
+  });
+})();
+</script>
+{% endblock %}

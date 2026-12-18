@@ -203,3 +203,21 @@ def payouts_xlsx(name: str, period_label: str, rows) -> bytes:
                 c.number_format = '#,##0'
     _widths(ws, [16, 26, 16, 16])
     return _save(wb)
+
+
+def products_xlsx(rows, status_fn) -> bytes:
+    """Skladdagi barcha mahsulotlar ro'yxati."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Sklad"
+    _header(ws, ["№", "Mahsulot", "Kategoriya", "Qoldiq", "Birlik", "Chegara", "Narx", "Qiymati", "Sotuvchi", "Holati"])
+    for i, r in enumerate(rows, 1):
+        ws.append([i, r["name"], r["category"] or "", r["qty"], r["unit"] or "", r["min_qty"] or None,
+                   r["last_price"] or None, max(0, r["qty"]) * (r["last_price"] or 0) or None,
+                   r["supplier_name"] or "", status_fn(r)])
+    for row in ws.iter_rows(min_row=2):
+        for c in (row[6], row[7]):
+            c.number_format = "#,##0"
+    _widths(ws, [5, 40, 18, 9, 9, 9, 12, 14, 24, 10])
+    ws.freeze_panes = "A2"
+    return _save(wb)

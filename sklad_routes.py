@@ -102,8 +102,65 @@ def setup(app, templates, auth, service):
 
     @router.post("/sklad/rasm/{pid}/ochirish")
     def photo_delete(pid: str, _=Depends(auth)):
-        get_db().run("DELETE FROM product_photos WHERE product_id=?", (pid,))
+        """Mahsulot rasmi o'chirilsa, u yo'qolmaydi — bulutchaga qaytadi (boshqa mahsulotga biriktirsa bo'ladi)."""
+        db = get_db()
+        from db import now
+        with db.tx():
+            row = db.conn.execute("SELECT * FROM product_photos WHERE product_id=?", (pid,)).fetchone()
+            if row:
+                name = db.conn.execute("SELECT name FROM products WHERE id=?", (pid,)).fetchone()
+                db.conn.execute("INSERT INTO photo_inbox(mime, data, caption, created_at) VALUES(?,?,?,?)",
+                                (row["mime"], row["data"], f"avval: {name['name']}" if name else "", now()))
+                db.conn.execute("DELETE FROM product_photos WHERE product_id=?", (pid,))
         return {"ok": True}
+
+    # --- bulutcha: botdan kelgan rasmlarni mahsulotlarga biriktirish ---------
+    @router.get("/sklad/bulut")
+    def cloud(request: Request, _=Depends(auth)):
+        db = get_db()
+        photos = db.q("SELECT id, caption, created_at FROM photo_inbox ORDER BY id DESC")
+        products = db.q("""SELECT p.id, p.name, p.category, p.unit, p.qty FROM products p
+                           WHERE p.active=1 AND p.id NOT IN (SELECT product_id FROM product_photos)
+                           ORDER BY p.category, p.name""")
+        owner = db.one("SELECT * FROM people WHERE is_owner=1")
+        return page(request, "cloud.html", photos=photos, products=products, owner=owner)
+
+    @router.get("/sklad/bulut/rasm/{photo_id}")
+    def cloud_photo(photo_id: int, _=Depends(auth)):
+        row = get_db().one("SELECT mime, data FROM photo_inbox WHERE id=?", (photo_id,))
+        if not row:
+            raise HTTPException(404, "Rasm yo'q")
+        return Response(bytes(row["data"]), media_type=row["mime"], headers={"Cache-Control": "private, max-age=3600"})
+
+    @router.post("/sklad/bulut/biriktir")
+    def cloud_attach(photo_id: int = Form(...), product_id: str = Form(...), _=Depends(auth)):
+        db = get_db()
+        from db import now
+        with db.tx():
+            ph = db.conn.execute("SELECT * FROM photo_inbox WHERE id=?", (photo_id,)).fetchone()
+            if not ph:
+                raise HTTPException(404, "Rasm topilmadi (allaqachon biriktirilgan bo'lishi mumkin)")
+            if not db.conn.execute("SELECT 1 FROM products WHERE id=?", (product_id,)).fetchone():
+                raise HTTPException(404, "Mahsulot topilmadi")
+            db.conn.execute("INSERT INTO product_photos(product_id, mime, data, updated_at) VALUES(?,?,?,?) "
+                            "ON CONFLICT(product_id) DO UPDATE SET mime=excluded.mime, data=excluded.data, "
+                            "updated_at=excluded.updated_at", (product_id, ph["mime"], ph["data"], now()))
+            db.conn.execute("DELETE FROM photo_inbox WHERE id=?", (photo_id,))
+        return {"ok": True}
+
+    @router.post("/sklad/bulut/{photo_id}/ochirish")
+    def cloud_delete(photo_id: int, _=Depends(auth)):
+        get_db().run("DELETE FROM photo_inbox WHERE id=?", (photo_id,))
+        return {"ok": True}
+
+    @router.get("/sklad/excel")
+    def sklad_excel(_=Depends(auth)):
+        from excel import products_xlsx
+        from urllib.parse import quote
+        data = products_xlsx(stock.products(get_db()), stock.status)
+        name = f"Sklad_{_dt.now(TZ):%d.%m.%Y}.xlsx"
+        return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
     @router.post("/sklad/sinxron")
     def sklad_sync(request: Request, _=Depends(auth)):
