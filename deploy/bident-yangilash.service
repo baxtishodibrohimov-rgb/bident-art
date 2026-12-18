@@ -3,6 +3,8 @@
 Description=Bident art: dasturni yangilash
 
 [Service]
+# Dastur Toshkent vaqtida ishlaydi (server soati CET bo'lsa ham; serverning o'z soati o'zgarmaydi)
+Environment=TZ=Asia/Tashkent
 Type=oneshot
 ExecStart=/bin/bash /root/bident-art/deploy/yangila.sh
 TimeoutStartSec=1h

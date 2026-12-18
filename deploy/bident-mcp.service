@@ -7,6 +7,8 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+# Dastur Toshkent vaqtida ishlaydi (server soati CET bo'lsa ham; serverning o'z soati o'zgarmaydi)
+Environment=TZ=Asia/Tashkent
 User=bidentmcp
 Group=bidentmcp
 WorkingDirectory=/opt/bident_mcp/app
