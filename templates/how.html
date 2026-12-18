@@ -12,13 +12,13 @@
 <div class="how">
   <div class="step"><div class="n">1-qadam</div><h3>Ishlarni yig'ish</h3><p>Cliniccards'ning butun davridagi bajarilgan ishlar olinadi: <code>GET /planItems/DONE</code> va <code>INVOICED</code>.</p></div>
   <div class="step"><div class="n">2-qadam</div><h3>Davr to'lovlari</h3><p>Har bir ishning <code>payments</code> ro'yxatidan sanasi tanlangan davrga tushganlari qo'shiladi.</p></div>
-  <div class="step"><div class="n">3-qadam</div><h3>Ulushlar</h3><p>Klinika — kassaning 20%, har bir shifokor — o'ziga tushgan pulning 25% (o'zgarmas).</p></div>
+  <div class="step"><div class="n">3-qadam</div><h3>Ulushlar</h3><p>Klinika — kassaning belgilangan foizi, har bir shifokor — o'ziga tushgan pulning o'z foizi, hamshira — kunlik summa × kelgan kunlar. Hammasi «⚙ Sozlamalar»da o'zgartiriladi.</p></div>
 </div>
 <section class="panel" style="padding:16px;display:grid;gap:10px">
   <h2>Sof foyda</h2>
-  <p class="note">Xarajatlar = klinikaning 20% ulushi + hisoblangan shifokor va hamshira maoshlari + material schyotlari. Sof foyda = kassaning 55%i − hamshiralar oyligi − shu davrdagi amaldagi material to'lovlari.</p>
+  <p class="note">Xarajatlar = klinika ulushi + hisoblangan shifokor va hamshira maoshlari + material schyotlari. Sof foyda = kassa − klinika ulushi − shifokorlar maoshi − hamshiralar oyligi − shu davrdagi amaldagi material to'lovlari.</p>
   <div class="code">Cliniccards API  →  Dastur (server)             →  Hisobot
-GET /planItems      davr to'lovlari, 25% ulush     shifokorlar maoshi
+GET /planItems      davr to'lovlari, shifokor foizi    shifokorlar maoshi
 GET /payments       kassa va klinika ulushi        bosh ekran
 GET /spendings      xarajatlar va to'langan summa  audit, xarajatlar
 GET /cash-flow-operations  kassa chiqimlari        material to'lovlari

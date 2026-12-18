@@ -1,11 +1,12 @@
 """Klinika moliyasi: o'zgarmas ulushlar, xarajatlar tarkibi, sof foyda, shifokorlarga berilgan maosh.
 
-Qoidalar (o'zgarmas):
-- Klinika ulushi — kassaga tushgan pulning 20%.
-- Har bir shifokorning ulushi — unga shu davrda tushgan pulning 25%.
+Qoidalar («Sozlamalar» sahifasida o'zgartiriladi):
+- Klinika ulushi — kassaga tushgan pulning X% (standart 20%).
+- Har bir shifokorning ulushi — unga shu davrda tushgan pulning o'z foizi (standart 25%).
+- Hamshiralar — kunlik summa × kelgan kunlar.
 
 Xarajatlar = klinika ulushi + shifokorlar maoshi + hamshiralar maoshi + material schyotlari.
-Sof foyda = kassa × 55% − hamshiralar maoshi − amalda to'langan material puli.
+Sof foyda = kassa − klinika ulushi − shifokorlar maoshi − hamshiralar maoshi − amalda to'langan material puli.
 
 Cliniccards'dagi «Ishxona → Ishxonaga» hamda oylik yozuvlari auditda ko'rsatiladi.
 Qolgan xarajatlar material rasxodga kiradi.
@@ -36,8 +37,8 @@ SPENDING_CATEGORIES = {
 }
 
 
-def clinic_share(kassa_total: Decimal) -> Decimal:
-    return (kassa_total * CLINIC_PCT / 100).quantize(Decimal("0.01"), ROUND_HALF_UP)
+def clinic_share(kassa_total: Decimal, pct=CLINIC_PCT) -> Decimal:
+    return (kassa_total * Decimal(str(pct)) / 100).quantize(Decimal("0.01"), ROUND_HALF_UP)
 
 
 def member_info(sp: dict) -> tuple[str, str]:
@@ -112,10 +113,11 @@ class Overview:
     material_count: int
     clinic_paid: Decimal
     material_paid: Decimal | None = None
+    clinic_pct: Decimal = CLINIC_PCT
 
     @property
     def clinic_share(self) -> Decimal:
-        return clinic_share(self.kassa_total)
+        return clinic_share(self.kassa_total, self.clinic_pct)
 
     @property
     def expenses_total(self) -> Decimal:
@@ -123,7 +125,8 @@ class Overview:
 
     @property
     def expense_budget(self) -> Decimal:
-        return (self.kassa_total * EXPENSE_BUDGET_PCT / 100).quantize(Decimal("0.01"), ROUND_HALF_UP)
+        """Kassadan klinika ulushi va shifokorlar maoshi ayrilgandan keyin qolgani."""
+        return self.kassa_total - self.clinic_share - self.doctors_salary
 
     @property
     def profit(self) -> Decimal | None:
@@ -134,7 +137,7 @@ class Overview:
     def parts(self) -> list[tuple[str, str, Decimal]]:
         """Xarajat qismlari: (havola, nomi, summa)."""
         return [
-            ("/klinika", "Klinika ulushi (20%)", self.clinic_share),
+            ("/klinika", f"Klinika ulushi ({self.clinic_pct.normalize():f}%)", self.clinic_share),
             ("/shifokorlar", "Shifokorlar maoshi", self.doctors_salary),
             ("/xodimlar", "Hamshiralar maoshi", Decimal(self.staff_salary)),
             ("/material", "Material rasxod", self.material_total),

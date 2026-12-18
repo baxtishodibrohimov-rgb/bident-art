@@ -168,7 +168,7 @@ def setup(app, templates, auth, service, get_period, period_context):
             r["doctor_id"], Period(date.fromisoformat(r["period_from"]), date.fromisoformat(r["period_to"])))
         import finance
         kind = "avans" if r["kind"] == "avans" else "maosh"
-        return _file(payslip_xlsx(name, r, lines, finance.DOCTOR_PCT), f"{name}_{kind}_{r['paid_on']}.xlsx")
+        return _file(payslip_xlsx(name, r, lines, Decimal(str(service().percents.doctor_percent(r["doctor_id"])))), f"{name}_{kind}_{r['paid_on']}.xlsx")
 
     @router.get("/shifokor/{doctor_id}/maosh.xlsx")
     def payouts_file(doctor_id: str, p: Period = Depends(get_period), _=Depends(auth)):

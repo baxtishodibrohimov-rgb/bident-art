@@ -108,7 +108,7 @@ def test_staff_pages(env, tmp_path, monkeypatch):
     client = CliniccardsClient("test-token", base_url="https://cliniccards.test/api",
                                transport=httpx.MockTransport(fake_api), limiter=RateLimiter(1000, 1))
     p = Percents(tmp_path / "f.json")
-    p.save({"501": 25, "502": 30})
+    p.save({"501": 25, "502": 25})
     monkeypatch.setattr(webapp, "_service", Service(client, p, start_date=date(2015, 1, 1)))
     monkeypatch.setitem(sklad_routes._state, "db", db)
     monkeypatch.setitem(sklad_routes._state, "bot", bot)

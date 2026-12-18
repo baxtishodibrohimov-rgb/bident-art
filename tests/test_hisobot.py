@@ -98,7 +98,7 @@ def svc(tmp_path):
     client = CliniccardsClient("test-token", base_url="https://cliniccards.test/api",
                                transport=httpx.MockTransport(fake_api), limiter=RateLimiter(1000, 1))
     p = Percents(tmp_path / "foizlar.json")
-    p.save({"501": 25, "502": 30})
+    p.save({"501": 25, "502": 25})
     return Service(client, p, start_date=date(2015, 1, 1))
 
 
@@ -223,9 +223,16 @@ def test_web(svc, tmp_path, monkeypatch):
     assert r.headers["location"] == "/shifokorlar?oy=2026-11&ochiq=501#d-501"
     assert c.get("/excel?oy=2026-11&shifokor=501").content[:2] == b"PK"
     assert "Qarzdorlar" not in c.get("/").text and "Hamshiralar" in c.get("/").text
-    # foizlar o'zgarmas: sozlama sahifasi yo'q
-    assert c.get("/sozlamalar", follow_redirects=False).headers["location"] == "/"
-    assert "Foizlar" not in c.get("/").text
+    # sozlamalar: klinika 20%, shifokorlar 25% (standart); o'zgartirilsa hisob shunga o'tadi
+    r = c.get("/sozlamalar")
+    assert r.status_code == 200 and 'name="klinika" value="20"' in r.text and 'name="doc_502" value="25"' in r.text
+    r = c.post("/sozlamalar", data={"klinika": "22,5", "doc_501": "25", "doc_502": "30",
+                                    "new_name": "Malika", "new_daily": "120 000", "new_extra": "40000"},
+               follow_redirects=True)
+    assert "Saqlandi" in r.text and 'value="22.5"' in r.text and "Malika" in r.text and "120 000" in r.text
+    assert svc.month_report("2026-11").doctor("502").salary == Decimal("300000")
+    assert svc.overview("2026-11").clinic_share == Decimal("461250")
+    assert c.post("/sozlamalar", data={"klinika": "150"}).status_code == 400
     assert c.get("/?oy=2026-13").status_code == 400
 
 
@@ -286,7 +293,7 @@ def test_overview_numbers(svc):
     assert o.clinic_paid == 0
     assert o.expenses_total == 410000 + 450000 + 200000 + 900000
     assert o.material_paid == 900000
-    assert o.profit == 1127500 - 200000 - 900000
+    assert o.profit == 1190000 - 200000 - 900000
 
 
 
@@ -324,7 +331,7 @@ def test_dashboard_pages(svc, monkeypatch):
     r = c.get("/?oy=2026-11")
     assert r.status_code == 200
     for text in ("Bajarilgan ishlar", "Kassaga tushgan", "Xarajatlar", "To'lovlar", "Klinika sof foydasi",
-                 "150 000", "2 050 000", "1 760 000", "227 500", "/foyda?oy=2026-11", "/tolovlar?oy=2026-11"):
+                 "150 000", "2 050 000", "1 760 000", "290 000", "/foyda?oy=2026-11", "/tolovlar?oy=2026-11"):
         assert text in r.text, text
     assert "Konsultatsiya" in c.get("/ishlar?oy=2026-11").text
     k = c.get("/kassa?oy=2026-11").text
@@ -342,7 +349,7 @@ def test_dashboard_pages(svc, monkeypatch):
         assert text in m, text
     assert 'id="mcat"' in m and "<option>Materiallar</option>" in m   # filtr: toifa, nima uchun, kimga, summa
     f = c.get("/foyda?oy=2026-11").text
-    assert "Klinika sof foydasi" in f and "227 500" in f and "Kassadan qolgan 55%" in f
+    assert "Klinika sof foydasi" in f and "290 000" in f and "Klinika ulushi (20%)" in f
     d = c.get("/shifokorlar?oy=2026-11").text
     assert "Karimova madina" in d and "Berilgan summa" in d and "Berilmagan summa" in d
     assert c.get("/qanday-ishlaydi").status_code == 200
@@ -528,7 +535,7 @@ def test_material_payments_follow_payment_date_and_debt_follows_invoice(svc, mon
     monkeypatch.setattr(svc.client, "cash_flow_operations", lambda start, end: operations)
     november = svc.overview("2026-11")
     assert november.material_total == 250000 and november.material_paid == 300000
-    assert november.profit == 1127500 - 300000
+    assert november.profit == 1190000 - 300000
     assert svc.overview("2026-10").material_paid == 15000
 
     c = _client(svc, monkeypatch)
@@ -594,7 +601,7 @@ def test_audit_counts_paid_clinic_expense_once(svc, monkeypatch):
     assert overview.clinic_share == 410000 and overview.clinic_paid == 240000
     assert overview.material_total == 70000
     assert overview.expenses_total == 410000 + 450000 + 70000
-    assert overview.profit == 1057500
+    assert overview.profit == 1120000
 
     c = _client(svc, monkeypatch)
     assert c.get("/audit", follow_redirects=False).status_code == 303
@@ -611,7 +618,7 @@ def test_audit_counts_paid_clinic_expense_once(svc, monkeypatch):
     assert ">Oshxonaga<" in material and ">Ishxonaga<" not in material and "70 000" in material
     costs = c.get("/xarajatlar?oy=2026-11").text
     assert "/klinika?oy=2026-11" in costs and "410 000" in costs
-    assert "1 057 500" in c.get("/foyda?oy=2026-11").text
+    assert "1 120 000" in c.get("/foyda?oy=2026-11").text
 
 
 def test_audit_groups_payees_and_discovers_new_categories(svc, monkeypatch):

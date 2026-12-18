@@ -42,6 +42,7 @@ def fmt(value) -> str:
 
 
 templates.env.filters["pul"] = fmt
+templates.env.filters["foiz"] = lambda v: f"{float(v):.2f}".rstrip("0").rstrip(".")
 
 
 def current_month() -> str:
@@ -260,7 +261,7 @@ def move_payment(patient_id: str = Form(...), at: str = Form(...), amount: str =
 def clinic(request: Request, p: Period = Depends(get_period), _=Depends(auth)):
     o = service().overview(p, staff_salary(p), with_payments=False)
     return templates.TemplateResponse(request, "detail_clinic.html", {
-        "o": o, "pct": finance.CLINIC_PCT, "groups": service().kassa_detail(p), **nav("bosh"), **period_context(p)})
+        "o": o, "pct": o.clinic_pct, "groups": service().kassa_detail(p), **nav("bosh"), **period_context(p)})
 
 
 @app.get("/xarajatlar")
@@ -338,9 +339,10 @@ def audit(request: Request, p: Period = Depends(audit_period), _=Depends(auth)):
     svc = service()
     main, other = svc.audit_detail(p)
     kassa_total = svc.kassa_total(p)
-    share = finance.clinic_share(kassa_total)
+    pct = Decimal(str(svc.percents.clinic_percent()))
+    share = finance.clinic_share(kassa_total, pct)
     return templates.TemplateResponse(request, "audit.html", {
-        "main": main, "sections": [*main.values(), *other], "pct": finance.CLINIC_PCT,
+        "main": main, "sections": [*main.values(), *other], "pct": pct,
         "kassa_total": kassa_total, "share": share, "balance": share - main["clinic"].paid_total,
         **nav("audit"), **period_context(p)})
 
@@ -349,7 +351,7 @@ def audit(request: Request, p: Period = Depends(audit_period), _=Depends(auth)):
 def profit(request: Request, p: Period = Depends(get_period), _=Depends(auth)):
     o = service().overview(p, staff_salary(p))
     return templates.TemplateResponse(request, "profit.html", {
-        "o": o, "budget_pct": finance.EXPENSE_BUDGET_PCT, **nav("bosh"), **period_context(p)})
+        "o": o, **nav("bosh"), **period_context(p)})
 
 
 @app.get("/excel")
@@ -375,10 +377,68 @@ def how(request: Request, _=Depends(auth)):
     return templates.TemplateResponse(request, "how.html", {**nav("qanday")})
 
 
+def _settings_doctors(svc) -> dict[str, str]:
+    """Sozlamalarda ko'rinadigan shifokorlar: ish bajarganlar + Cliniccards'da «DOCTOR» rolidagilar."""
+    from report import staff_name
+    out = dict(svc.treating_doctors())
+    for s in svc.staff():
+        if str(s.get("role") or "").upper() == "DOCTOR":
+            out.setdefault(str(s.get("doctor_id")), staff_name(s))
+    return dict(sorted(out.items(), key=lambda x: x[1].lower()))
+
+
+def _pct(value: str, what: str) -> float:
+    try:
+        v = float((value or "").replace(",", ".").replace("%", "").strip())
+    except ValueError:
+        raise HTTPException(400, f"{what}: foiz son bo'lishi kerak")
+    if not 0 <= v <= 100:
+        raise HTTPException(400, f"{what}: foiz 0 dan 100 gacha bo'lishi kerak")
+    return v
+
+
+def _sum(value: str) -> int:
+    digits = re.sub(r"[^0-9]", "", value or "")
+    return int(digits) if digits else 0
+
+
 @app.get("/sozlamalar")
-def settings_page(_=Depends(auth)):
-    # Foizlar o'zgarmas (klinika 20%, shifokorlar 25%) — sozlama sahifasi yo'q
-    return RedirectResponse("/", status_code=303)
+def settings_page(request: Request, _=Depends(auth)):
+    svc = service()
+    doctors_pct, _d = svc.percents.load()
+    default = svc.percents.doctor_default()
+    doctors = [{"id": i, "name": n, "pct": doctors_pct.get(i, default)} for i, n in _settings_doctors(svc).items()]
+    workers = sklad_routes.get_db().q("SELECT * FROM workers WHERE active=1 ORDER BY full_name")
+    return templates.TemplateResponse(request, "settings.html", {
+        "clinic_pct": svc.percents.clinic_percent(), "doctors": doctors, "workers": workers, **nav("sozlamalar")})
+
+
+@app.post("/sozlamalar")
+async def settings_save(request: Request, _=Depends(auth)):
+    form = await request.form()
+    svc = service()
+    clinic = _pct(form.get("klinika", ""), "Klinika ulushi")
+    doctors_pct, _d = svc.percents.load()
+    for key, value in form.items():
+        if key.startswith("doc_"):
+            doctors_pct[key[4:]] = _pct(value, "Shifokor foizi")
+    if clinic + max(doctors_pct.values(), default=0) > 100:
+        raise HTTPException(400, "Klinika ulushi va shifokor foizi birga 100% dan oshmasin")
+    svc.percents.save(doctors_pct, svc.percents.doctor_default(), clinic=clinic)
+    db = sklad_routes.get_db()
+    from db import now
+    with db.tx():
+        for key, value in form.items():
+            if key.startswith("w_daily_"):
+                wid = int(key[8:])
+                db.conn.execute("UPDATE workers SET daily_rate=?, extra_rate=? WHERE id=?",
+                                (_sum(value), _sum(form.get(f"w_extra_{wid}", "")), wid))
+        name = str(form.get("new_name", "")).strip()
+        if name:
+            db.conn.execute("INSERT INTO workers(full_name, position, daily_rate, extra_rate, active, created_at) "
+                            "VALUES(?,?,?,?,1,?)", (name, "Hamshira", _sum(form.get("new_daily", "")),
+                                                    _sum(form.get("new_extra", "")), now()))
+    return RedirectResponse("/sozlamalar?xabar=Saqlandi", status_code=303)
 
 
 import sklad_routes  # noqa: E402

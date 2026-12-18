@@ -91,6 +91,15 @@ class Percents:
         data = json.loads(self.path.read_text(encoding="utf-8"))
         return {str(k): float(v) for k, v in (data.get("doctors") or {}).items()}, float(data.get("default") or 0)
 
+    def doctor_default(self) -> float:
+        """Foizi alohida yozilmagan shifokor uchun (standart 25%)."""
+        _, default = self.load()
+        return default if default > 0 else float(finance.DOCTOR_PCT)
+
+    def doctor_percent(self, doctor_id: str) -> float:
+        doctors, _ = self.load()
+        return doctors.get(str(doctor_id), self.doctor_default())
+
     def clinic_percent(self) -> float:
         """Klinika ulushi: kassaga tushgan pulning necha foizi (standart KLINIKA_FOIZ yoki 20)."""
         fallback = float(os.environ.get("KLINIKA_FOIZ") or 20)
@@ -227,8 +236,9 @@ class Service:
         items = self.items(period.end)
         relevant = [it for it in items if any(period.contains(p.get("date")) for p in (it.get("payments") or []))]
         names = self.patient_names(it.get("patient_id") for it in relevant)
-        # O'zgarmas: har bir shifokor — 25%
-        rep = build_report(relevant, period, self.staff(), {}, names, float(finance.DOCTOR_PCT))
+        # Har bir shifokorning foizi «Sozlamalar»dan (yozilmagan bo'lsa 25%)
+        doctors_pct, _ = self.percents.load()
+        rep = build_report(relevant, period, self.staff(), doctors_pct, names, self.percents.doctor_default())
         if with_kassa:
             rep.kassa_total = self.kassa_total(period)
         return rep
@@ -240,6 +250,7 @@ class Service:
         groups = finance.split_spendings(self.spendings(p))
         material = groups["material"]
         return finance.Overview(
+            clinic_pct=Decimal(str(self.percents.clinic_percent())),
             done_total=sum((money(it.get("price_with_discount")) for it in done), money(0)),
             done_count=len(done),
             kassa_total=rep.kassa_total,
