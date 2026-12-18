@@ -42,7 +42,7 @@ cp "$SRC/deploy/bident-mcp.service" "$SRC/deploy/bident-mirror.service" "$SRC/de
 systemctl daemon-reload
 
 if [ ! -f "$DATA/mirror.db" ]; then
-    echo ">>> Cliniccards'dan birinchi marta ma'lumot olinmoqda (bir necha daqiqa — 10-15 daqiqagacha)..."
+    echo ">>> Cliniccards'dan birinchi marta ma'lumot olinmoqda (2-5 daqiqa)..."
     systemctl start bident-mirror.service || { journalctl -u bident-mirror -n 20 --no-pager; echo "!!! Ma'lumot olinmadi"; exit 1; }
 fi
 systemctl enable --now bident-mirror.timer >/dev/null

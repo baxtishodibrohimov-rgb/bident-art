@@ -12,6 +12,8 @@ UMask=0027
 WorkingDirectory=/opt/cliniccards_hisobot
 EnvironmentFile=/opt/cliniccards_hisobot/.env
 Environment=MCP_BAZA=/var/lib/bident_mcp/mirror.db
+# Qabullar, ishlar va to'lovlar shu sanadan boshlab olinadi (bemorlar ro'yxati va balansi — to'liq)
+Environment=MCP_BOSHLANISH=2026-01-01
 ExecStart=/opt/cliniccards_hisobot/.venv/bin/python -m mcp_server.mirror --avto
 TimeoutStartSec=2h
 Nice=10
