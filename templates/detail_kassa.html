@@ -3,17 +3,28 @@
 {% block content %}
 <div class="titlerow"><h1>Kassaga tushgan pul</h1>{% set action = "/kassa" %}{% include "_period.html" %}</div>
 {% set docs = [] %}{% for g in groups %}{% for r in g.rows %}{% if r.doctor_id and r.doctor_id != "0" and (r.doctor_id, r.doctor) not in docs %}{% set _ = docs.append((r.doctor_id, r.doctor)) %}{% endif %}{% endfor %}{% endfor %}
+{% set whos = {} %}{% for g in groups %}{% for r in g.rows %}{% set w = r.who or '—' %}{% set _ = whos.update({w: [whos.get(w, [0, 0])[0] + 1, whos.get(w, [0, 0])[1] + r.amount]}) %}{% endfor %}{% endfor %}
 {% if groups %}
 <form class="controls" id="kFilter" onsubmit="return false">
   <input class="btn" id="kq" placeholder="Bemor ism-familiyasi" aria-label="Bemor bo'yicha qidirish" style="flex:1;min-width:180px">
   <select class="btn" id="kdoc" aria-label="Shifokor bo'yicha"><option value="">Barcha shifokorlar</option>
     {% for id, name in docs|sort(attribute=1) %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
     <option value="0">Shifokor belgilanmagan</option><option value="-">Ishga bog'lanmagan</option></select>
+  <select class="btn" id="kwho" aria-label="Kim qabul qilgani bo'yicha"><option value="">Kim qabul qildi — hammasi</option>
+    {% for w in whos|sort %}<option value="{{ w }}">{{ w }}</option>{% endfor %}</select>
   <input class="btn num" id="kmin" type="number" min="0" step="1000" placeholder="Summa dan" aria-label="Summa dan" style="width:130px">
   <input class="btn num" id="kmax" type="number" min="0" step="1000" placeholder="Summa gacha" aria-label="Summa gacha" style="width:130px">
   <a class="btn primary" id="kexcel" href="/excel?{{ q }}" data-base="/excel?{{ q }}" title="Shu davr bo'yicha maosh hisobi (Excel)">⬇ Excel</a>
   <button type="button" class="btn" id="kclear" hidden>Tozalash</button><span class="muted" id="kcount" hidden></span>
 </form>
+{% if whos|length > 1 %}
+<div class="whos" role="group" aria-label="Kim qancha qabul qildi">
+  {% for w, v in whos|dictsort(by='value', reverse=true) %}
+  <button type="button" class="whochip" data-who="{{ w }}"><b>{{ w }}</b><span class="num">{{ v[1]|pul }}</span><small class="muted">{{ v[0] }} ta to'lov</small></button>
+  {% endfor %}
+</div>
+<style>.whos{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}.whochip{display:grid;gap:1px;text-align:left;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--fg);cursor:pointer;font:inherit}.whochip.on{border-color:var(--accent-2);box-shadow:0 0 0 2px var(--accent-2)}.whochip span{font-size:17px;font-weight:700}</style>
+{% endif %}
 {% endif %}
 <section class="panel">
 {% for g in groups %}
@@ -22,7 +33,7 @@
     <div class="scroll"><table>
       <thead><tr><th><button type="button" class="sorth" data-sort="date">Sana</button></th><th><button type="button" class="sorth" data-sort="patient">Bemor</button></th>
         <th><button type="button" class="sorth" data-sort="doctor">Shifokor</button></th><th>Kim qabul qildi</th><th class="r"><button type="button" class="sorth" data-sort="amount">Summa</button></th></tr></thead>
-      <tbody>{% for r in g.rows %}<tr data-date="{{ r.date }}" data-patient="{{ r.patient|lower }}" data-doc="{{ r.doctor_id or '-' }}" data-doctor="{{ r.doctor|lower }}" data-amount="{{ r.amount }}">
+      <tbody>{% for r in g.rows %}<tr data-date="{{ r.date }}" data-patient="{{ r.patient|lower }}" data-doc="{{ r.doctor_id or '-' }}" data-doctor="{{ r.doctor|lower }}" data-who="{{ r.who or '—' }}" data-amount="{{ r.amount }}">
         <td class="num">{{ r.date }}</td><td>{{ r.patient }}</td>
         <td>{% if r.doctor_id %}<button type="button" class="rowlink" data-move data-pid="{{ r.patient_id }}" data-at="{{ r.at }}" data-amt="{{ r.amt }}" data-payid="{{ r.pay_id }}" data-cur="{{ r.doctor_id }}" data-moved="{{ 1 if r.moved else '' }}" data-info="{{ r.date }} · {{ r.patient }} · {{ r.amount|pul }}" title="Shifokorni o'zgartirish">{% if r.doctor_id == "0" %}<span style="color:var(--warn)">belgilanmagan</span>{% else %}{{ r.doctor }}{% endif %} ✎</button>{% if r.moved %} <span class="pill warn" title="Qo'lda boshqa shifokorga o'tkazilgan">o'tkazilgan</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
         <td>{{ r.who }}</td><td class="r">{{ r.amount|pul }}</td></tr>{% endfor %}</tbody>
@@ -69,7 +80,7 @@
   const pul = n => Math.round(n).toLocaleString("ru-RU").replace(/\s/g, " ");
   let sort = "date", dir = 1;
   function apply() {
-    const q = $("kq").value.trim().toLowerCase(), doc = $("kdoc").value;
+    const q = $("kq").value.trim().toLowerCase(), doc = $("kdoc").value, who = $("kwho").value;
     const min = $("kmin").value === "" ? -Infinity : Number($("kmin").value), max = $("kmax").value === "" ? Infinity : Number($("kmax").value);
     let shown = 0, all = 0;
     document.querySelectorAll(".kgroup").forEach(g => {
@@ -78,7 +89,7 @@
         return (sort === "amount" ? Number(A) - Number(B) : A.localeCompare(B)) * dir; }).forEach(r => body.appendChild(r));
       let n = 0, s = 0;
       rows.forEach(r => {
-        const ok = (!q || r.dataset.patient.includes(q)) && (!doc || r.dataset.doc === doc)
+        const ok = (!q || r.dataset.patient.includes(q)) && (!doc || r.dataset.doc === doc) && (!who || r.dataset.who === who)
           && Number(r.dataset.amount) >= min && Number(r.dataset.amount) <= max;
         r.hidden = !ok; all++; if (ok) { n++; s += Number(r.dataset.amount); }
       });
@@ -88,13 +99,17 @@
     const xb = $("kexcel"), named = doc && doc !== "-";
     xb.href = xb.dataset.base + (named ? "&shifokor=" + encodeURIComponent(doc) : "");
     xb.textContent = "⬇ Excel" + (named ? " — " + $("kdoc").selectedOptions[0].textContent.trim() : " — barcha shifokorlar");
-    const active = q || doc || $("kmin").value !== "" || $("kmax").value !== "";
+    document.querySelectorAll(".whochip").forEach(c => c.classList.toggle("on", c.dataset.who === who));
+    const active = q || doc || who || $("kmin").value !== "" || $("kmax").value !== "";
     $("kclear").hidden = !active; $("kcount").hidden = !active; $("kcount").textContent = `${shown} / ${all} ta to'lov`;
     document.querySelectorAll("[data-sort]").forEach(b => { b.textContent = b.textContent.replace(/ [▲▼]$/, "") + (b.dataset.sort === sort ? (dir > 0 ? " ▲" : " ▼") : ""); });
   }
   ["kq", "kmin", "kmax"].forEach(id => $(id).addEventListener("input", apply));
   $("kdoc").addEventListener("change", apply);
-  $("kclear").addEventListener("click", () => { $("kq").value = $("kmin").value = $("kmax").value = ""; $("kdoc").value = ""; apply(); });
+  $("kwho").addEventListener("change", apply);
+  document.querySelectorAll(".whochip").forEach(c => c.addEventListener("click", () => {
+    $("kwho").value = $("kwho").value === c.dataset.who ? "" : c.dataset.who; apply(); }));
+  $("kclear").addEventListener("click", () => { $("kq").value = $("kmin").value = $("kmax").value = ""; $("kdoc").value = $("kwho").value = ""; apply(); });
   document.querySelectorAll("[data-sort]").forEach(b => b.addEventListener("click", () => {
     const k = b.dataset.sort; dir = sort === k ? -dir : (k === "amount" ? -1 : 1); sort = k; apply();
   }));

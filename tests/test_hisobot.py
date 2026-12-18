@@ -85,8 +85,10 @@ def fake_api(request: httpx.Request) -> httpx.Response:
     if path == "/payments":
         desk = {"id": "1", "name": "Naqd", "currency": "UZS"}
         card = {"id": "2", "name": "Terminal", "currency": "UZS"}
-        return ok([{"amount": "500000", "patient_id": "900", "date": "2026-11-03 10:00:00", "cash_desk": desk, "cash_desk_id": "1"},
-                   {"amount": "1000000", "patient_id": "901", "date": "2026-11-05 12:00:00", "cash_desk": card, "cash_desk_id": "2"},
+        return ok([{"amount": "500000", "patient_id": "900", "date": "2026-11-03 10:00:00", "cash_desk": desk, "cash_desk_id": "1",
+                    "created_by": "Havoxon"},
+                   {"amount": "1000000", "patient_id": "901", "date": "2026-11-05 12:00:00", "cash_desk": card, "cash_desk_id": "2",
+                    "created_by": "Dilnoza"},
                    {"amount": "50000", "patient_id": "900", "date": "2026-11-01 09:00:00", "cash_desk": desk, "cash_desk_id": "1"},
                    {"amount": "200000", "patient_id": "900", "date": "2026-11-07 09:00:00", "cash_desk": desk, "cash_desk_id": "1"},
                    {"amount": "300000", "patient_id": "901", "date": "2026-11-10 10:00:00", "cash_desk": card, "cash_desk_id": "2"}])
@@ -348,7 +350,10 @@ def test_dashboard_pages(svc, monkeypatch):
     k = c.get("/kassa?oy=2026-11").text
     assert "Terminal" in k and "1 300 000" in k
     assert "Karimova madina" in k and "Aliyev Bobur" in k and "belgilanmagan" in k   # to'lov qaysi shifokor ishi uchun
-    assert 'id="kdoc"' in k
+    assert 'id="kdoc"' in k and 'id="kwho"' in k
+    # kim qabul qilgani bo'yicha: filtr va har biri qancha qabul qilgani
+    assert '<option value="Havoxon">Havoxon</option>' in k and 'data-who="Dilnoza"' in k
+    assert '<b>Dilnoza</b><span class="num">1 000 000</span>' in k and '<b>—</b><span class="num">550 000</span>' in k
     assert "410 000" in c.get("/klinika?oy=2026-11").text
     x = c.get("/xarajatlar?oy=2026-11").text
     for text in ("Klinika ulushi (20%)", "Shifokorlar maoshi", "Hamshiralar maoshi", "Material rasxod", "900 000"):
