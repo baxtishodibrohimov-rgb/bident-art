@@ -117,6 +117,8 @@ def counterparty_payments(operations: list[dict], period: Period, invoices: Iter
         kind = str(operation.get("type") or "").strip().upper()
         if kind not in ("SPENDING", "MONEYBACK") or operation.get("patient") or operation.get("patient_id"):
             continue
+        if not is_counterparty(operation):
+            continue
         supplier = operation.get("supplier")
         supplier_id = (supplier.get("id") if isinstance(supplier, dict) else None) or operation.get("supplier_id")
         member_id, member_name = member_info(operation)
@@ -146,6 +148,17 @@ def _operation_kind(operation: dict) -> str | None:
     if category or subcategory or any(member_info(operation)):
         return spending_kind(operation)
     return None
+
+
+NOT_COUNTERPARTY = ("doctors", "assistants", "clinic", "salary")
+
+
+def is_counterparty(operation: dict) -> bool:
+    """Kontragentga to'lovmi: shifokor/assistent oyligi, xodimga berilgan pul va «Ishxona» emas."""
+    category = spending_name(operation.get("spendings_category")).casefold()
+    if category == "ishxona":
+        return False
+    return _operation_kind(operation) not in NOT_COUNTERPARTY
 
 
 def _matches_category(operation: dict, invoice: dict) -> bool:

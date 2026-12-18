@@ -313,7 +313,7 @@ def test_new_user_asked_for_name(mirror_db):
     import tgusers
     db, tg, bot = _bot()
     db.run("INSERT INTO workers(full_name, position, created_at) VALUES('Nodira Aliyeva', 'Assistent', '2026-12-01')")
-    db.run("INSERT INTO people(name, is_admin, chat_id, token) VALUES('Boss', 1, 1, 'tk')")
+    db.run("INSERT INTO people(name, is_super, chat_id, token) VALUES('Boss', 1, 1, 'tk')")
     bot.handle(_m(300, "salom", first_name="N", username="nodi"))
     text, buttons = tg.last(300)[1], tg.last(300)[2]
     assert "Siz kimsiz" in text and "nm:w:1" in buttons and "nm:s:87756" in buttons
@@ -420,3 +420,8 @@ def test_settings_tg_accounts(mirror_db, monkeypatch, svc):
     assert db.one("SELECT chat_id FROM people WHERE name='Aziza'")["chat_id"] is None
     i = tgusers.identity(db, 77)
     assert i["ism"] == "Sevinch Murodova" and i["person"] == "Sevinch" and i["staff_id"] == "90001"
+    # bot so'rov vaqtlari
+    c.post("/sozlamalar", data={**form, "davomat_vaqti": "12:30", "sklad_vaqti": "18:45"})
+    assert db.meta("davomat_vaqti") == "12:30" and db.meta("sklad_vaqti") == "18:45"
+    assert c.post("/sozlamalar", data={**form, "davomat_vaqti": "25:00"}).status_code == 400
+    assert db.meta("davomat_vaqti") == "12:30"

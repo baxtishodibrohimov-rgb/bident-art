@@ -1,14 +1,15 @@
-"""Telegram bot: sklad hisoboti va sotuvchilarga buyurtma.
+"""Telegram bot — soddalashtirilgan tartib.
 
-Ish tartibi:
-1. Har kuni SKLAD_SOROV_VAQTI da (standart 18:00) bot «olib ketuvchi» xodimlardan so'raydi:
-   «Bugun skladdan narsa oldingizmi?» — [Ha] [Yo'q].
-2. «Ha» bo'lsa: olgan mahsulotlarini bitta xabarda yozadi («Mikroimplant 2 ta» ...) → «Rahmat, sog' bo'ling!».
-3. Adminga: «Sevinch skladdan oldi: ...» — [Tekshiruvchiga yuborish].
-4. Tekshiruvchiga: «Tekshiring: ...» — [Tekshirdim ✓] → adminga xabar.
-   Bot qoldiqni o'zi kamaytirmaydi: Cliniccards'da spisat qilinmagani dasturda ogohlantirish bo'lib chiqadi.
-5. Kam qolgan mahsulot uchun adminlarga taklif: «... buyurtma beraymi?» — [Yuborish] [Bekor].
-   «Yuborish» → sotuvchiga buyurtma xabari — [Qabul qildim].
+1. Har kuni DAVOMAT vaqtida (standart 12:00) «Davomat» xodimlariga: «Bugun klinika ishladimi?» — [Ishladi] [Ishlamadi].
+   «Ishlamadi» — shu bilan tugaydi. «Ishladi» — har xodim uchun: ✅ Keldi · ❌ Kelmadi · ➕ Qo'shimcha ishladi.
+   ✅ — bir kunlik to'liq smena; ➕ — smena + qo'shimcha summa. Natija super adminga [✏️ Tahrirlash] bilan.
+2. Har kuni SKLAD vaqtida (standart 19:00), klinika ishlagan bo'lsa, «Oladi» xodimlariga ismi bilan:
+   «Bugun skladdan nima oldingiz? Ro'yxatni raqamlab yozing: 1. Mikroimplant 2 ta ...» — [Hech narsa olmadim].
+   Ro'yxat super adminga boradi va Claude (bot_xabarlari, sklad_holati) ko'radi.
+3. Skladda mahsulot chegarasidan kam qolsa — super adminga «Kam qoldi, olish kerak».
+4. Datchik signallari — super adminga.
+Hozircha barcha «admin» xabarlari super adminga boradi (alohida «Admin» vazifasi o'chirilgan).
+Vaqtlar dasturdagi ⚙ Sozlamalar → Telegram bo'limida o'zgartiriladi.
 
 Telegram boti odamga birinchi bo'lib yoza olmaydi: har bir xodim va sotuvchi dasturdagi
 maxsus havolani bir marta ochib «Start» bosadi (`/start <token>`).
@@ -102,7 +103,8 @@ class Bot:
         return self.db.one("SELECT * FROM people WHERE chat_id=?", (chat_id,))
 
     def admins(self):
-        return self.db.q("SELECT * FROM people WHERE is_admin=1 AND chat_id IS NOT NULL")
+        """Hozircha barcha admin xabarlari super adminga boradi."""
+        return self.db.q("SELECT * FROM people WHERE is_super=1 AND chat_id IS NOT NULL")
 
     def checkers(self):
         return self.db.q("SELECT * FROM people WHERE is_checker=1 AND chat_id IS NOT NULL")
@@ -121,20 +123,26 @@ class Bot:
 
     # ------------------------------------------------------------------ kunlik so'rov
     def ask_takers(self, force: bool = False) -> int:
+        """«Oladi» xodimlariga ismi bilan: bugun skladdan nima oldingiz? (klinika ishlamagan kuni so'ralmaydi)."""
         day = today()
+        cd = self.db.one("SELECT worked FROM clinic_days WHERE day=?", (day,))
+        if cd and not cd["worked"] and not force:
+            return 0
+        absent = staff.day_marks(self.db, day) if cd else {}
         sent = 0
         for p in self.db.q("SELECT * FROM people WHERE is_taker=1 AND chat_id IS NOT NULL"):
             if not force and self.db.one("SELECT 1 FROM reports WHERE person_id=? AND day=?", (p["id"], day)):
                 continue
+            if p["worker_id"] and absent.get(p["worker_id"]) == "yoq":
+                continue                                   # bugun ishga kelmagan
             rid = self.db.run("INSERT INTO reports(person_id, day, status, created_at) VALUES(?,?,?,?)",
-                              (p["id"], day, "soraldi", now()))
-            self.send(p["chat_id"], f"Assalomu alaykum, azizlar!\nBugun ({datetime.fromisoformat(day):%d.%m.%Y}) "
-                                    "skladdan biror narsa oldingizmi?",
-                      kb([("Ha, oldim", f"r:yes:{rid}"), ("Yo'q", f"r:no:{rid}")]))
+                              (p["id"], day, "kiritilmoqda", now()))
+            self.db.set_state(p["chat_id"], {"step": "list", "report": rid})
+            self.send(p["chat_id"], f"{p['name']}, bugun ({datetime.fromisoformat(day):%d.%m.%Y}) skladdan nima oldingiz?\n"
+                                    + self.ASK_LIST, kb([("Hech narsa olmadim", f"r:no:{rid}")]))
             sent += 1
         return sent
 
-    # ------------------------------------------------------------------ davomat
     def supers(self):
         return self.db.q("SELECT * FROM people WHERE is_super=1 AND chat_id IS NOT NULL")
 
@@ -146,16 +154,18 @@ class Bot:
         return n
 
     # ------------------------------------------------------------------ davomat
-    ATT_BTN = (("keldi", "✅"), ("yoq", "❌"), ("qoshimcha", "➕"), ("kam", "➖"))
+    ATT_BTN = (("keldi", "✅ Keldi"), ("yoq", "❌ Kelmadi"), ("qoshimcha", "➕ Qo'shimcha"))
 
     def ask_attendance(self, force: bool = False) -> int:
         day = today()
         if not force and self.db.one("SELECT 1 FROM clinic_days WHERE day=?", (day,)):
             return 0
         sent = 0
+        d = datetime.fromisoformat(day)
         for p in self.db.q("SELECT * FROM people WHERE is_attendance=1 AND chat_id IS NOT NULL"):
-            if self.open_attendance(p["chat_id"], day, edit=False):
-                sent += 1
+            self.send(p["chat_id"], f"Bugun {d:%d.%m.%Y} ({staff.WEEKDAYS[d.weekday()]}) klinika ishladimi?",
+                      kb([("✅ Ishladi", f"att:w:{day}:1"), ("❌ Ishlamadi", f"att:w:{day}:0")]))
+            sent += 1
         return sent
 
     def open_attendance(self, chat_id, day, edit: bool) -> bool:
@@ -167,10 +177,10 @@ class Bot:
         self.db.set_state(chat_id, {"step": "att", "day": day, "marks": {str(k): v for k, v in marks.items()},
                                     "edit": edit})
         d = datetime.fromisoformat(day)
-        head = "✏️ Davomatni tahrirlash" if edit else "Davomat: bugun kim keldi?"
+        head = "✏️ Davomatni tahrirlash" if edit else "Qaysi xodim ishga keldi?"
         self.send(chat_id, f"{head} — {d:%d.%m.%Y} ({staff.WEEKDAYS[d.weekday()]})\n"
-                           "Har xodim uchun bosing: ✅ keldi · ❌ kelmadi · ➕ ko'proq ishladi · ➖ kamroq ishladi. "
-                           "Keyin «💾 Saqlash».", self._att_kb(day, marks))
+                           "Har xodim uchun bosing: ✅ Keldi (bir kunlik smena) · ❌ Kelmadi · ➕ Qo'shimcha ishladi "
+                           "(smena + qo'shimcha summa). Keyin «💾 Saqlash».", self._att_kb(day, marks))
         return True
 
     def _att_kb(self, day, marks: dict):
@@ -180,7 +190,7 @@ class Bot:
             wid = int(wid)
             rows.append([(f"{names.get(wid, f'#{wid}')}: {staff.STATE_UZ[state]}", "att:n")])
             rows.append([(("• " if state == k else "") + icon, f"att:s:{day}:{wid}:{k}") for k, icon in self.ATT_BTN])
-        rows.append([("💾 Saqlash", f"att:save:{day}"), ("🏖 Klinika ishlamadi", f"att:off:{day}")])
+        rows.append([("💾 Saqlash", f"att:save:{day}")])
         return kb(*rows)
 
     def _att_summary(self, day) -> str:
@@ -209,12 +219,27 @@ class Bot:
             if not is_super:
                 self.send(chat_id, "Davomatni faqat super admin tahrirlaydi.")
                 return
-            self.open_attendance(chat_id, parts[1], edit=True)
+            d = datetime.fromisoformat(parts[1])
+            self.send(chat_id, f"✏️ {d:%d.%m.%Y} — klinika ishladimi?",
+                      kb([("✅ Ishladi", f"att:w:{parts[1]}:1"), ("❌ Ishlamadi", f"att:w:{parts[1]}:0")]))
             return
-        if action in ("w", "t", "ok"):                     # eski formatdagi xabar
+        if action == "w":                                  # «Bugun klinika ishladimi?»
+            day = parts[1]
+            done = self.db.one("SELECT c.*, pe.name FROM clinic_days c LEFT JOIN people pe ON pe.id=c.reported_by "
+                               "WHERE c.day=?", (day,))
+            if done and not is_super and done["reported_by"] != p["id"]:
+                self.send(chat_id, f"Bugungi davomatni {done['name'] or 'boshqa xodim'} allaqachon yubordi. "
+                                   "Xato bo'lsa, super admin tahrirlaydi.")
+                return
+            if parts[2] == "1":
+                self.open_attendance(chat_id, day, edit=bool(done))
+                return
+            old = self._att_summary(day) if done else ""
+            staff.save_day(self.db, day, False, [], [], p["id"])
+            self._att_finish(chat_id, p, day, old, bool(done))
+            return
+        if action in ("t", "ok"):                          # eski formatdagi xabar
             self.send(chat_id, "Bu eski davomat xabari. Yangisi bilan belgilang.")
-            if p["is_attendance"] or is_super:
-                self.open_attendance(chat_id, today(), edit=is_super and not p["is_attendance"])
             return
         day = parts[1]
         if st.get("step") != "att" or st.get("day") != day:
@@ -228,7 +253,7 @@ class Bot:
                                "Xato bo'lsa, super admin tahrirlaydi.")
             return
         if action == "s":
-            st["marks"][parts[2]] = parts[3] if parts[3] in staff.STATE_UZ else "keldi"
+            st["marks"][parts[2]] = parts[3] if parts[3] in ("keldi", "yoq", "qoshimcha") else "keldi"
             self.db.set_state(chat_id, st)
             try:
                 self.api.call("editMessageReplyMarkup", chat_id=chat_id, message_id=self._msg_id,
@@ -243,19 +268,18 @@ class Bot:
             staff.save_marks(self.db, day, {int(k): v for k, v in st["marks"].items()}, p["id"])
         else:
             return
+        self._att_finish(chat_id, p, day, old, bool(st.get("edit")) or bool(done))
+
+    def _att_finish(self, chat_id, p, day, old: str, edited: bool):
+        """Saqlangandan keyin: yuborganga rahmat, super adminga natija + [✏️ Tahrirlash]."""
         self.db.set_state(chat_id, None)
         text = self._att_summary(day)
         self.send(chat_id, "Rahmat! Yozib qo'ydim ✅\n" + text)
-        edited = bool(st.get("edit")) or bool(done)
         note = f"✏️ {p['name']} davomatni tahrirladi.\nOldin: {old}\nEndi: {text}" if edited and old else f"{text}\nYubordi: {p['name']}"
         sent_to = {chat_id}
         for a in self.supers():
             if a["chat_id"] not in sent_to:
                 self.send(a["chat_id"], note, kb([("✏️ Tahrirlash", f"att:e:{day}")]))
-                sent_to.add(a["chat_id"])
-        for a in self.admins():
-            if a["chat_id"] not in sent_to:
-                self.send(a["chat_id"], note)
                 sent_to.add(a["chat_id"])
         if p["is_super"]:   # super admin o'zi yuborgan bo'lsa ham, keyin tahrirlash tugmasi qolsin
             self.send(chat_id, "Kerak bo'lsa yana tahrirlang:", kb([("✏️ Tahrirlash", f"att:e:{day}")]))
@@ -424,8 +448,8 @@ class Bot:
                           (p["id"], today(), "kiritilmoqda", now()))
         self.ask_list(chat_id, rid)
 
-    ASK_LIST = ("Olgan mahsulotlaringiz nomi va sonini yozing, har birini yangi qatordan. Masalan:\n"
-                "Mikroimplant 2 ta\nBreket 4 ta\nKompozit A2 1 ta")
+    ASK_LIST = ("Ro'yxatni raqamlab, har birini yangi qatordan yozing. Masalan:\n"
+                "1. Mikroimplant 2 ta\n2. ICC 4 ta\n3. Kompozit A2 1 ta")
 
     def ask_list(self, chat_id, rid):
         self.db.set_state(chat_id, {"step": "list", "report": rid})
@@ -439,14 +463,14 @@ class Bot:
         try:
             if kind == "r" and p:                       # xodim: Ha / Yo'q
                 self.on_report_answer(chat_id, p, parts[1], int(parts[2]))
-            elif kind == "fwd" and p and p["is_admin"]:    # admin: tekshiruvchiga yuborish
+            elif kind == "fwd" and p and p["is_super"]:    # admin: tekshiruvchiga yuborish
                 self.forward_to_checkers(chat_id, p, int(parts[1]))
             elif kind == "chk" and p and p["is_checker"]:  # tekshiruvchi: tekshirdim
                 self.on_check(chat_id, p, parts[1], int(parts[2]))
-            elif kind == "cc" and p and p["is_admin"]:     # admin: Cliniccards'dan chiqarildi
+            elif kind == "cc" and p and p["is_super"]:     # admin: Cliniccards'dan chiqarildi
                 self.db.run("UPDATE reports SET status='cc_chiqarildi', cc_done_at=? WHERE id=?", (now(), int(parts[1])))
                 self.send(chat_id, "Belgilandi: Cliniccards'dan chiqarildi.")
-            elif kind == "ord" and p and p["is_admin"]:    # admin: buyurtma
+            elif kind == "ord" and p and p["is_super"]:    # admin: buyurtma
                 self.on_order_decision(chat_id, parts[1], int(parts[2]))
             elif kind == "sup":                           # sotuvchi: qabul qildim
                 self.on_supplier_ack(chat_id, int(parts[1]))
@@ -475,11 +499,13 @@ class Bot:
 
     def on_report_answer(self, chat_id, p, answer, rid):
         rep = self.db.one("SELECT * FROM reports WHERE id=? AND person_id=?", (rid, p["id"]))
-        if not rep or rep["status"] not in ("soraldi",):
+        if not rep or rep["status"] not in ("soraldi", "kiritilmoqda"):
             self.send(chat_id, "Bu so'rovga javob allaqachon berilgan.")
             return
         if answer == "no":
             self.db.run("UPDATE reports SET status='olinmadi' WHERE id=?", (rid,))
+            if self.db.state(chat_id).get("report") == rid:
+                self.db.set_state(chat_id, None)
             self.send(chat_id, "Rahmat, yozib qo'ydim: bugun skladdan hech narsa olinmadi.")
         else:
             self.db.run("UPDATE reports SET status='kiritilmoqda' WHERE id=?", (rid,))
@@ -540,8 +566,8 @@ class Bot:
         day = datetime.fromisoformat(rep["day"])
         msg = f"📦 {rep['name']} {day:%d.%m.%Y} kuni skladdan oldi:\n{self.report_lines(rid)}"
         if not self.admins():
-            self.last_error = "Admin botga ulanmagan — sklad hisoboti hech kimga bormadi"
-        self.to_admins(msg, kb([("Tekshiruvchiga yuborish", f"fwd:{rid}")]))
+            self.last_error = "Super admin botga ulanmagan — sklad hisoboti hech kimga bormadi"
+        self.to_admins(msg)
 
     def forward_to_checkers(self, chat_id, admin, rid):
         rep = self.db.one("SELECT r.*, pe.name FROM reports r JOIN people pe ON pe.id=r.person_id WHERE r.id=?", (rid,))
@@ -575,8 +601,8 @@ class Bot:
     def on_photo(self, chat_id, msg):
         """Bosh admin yuborgan rasm «bulutcha»ga tushadi; saytda mahsulotga biriktiriladi."""
         p = self.person(chat_id)
-        if not p or not p["is_owner"]:
-            self.send(chat_id, "Rasm qabul qilinmadi: rasmni faqat bosh admin yubora oladi.")
+        if not p or not (p["is_owner"] or p["is_super"]):
+            self.send(chat_id, "Rasm qabul qilinmadi: rasmni faqat super admin yubora oladi.")
             return
         if msg.get("photo"):
             file_id, mime = msg["photo"][-1]["file_id"], "image/jpeg"   # eng katta o'lcham
@@ -612,16 +638,13 @@ class Bot:
             oid = self.db.run("INSERT INTO orders(product_id, supplier_id, qty, price, status, created_at) VALUES(?,?,?,?,?,?)",
                               (p["id"], sup["id"] if sup else None, qty, p["last_price"], "taklif", now()))
             total = qty * p["last_price"]
-            text = (f"Skladda kam qoldi: {p['name']} — {fq(p['qty'])} {p['unit']} (chegara {fq(p['min_qty'])}).\n"
+            text = (f"📉 Kam qoldi, olish kerak: {p['name']}\nSkladda: {fq(p['qty'])} {p['unit']} (chegara {fq(p['min_qty'])}).\n"
                     f"Taklif: {fq(qty)} {p['unit']}" + (f" × {pul(p['last_price'])} = ~{pul(total)} so'm" if p["last_price"] else "")
-                    + f"\nSotuvchi: {sup['name'] if sup else 'belgilanmagan'}")
+                    + (f"\nSotuvchi: {sup['name']}" if sup else ""))
             if sup and sup["chat_id"]:
-                self.to_admins(text + "\n\nSotuvchiga buyurtma yuborilsinmi?",
-                               kb([("Yuborish", f"ord:send:{oid}"), ("Bekor", f"ord:cancel:{oid}")]))
+                self.to_admins(text, kb([("Sotuvchiga yuborish", f"ord:send:{oid}"), ("Kerak emas", f"ord:cancel:{oid}")]))
             else:
-                why = "sotuvchi belgilanmagan" if not sup else "sotuvchi botga ulanmagan"
-                self.to_admins(text + f"\n\nBuyurtmani bot yubora olmaydi: {why}. Dasturdagi «Sotuvchilar» bo'limida sozlang.",
-                               kb([("Bekor qilish", f"ord:cancel:{oid}")]))
+                self.to_admins(text, kb([("Kerak emas", f"ord:cancel:{oid}")]))
             n += 1
         return n
 
@@ -680,9 +703,10 @@ class Bot:
 
     def schedule_forever(self, stop: threading.Event, at: str, attendance_at: str = "20:00"):
         """Har kuni `at` da sklad so'rovi, `attendance_at` da davomat so'rovi (klinika vaqti, HH:MM)."""
-        jobs = (("last_ask_day", at, self.ask_takers), ("last_att_day", attendance_at, self.ask_attendance))
         while not stop.is_set():
             t = datetime.now(TZ)
+            jobs = (("last_att_day", self.db.meta("davomat_vaqti") or attendance_at, self.ask_attendance),
+                    ("last_ask_day", self.db.meta("sklad_vaqti") or at, self.ask_takers))
             for key, when, fn in jobs:
                 try:
                     if t.strftime("%H:%M") >= when and self.db.meta(key) != t.strftime("%Y-%m-%d"):

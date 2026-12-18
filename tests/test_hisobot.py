@@ -418,7 +418,8 @@ def test_material_groups_invoices_and_shows_signed_balances(svc, monkeypatch):
     assert "Schyotlar jami" in c.get("/xarajatlar?oy=2026-11").text
 
 
-def test_finance_shows_all_cliniccards_invoices_with_date_filter(svc, monkeypatch):
+def test_finance_shows_counterparties_without_salaries_and_office(svc, monkeypatch):
+    """Kontragentlar: shifokor/assistent oyligi, xodimga berilgan pul va «Ishxona» chiqarib tashlanadi."""
     svc.start_date = date(2025, 1, 1)
     monkeypatch.setattr("db.today", lambda: "2026-11-20")
     old = {"id": 70, "date_issued": "2025-11-07", "supplier": {"name": "Yetkazib beruvchi A"},
@@ -428,9 +429,13 @@ def test_finance_shows_all_cliniccards_invoices_with_date_filter(svc, monkeypatc
     salary = {"id": 72, "date_issued": "2026-11-10", "member": {"name": "Xodim A"},
               "spendings_category": {"name": "Oyliklar"}, "amount": "100000", "paid": "100000"}
     unassigned = {"id": 73, "date_issued": "2026-11-12", "amount": "50000", "paid": "0"}
+    office = {"id": 74, "date_issued": "2026-11-12", "supplier": "Klinika", "amount": "90000", "paid": "90000",
+              "spendings_category": {"name": "Ishxona"}, "spendings_subcategory": {"name": "Oshxonaga"}}
+    doctor = {"id": 75, "date_issued": "2026-11-12", "supplier": "Shifokor X", "amount": "70000", "paid": "70000",
+              "spendings_category": {"name": "Oyliklar"}, "spendings_subcategory": {"name": "Shifokor oyligi"}}
 
     def spendings(start, end):
-        rows = [bill for bill in (old, new, salary, unassigned) if start.isoformat() <= bill["date_issued"] <= end.isoformat()]
+        rows = [bill for bill in (old, new, salary, unassigned, office, doctor) if start.isoformat() <= bill["date_issued"] <= end.isoformat()]
         if end.year == 2025:
             rows.append({**old, "id": "70"})
         return rows
@@ -442,13 +447,14 @@ def test_finance_shows_all_cliniccards_invoices_with_date_filter(svc, monkeypatc
     c.post("/login", data={"login": "admin", "parol": "maxfiy"})
     res = c.get("/moliya")
     assert res.status_code == 200 and '<a href="/moliya" aria-current="page">Moliya</a>' in res.text
-    assert len(res.context["rows"]) == 4
-    assert res.context["total"] == 1250000 and res.context["paid"] == 900000
+    assert len(res.context["rows"]) == 3
+    assert res.context["total"] == 1150000 and res.context["paid"] == 800000
     assert res.context["balance"] == -350000
-    assert all(value in res.text for value in ("#70", "#71", "#72", "#73", "Xodim A", "Oluvchi ko&#39;rsatilmagan"))
+    assert all(value in res.text for value in ("#70", "#71", "#73", "Oluvchi ko&#39;rsatilmagan"))
+    assert not any(value in res.text for value in ("#72", "#74", "#75", "Xodim A", "Shifokor X"))
 
     month = c.get("/moliya?oy=2026-11")
-    assert month.status_code == 200 and month.context["total"] == 650000
+    assert month.status_code == 200 and month.context["total"] == 550000
     assert "#70" not in month.text and "Barcha davrlar" in month.text
     assert "Xodim A" not in c.get("/material?oy=2026-11").text
 
@@ -457,7 +463,7 @@ def test_finance_shows_counterparty_payments_without_invoice(svc, monkeypatch):
     svc.start_date = date(2026, 2, 1)
     monkeypatch.setattr("db.today", lambda: "2026-03-10")
     invoice = {"id": "451", "date_issued": "2026-02-20", "supplier": {"name": "Oluvchi A"},
-               "spendings_category": {"name": "Oyliklar"}, "amount": 1243000, "paid": 3000}
+               "spendings_category": {"name": "Material"}, "amount": 1243000, "paid": 3000}
     operations = [
         {"type": "SPENDING", "date_issued": "02.25.2026", "supplier": "oluvchi  A", "amount": 1240000,
          "cash_desk_name": "Naqd", "currency": "UZS"},
@@ -491,7 +497,7 @@ def test_finance_combines_dated_payments_without_changing_invoice_balance(svc, m
     svc.start_date = date(2026, 2, 1)
     monkeypatch.setattr("db.today", lambda: "2026-03-10")
     invoice = {"id": "451", "date_issued": "2026-02-20", "supplier": {"id": 51, "name": "Oluvchi A"},
-               "spendings_category": {"name": "Oyliklar"}, "amount": "1243000", "paid": "3000",
+               "spendings_category": {"name": "Material"}, "amount": "1243000", "paid": "3000",
                "payments": [{"amount": "-3000", "cash_desk_id": 2, "cash_desk_name": "Naqd"}]}
     operations = [
         {"type": "SPENDING", "date_issued": "02.25.2026", "supplier_id": 51, "amount": "1240000",
@@ -516,7 +522,8 @@ def test_finance_combines_dated_payments_without_changing_invoice_balance(svc, m
     assert "Balans <b><span data-balance-figure class=\"material-balance-ok\">0</span>" in page.text
 
 
-def test_finance_keeps_invoice_only_payments_and_separate_equal_amounts(svc, monkeypatch):
+def test_finance_excludes_staff_payments(svc, monkeypatch):
+    """Xodimga (oylik) berilgan schyot va kassadan to'lovlar kontragentlarga kirmaydi; boshqa oluvchi qoladi."""
     svc.start_date = date(2026, 2, 1)
     monkeypatch.setattr("db.today", lambda: "2026-03-10")
     bill = {"id": "9", "date_issued": "2026-02-20", "member": {"id": 9, "name": "Xodim A"},
@@ -526,15 +533,16 @@ def test_finance_keeps_invoice_only_payments_and_separate_equal_amounts(svc, mon
             ]}
     operation = {"type": "SPENDING", "date_issued": "02.21.2026", "spendings_clinicmember_id": 9,
                  "amount": "2000", "spending_id": None}
+    office = {"type": "SPENDING", "date_issued": "02.21.2026", "supplier": "Klinika", "amount": "5000",
+              "spendings_category": "Ishxona", "spendings_subcategory": "Ishxonaga"}
+    lab = {"type": "SPENDING", "date_issued": "02.22.2026", "supplier": "Lab B", "amount": "4000"}
     monkeypatch.setattr(svc.client, "spendings", lambda start, end: [bill])
-    monkeypatch.setattr(svc.client, "cash_flow_operations", lambda start, end: [operation, dict(operation)])
+    monkeypatch.setattr(svc.client, "cash_flow_operations", lambda start, end: [operation, dict(operation), office, lab])
     c = _client(svc, monkeypatch)
     c.post("/login", data={"login": "admin", "parol": "maxfiy"})
     history = c.get("/moliya")
-    assert history.context["paid"] == 7000 and history.context["balance"] == 1000
-    assert len(history.context["statements"]["xodim a"].payments) == 4
-    february = c.get("/moliya?oy=2026-02")
-    assert february.context["paid"] == 5000 and february.context["balance"] == -1000
+    assert set(history.context["statements"]) == {"lab b"}
+    assert history.context["paid"] == 4000 and not history.context["rows"]
 
 
 def test_material_payments_follow_payment_date_and_debt_follows_invoice(svc, monkeypatch):

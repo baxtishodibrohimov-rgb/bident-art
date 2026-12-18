@@ -288,7 +288,10 @@ class Service:
         return details.expenses_by_recipient(finance.split_spendings(self.spendings(period))["material"])
 
     def invoice_detail(self, period: Period) -> list[details.Group]:
-        return details.expenses_by_recipient(self._spendings_history(period))
+        """Kontragentlar: shifokor/assistent oyligi va «Ishxona» chiqarib tashlangan, qolgan hamma xarajat."""
+        rows = [sp for sp in finance.split_spendings(self._spendings_history(period))["material"]
+                if finance.spending_name(sp.get("spendings_category")).casefold() != "ishxona"]
+        return details.expenses_by_recipient(rows)
 
     def _cash_flow(self, p: Period) -> list[dict]:
         return self._cached(f"cash-flow:{p.start}:{p.end}", lambda: [

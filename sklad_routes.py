@@ -306,16 +306,16 @@ def setup(app, templates, auth, service):
         import bot_chats
         tab = chat if chat in bot_chats.CHATS else next(iter(bot_chats.CHATS))
         return page(request, "bot.html", chats=bot_chats.CHATS, tab=tab, section="bot",
-                    ask_time=os.environ.get("SKLAD_SOROV_VAQTI", "19:00"),
-                    att_time=os.environ.get("DAVOMAT_VAQTI", "20:00"))
+                    ask_time=get_db().meta("sklad_vaqti") or os.environ.get("SKLAD_SOROV_VAQTI", "19:00"),
+                    att_time=get_db().meta("davomat_vaqti") or "12:00")
 
     @router.get("/bot/xodimlar")
     def people(request: Request, _=Depends(auth)):
         db = get_db()
         return page(request, "people.html", section="bot", rows=db.q("SELECT * FROM people ORDER BY name"),
                     sups=db.q("SELECT * FROM suppliers ORDER BY chat_id IS NULL, name"),
-                    ask_time=os.environ.get("SKLAD_SOROV_VAQTI", "19:00"),
-                    att_time=os.environ.get("DAVOMAT_VAQTI", "20:00"))
+                    ask_time=get_db().meta("sklad_vaqti") or os.environ.get("SKLAD_SOROV_VAQTI", "19:00"),
+                    att_time=get_db().meta("davomat_vaqti") or "12:00")
 
     @router.post("/bot/xodimlar")
     def person_add(name: str = Form(...), is_taker: str = Form(""), is_checker: str = Form(""), is_admin: str = Form(""),
@@ -419,7 +419,7 @@ def setup(app, templates, auth, service):
         import bot as botmod
         _state["bot"] = botmod.start_background(get_db(), token, os.environ.get("KLINIKA_NOMI", "Biodent"),
                                                 os.environ.get("SKLAD_SOROV_VAQTI", "19:00"),
-                                                os.environ.get("DAVOMAT_VAQTI", "20:00"))
+                                                "12:00")
         import threading
         threading.Thread(target=stock_watch, daemon=True).start()
 

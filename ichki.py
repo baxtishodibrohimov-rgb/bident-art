@@ -5,6 +5,7 @@ quyidagi aniq amallarni chaqira oladi (127.0.0.1 orqali, maxfiy ICHKI_KALIT bila
 
     GET  /ichki/bot-xabarlari   — o'qish
     GET  /ichki/jurnal          — o'qish
+    GET  /ichki/sklad           — o'qish (kunlik sklad hisobotlari, kam qolganlar)
     POST /ichki/tushum-tasdiq   — kunlik tushumni tasdiqlash (faqat tushum_tasdiqlari jadvaliga)
     POST /ichki/qabul-holati    — qabulni «keldi»/«kelmadi» deb belgilash (bu yerda va Cliniccards'da)
 
@@ -299,6 +300,41 @@ def bot_messages(db: DB, dan: str | None, gacha: str | None, xodim: str | None, 
     return {"dan": a.isoformat(), "gacha": b.isoformat(), "rows": rows, "daily": daily,
             "tasdiqlar": {k: {"summa": v["summa"], "tasdiqladi": v["tasdiqladi"], "vaqt": v["vaqt"]}
                           for k, v in confirmed.items()}}
+
+
+STATUS_UZ = {"soraldi": "so'raldi, javob yo'q", "kiritilmoqda": "so'raldi, ro'yxat yozilmagan", "olinmadi": "hech narsa olmadi",
+             "adminda": "yozdi", "tekshiruvda": "yozdi (tekshiruvda)", "tekshirildi": "yozdi (tekshirildi)",
+             "cc_chiqarildi": "yozdi (Cliniccards'dan chiqarildi)"}
+
+
+def sklad_status(db: DB, dan: str | None, gacha: str | None) -> dict:
+    """Xodimlar botga yozgan «skladdan nima oldim» ro'yxatlari + hozir kam qolgan mahsulotlar."""
+    import stock
+    today = datetime.now(TZ).date()
+    try:
+        a = date.fromisoformat(dan) if dan else today - timedelta(days=6)
+        b = date.fromisoformat(gacha) if gacha else (a if dan else today)
+    except ValueError:
+        raise WriteError("Sana YYYY-MM-DD ko'rinishida bo'lsin")
+    if b < a:
+        a, b = b, a
+    reports = []
+    for r in db.q("SELECT r.*, pe.name FROM reports r JOIN people pe ON pe.id=r.person_id "
+                  "WHERE r.day BETWEEN ? AND ? ORDER BY r.day, r.id", (a.isoformat(), b.isoformat())):
+        lines = db.q("SELECT l.raw, l.name, l.qty, l.product_id, p.name AS product, p.unit FROM report_lines l "
+                     "LEFT JOIN products p ON p.id=l.product_id WHERE l.report_id=? ORDER BY l.id", (r["id"],))
+        reports.append({"sana": r["day"], "xodim": r["name"], "holat": STATUS_UZ.get(r["status"], r["status"]),
+                        "qatorlar": [{"yozgani": l["raw"], "nomi": l["name"], "soni": l["qty"],
+                                      "skladdagi_mahsulot": l["product"], "birlik": l["unit"]} for l in lines]})
+    days = {d["day"]: bool(d["worked"]) for d in db.q("SELECT day, worked FROM clinic_days WHERE day BETWEEN ? AND ?",
+                                                       (a.isoformat(), b.isoformat()))}
+    low = [{"nomi": p["name"], "qoldiq": p["qty"], "chegara": p["min_qty"], "birlik": p["unit"],
+            "oxirgi_narx": p["last_price"]}
+           for p in db.q("SELECT * FROM products WHERE active=1 AND min_qty>0 AND qty<=min_qty ORDER BY name")]
+    no_limit = db.one("SELECT COUNT(*) AS n FROM products WHERE active=1 AND min_qty<=0")["n"]
+    unwritten = [{"nomi": u["name"], "spisat_qilinmagan": u["missing"], "kim": u["who"]} for u in stock.unwritten(db)]
+    return {"dan": a.isoformat(), "gacha": b.isoformat(), "klinika_ishladi": days, "hisobotlar": reports,
+            "kam_qolgan": low, "chegarasiz_mahsulotlar_soni": no_limit, "spisat_qilinmagan": unwritten}
 
 
 # --- ichki API himoyasi -----------------------------------------------------------------

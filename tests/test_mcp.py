@@ -182,7 +182,7 @@ def test_tools(built):
     t = tools(server)
     assert set(t) == {"bemor_qidirish", "bemor_kartasi", "qabullar", "bajarilgan_ishlar", "moliya_hisoboti",
                       "narxlar", "klinika_royxatlari", "baza_sxemasi", "sql_sorov", "xarajatlar", "kontragentlar",
-                      "kassa_harakati", "ombor", "shifokor_hisobi", "shifokor_oyligi", "bot_xabarlari",
+                      "kassa_harakati", "ombor", "shifokor_hisobi", "shifokor_oyligi", "bot_xabarlari", "sklad_holati",
                       "yozuvlar_jurnali", "kunlik_tushumni_tasdiqlash", "qabul_holatini_belgilash",
                       "xodimlar", "dastur_sxemasi", "dastur_sorov"}
     r = t["bemor_qidirish"]("karimov anvar")
@@ -444,3 +444,26 @@ def test_app_read_tools(built, monkeypatch):
         t["dastur_sorov"]("DELETE FROM people")
     assert sent == [("GET", "xodimlar", None), ("GET", "sxema", None), ("POST", "sorov", {"sql": "SELECT 1"}),
                     ("POST", "sorov", {"sql": "DELETE FROM people"})]
+
+
+def test_sklad_holati(built, monkeypatch):
+    server, *_ = built
+    t = tools(server)
+    monkeypatch.setenv("ICHKI_KALIT", "i" * 40)
+    sent = []
+
+    def fake_request(method, url, headers=None, timeout=None, **kw):
+        sent.append((method, url.rsplit("/", 1)[-1], kw.get("params")))
+        return httpx.Response(200, json={
+            "dan": "2026-12-10", "gacha": "2026-12-17", "klinika_ishladi": {"2026-12-17": True},
+            "hisobotlar": [{"sana": "2026-12-17", "xodim": "Sevinch", "holat": "yozdi",
+                            "qatorlar": [{"yozgani": "1. Mikroimplant 2 ta", "nomi": "Mikroimplant", "soni": 2,
+                                          "skladdagi_mahsulot": "Mikroimplant 1.8", "birlik": "dona"}]}],
+            "kam_qolgan": [{"nomi": "ICC", "qoldiq": 1, "chegara": 3, "birlik": "dona", "oxirgi_narx": 45000}],
+            "chegarasiz_mahsulotlar_soni": 4, "spisat_qilinmagan": []})
+
+    monkeypatch.setattr(httpx, "request", fake_request)
+    r = t["sklad_holati"](dan="2026-12-10")
+    assert sent == [("GET", "sklad", {"dan": "2026-12-10"})]
+    assert r["davr"] == "10.12.2026 – 17.12.2026" and r["klinika_ishladi"] == {"17.12.2026": "ishladi"}
+    assert r["hisobotlar"][0]["sana"] == "17.12.2026" and r["kam_qolgan"][0]["oxirgi_narx"] == "45 000 so'm"

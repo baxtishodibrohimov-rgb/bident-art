@@ -8,44 +8,43 @@
   {% if '404' in bot.last_error or '401' in bot.last_error %}<br><b>Bot tokeni noto'g'ri.</b> @BotFather → /mybots → bot → API Token dan tokenni oling va serverda <code>cd /root/bident-art && bash deploy/sozla.sh</code> bilan qayta kiriting. Token tuzalmaguncha ulanish havolalari ishlamaydi.{% endif %}</div>
 {% elif not bot %}<div class="warnbox">Telegram bot ulanmagan: serverda <code>bash deploy/sozla.sh</code> bilan <b>TELEGRAM_BOT_TOKEN</b> kiriting.</div>{% endif %}
 <div class="card">
-  <p style="margin:0 0 8px"><b>Vazifalar:</b> <b>Oladi</b> — har kuni bot «skladdan narsa oldingizmi?» deb so'raydi. <b>Tekshiradi</b> — admin yuborgan hisobotni skladda tekshiradi.
-  <b>Admin</b> — xodimlar nima olgani, «spisat qilinmagan» eslatmasi, buyurtma takliflari va davomat natijasi keladi.
-  <b>Davomat</b> — har kuni «bugun kimlar keldi?» deb so'raladi.
-  <b>Super admin</b> — datchik signallari (akt boshqa shifokor nomida, ish/akt summasi kamaydi, to'lov eski sana bilan) va davomatni tahrirlash tugmasi keladi.</p>
+  <p style="margin:0 0 8px"><b>Vazifalar:</b> <b>Oladi</b> — klinika ishlagan kuni bot ismi bilan «bugun skladdan nima oldingiz?» deb so'raydi (ro'yxat raqamlab yoziladi).
+  <b>Davomat</b> — har kuni «bugun klinika ishladimi?», keyin har xodim uchun ✅ Keldi · ❌ Kelmadi · ➕ Qo'shimcha.
+  <b>Super admin</b> — hamma natija shunga keladi: davomat (✏️ Tahrirlash tugmasi bilan), skladdan olinganlar, «Kam qoldi, olish kerak», datchik signallari.
+  <span class="muted">«Admin» va «Tekshiradi» vazifalari hozircha o'chirilgan.</span></p>
   <p class="muted" style="margin:0">Ulash: «📤 Telegram orqali yuborish» ni bosing → Telegram ochiladi → odamni tanlab yuboring (biznes akkauntdan ham bo'ladi).
-  U havolani ochib «Start» bossa, shu yerda <b>✓ Ulangan</b> va uning Telegram nomi chiqadi, adminlarga «✅ Botga ulandi» xabari keladi. Sklad so'rovi: <b>{{ ask_time }}</b>, davomat so'rovi: <b>{{ att_time }}</b> (Toshkent vaqti; SKLAD_SOROV_VAQTI, DAVOMAT_VAQTI).</p>
+  U havolani ochib «Start» bossa, shu yerda <b>✓ Ulangan</b> va uning Telegram nomi chiqadi. Davomat so'rovi: <b>{{ att_time }}</b>, sklad so'rovi: <b>{{ ask_time }}</b>
+  (Toshkent vaqti; <a class="rowlink" href="/sozlamalar#tg">⚙ Sozlamalar</a>da o'zgartiriladi).</p>
 </div>
 <form method="post" action="/bot/xodimlar" class="card toolbar">
   <input type="text" name="name" placeholder="Xodim ismi" required>
   <label><input type="checkbox" name="is_taker" value="1"> Oladi</label>
-  <label><input type="checkbox" name="is_checker" value="1"> Tekshiradi</label>
-  <label><input type="checkbox" name="is_admin" value="1"> Admin</label>
   <label><input type="checkbox" name="is_attendance" value="1"> Davomat</label>
   <label><input type="checkbox" name="is_super" value="1"> Super admin</label>
   <button class="primary" type="submit">Qo'shish</button>
 </form>
 <div class="card">
 <table>
-  <thead><tr><th>Ism</th><th>Oladi</th><th>Tekshiradi</th><th>Admin</th><th>Davomat</th><th>Super admin</th><th>Telegram</th><th></th></tr></thead>
+  <thead><tr><th>Ism</th><th>Oladi</th><th>Davomat</th><th>Super admin</th><th>Telegram</th><th></th></tr></thead>
   <tbody>
   {% for x in rows %}
     <tr>
       <td><input form="fx{{ x.id }}" type="text" name="name" value="{{ x.name }}" required></td>
       <td><input form="fx{{ x.id }}" type="checkbox" name="is_taker" value="1" {{ 'checked' if x.is_taker }} aria-label="Oladi"></td>
-      <td><input form="fx{{ x.id }}" type="checkbox" name="is_checker" value="1" {{ 'checked' if x.is_checker }} aria-label="Tekshiradi"></td>
-      <td><input form="fx{{ x.id }}" type="checkbox" name="is_admin" value="1" {{ 'checked' if x.is_admin }} aria-label="Admin"></td>
+      {% if x.is_checker %}<input form="fx{{ x.id }}" type="hidden" name="is_checker" value="1">{% endif %}
+      {% if x.is_admin %}<input form="fx{{ x.id }}" type="hidden" name="is_admin" value="1">{% endif %}
       <td><input form="fx{{ x.id }}" type="checkbox" name="is_attendance" value="1" {{ 'checked' if x.is_attendance }} aria-label="Davomat"></td>
       <td><input form="fx{{ x.id }}" type="checkbox" name="is_super" value="1" {{ 'checked' if x.is_super }} aria-label="Super admin"></td>
       <td>{{ tgcell(x, 'fx' ~ x.id, 'p') }}</td>
       <td class="n"><form id="fx{{ x.id }}" method="post" action="/bot/xodimlar/{{ x.id }}"></form>
         <button form="fx{{ x.id }}" type="submit">Saqlash</button> <button form="fx{{ x.id }}" type="submit" name="delete" value="1">O'chirish</button></td>
     </tr>
-  {% else %}<tr><td colspan="8" class="muted">Xodim yo'q. Kamida bitta «Oladi», bitta «Tekshiradi» va bitta «Admin» qo'shing.</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="6" class="muted">Xodim yo'q. Kamida bitta «Super admin», «Davomat» va «Oladi» qo'shing.</td></tr>{% endfor %}
   </tbody>
 </table>
 </div>
 <h2 style="margin:22px 0 4px">Sotuvchilar</h2>
-<p class="muted" style="margin:0 0 10px">Kam qolgan mahsulotga admin «Yuborish» bossa, buyurtma xabari shu sotuvchining Telegramiga boradi
+<p class="muted" style="margin:0 0 10px">Kam qolgan mahsulotga super admin «Sotuvchiga yuborish» bossa, buyurtma xabari shu sotuvchining Telegramiga boradi
   (mahsulot qaysi do'kondan kelgan bo'lsa — o'sha do'konning sotuvchisiga). Sotuvchini ham shu yerdan ulang.</p>
 <div class="card">
 <table>

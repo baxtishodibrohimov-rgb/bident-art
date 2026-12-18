@@ -15,7 +15,7 @@
       {% for d in days %}{% set m = marks.get((d.isoformat(), w.worker.id)) %}{% set plus = m is not none and m != -1 and (m == 1 or d.weekday() in rest) %}{% set minus = m == -1 %}
         <td class="c {{ 'rest' if d.weekday() in rest }}"><form method="post" action="/grafik/belgi" class="inline">
           <input type="hidden" name="day" value="{{ d.isoformat() }}"><input type="hidden" name="worker_id" value="{{ w.worker.id }}"><input type="hidden" name="back" value="/grafik?{{ q }}">
-          <input type="hidden" name="state" value="{{ 'keldi' if m is none else ('yoq' if minus else ('kam' if plus else 'qoshimcha')) }}">
+          <input type="hidden" name="state" value="{{ 'keldi' if m is none else ('yoq' if minus or plus else 'qoshimcha') }}">
           <button class="cell {{ 'on' if m is not none }} {{ 'plus' if plus }}" type="submit" aria-label="{{ w.worker.full_name }}, {{ d.isoformat() }}">{{ '' if m is none else ('✓−' if minus else ('✓+' if plus else '✓')) }}</button>
         </form></td>{% endfor %}
       <td class="r">{{ w.worked|length }}</td><td class="r">{{ w.extra_days|length }}</td><td class="r">{{ w.less_days|length or '' }}</td><td class="r"><b>{{ w.total|pul }}</b></td></tr>
@@ -23,5 +23,5 @@
   </tbody>
   <tfoot><tr><td colspan="{{ days|length + 4 }}">Jami maosh</td><td class="r">{{ total|pul }}</td></tr></tfoot>
 </table></div></section>
-<p class="muted" style="margin:0;font-size:13px">Har kuni bot davomat beradigan hamshiradan so'raydi. Katakni bosib o'zgartiring: bo'sh → ✓ → ✓+ (ko'proq ishladi) → ✓− (kamroq ishladi: qo'shimcha summa ayriladi) → bo'sh. Sariq ustun — dam olish kuni (qo'shimcha avtomatik).</p>
+<p class="muted" style="margin:0;font-size:13px">Har kuni bot davomat beradigan hamshiradan so'raydi. Katakni bosib o'zgartiring: bo'sh → ✓ (keldi) → ✓+ (qo'shimcha ishladi) → bo'sh (kelmadi). Eski ✓− belgisi bosilsa — bo'sh bo'ladi. Sariq ustun — dam olish kuni (qo'shimcha avtomatik).</p>
 {% endblock %}

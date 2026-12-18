@@ -127,6 +127,18 @@ def ichki(method: str, path: str, **kw) -> dict:
     return data
 
 
+SALARY_WORDS = ("oylik", "maosh", "зарплат", "заработ", "salary")
+
+
+def is_counterparty(r: dict) -> bool:
+    """Kontragentmi (dasturdagi «Moliya» bo'limi qoidasi): oylik, xodimga berilgan pul va «Ishxona» — yo'q."""
+    cat, sub = norm(r.get("category")), norm(r.get("subcategory"))
+    if cat == "ishxona" or r.get("member_id") or r.get("member"):
+        return False
+    return not any(w in f"{cat} {sub}" or w in f"{r.get('category') or ''} {r.get('subcategory') or ''}".lower()
+                   for w in SALARY_WORDS)
+
+
 def people() -> dict[str, str]:
     """Xodimlar va kuratorlar: {id: ism} (ishdan ketgan, lekin kurator bo'lib qolganlar ham)."""
     out = {r["curator_id"]: r["curator"] for r in q("SELECT DISTINCT curator_id, curator FROM patients WHERE curator_id IS NOT NULL")}
@@ -161,7 +173,7 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         instructions=("Bident art stomatologiya klinikasi ma'lumotlari (Cliniccards'dan ko'chirilgan, faqat o'qish). "
                       "Javoblarni o'zbek tilida bering, summalarni so'mda, minglik bo'shliq bilan (1 250 000 so'm). "
                       "Avval tayyor toollardan foydalaning (bemor_qidirish, bemor_kartasi, qabullar, bajarilgan_ishlar, "
-                      "moliya_hisoboti, xarajatlar, kontragentlar, kassa_harakati, ombor, shifokor_oyligi, bot_xabarlari, xodimlar, "
+                      "moliya_hisoboti, xarajatlar, kontragentlar, kassa_harakati, ombor, shifokor_oyligi, bot_xabarlari, sklad_holati, xodimlar, "
                       "narxlar, klinika_royxatlari); ular yetmasa — baza_sxemasi, keyin sql_sorov (Cliniccards nusxasi) yoki "
                       "dastur_sxemasi, keyin dastur_sorov (hisobot dasturining o'z bazasi: sklad, hamshiralar, bot, maoshlar). "
                       "Shifokor oyligi: to'lov o'sha kuni bemorni QABUL QILGAN shifokor hisobiga, o'sha kuni qabul bo'lmasa — "
@@ -540,8 +552,11 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
                 "malumot_holati": synced()}
 
     @mcp.tool()
-    def kontragentlar(qidiruv: str | None = None, dan: str | None = None, gacha: str | None = None) -> dict:
-        """Kontragentlar (yetkazib beruvchilar, laboratoriyalar, ustalar va xarajat yozilgan xodimlar) va ular bilan hisob-kitob.
+    def kontragentlar(qidiruv: str | None = None, dan: str | None = None, gacha: str | None = None,
+                      hammasi: bool = False) -> dict:
+        """Kontragentlar (yetkazib beruvchilar, laboratoriyalar, ustalar...) va ular bilan hisob-kitob — hisobot dasturining
+        «Moliya» (kontragentlar) bo'limi bilan bir xil: shifokor oyligi, assistent oyligi, xodimga berilgan pul va «Ishxona»
+        toifasi KIRMAYDI. hammasi=true — ular ham (barcha xarajat oluvchilar).
         qidiruv bo'sh — hammasi ro'yxati: schyotlar soni, summasi, to'langani, qarz (to'lanmagan qismi), ombor nakladnoylari summasi, oxirgi sana.
         qidiruv berilsa (nomining bir qismi) — shu kontragentning to'liq tarixi: schyotlar, kassadan to'lovlar (sana, kassa, summa),
         ombor nakladnoylari, jami va qarz.
@@ -552,6 +567,9 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         sp = spend_rows(a, b)
         st = q("SELECT * FROM stock_invoices WHERE date BETWEEN ? AND ? AND supplier<>'' ORDER BY date", (a, b))
         cf = q("SELECT * FROM cash_flow WHERE date BETWEEN ? AND ? AND (supplier<>'' OR member<>'') ORDER BY date", (a, b))
+        if not hammasi:
+            sp = [r for r in sp if is_counterparty(r)]
+            cf = [r for r in cf if is_counterparty(r)]
         if not qidiruv:
             agg: dict = {}
             for r in sp:
@@ -841,6 +859,23 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
                               "summa": som(r["summa"]) if r.get("summa") else None,
                               "matn": r["matn"], "javob": r.get("javob")} for r in rows[:MAX_ROWS]],
                 "kesildi": len(rows) > MAX_ROWS}
+
+    @mcp.tool()
+    def sklad_holati(dan: str | None = None, gacha: str | None = None) -> dict:
+        """Hisobot dasturining skladi (faqat o'qish): xodimlar har kuni botga yozgan «skladdan nima oldim» ro'yxatlari
+        (kim, qaysi kun, yozgan matni, soni, skladdagi qaysi mahsulotga moslangani), o'sha kunlarda klinika ishlaganmi,
+        HOZIR chegarasidan kam qolgan mahsulotlar (qoldiq, chegara, oxirgi narx), Cliniccards'da spisat qilinmaganlar.
+        dan/gacha — YYYY-MM-DD (standart: oxirgi 7 kun).
+        Qachon: "bugun skladdan nima olindi", "nima kam qoldi, nimani olish kerak", "sotuvchiga nima buyurtma beray"."""
+        params = {k: v for k, v in {"dan": dan, "gacha": gacha}.items() if v}
+        d = ichki("GET", "/ichki/sklad", params=params)
+        for r in d.get("hisobotlar", []):
+            r["sana"] = dmy(r["sana"])
+        d["klinika_ishladi"] = {dmy(k): ("ishladi" if v else "ishlamadi") for k, v in d.get("klinika_ishladi", {}).items()}
+        for p in d.get("kam_qolgan", []):
+            p["oxirgi_narx"] = som(p["oxirgi_narx"]) if p.get("oxirgi_narx") else None
+        d["davr"] = f"{dmy(d.pop('dan', None))} – {dmy(d.pop('gacha', None))}"
+        return d
 
     @mcp.tool()
     def xodimlar() -> dict:

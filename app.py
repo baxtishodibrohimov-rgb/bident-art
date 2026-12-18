@@ -505,7 +505,7 @@ def settings_page(request: Request, _=Depends(auth)):
     doctors = [{"id": i, "name": n, "pct": doctors_pct.get(i, default)} for i, n in _settings_doctors(svc).items()]
     db = sklad_routes.get_db()
     workers = db.q("SELECT * FROM workers WHERE active=1 ORDER BY full_name")
-    people = db.q("SELECT * FROM people WHERE is_taker+is_checker+is_admin+is_attendance > 0 OR chat_id IS NOT NULL "
+    people = db.q("SELECT * FROM people WHERE is_taker+is_checker+is_admin+is_attendance+is_super > 0 OR chat_id IS NOT NULL "
                   "ORDER BY chat_id IS NOT NULL, name")
     sups = db.q("SELECT * FROM suppliers ORDER BY chat_id IS NOT NULL, name")
     return templates.TemplateResponse(request, "settings.html", {
@@ -516,7 +516,9 @@ def settings_page(request: Request, _=Depends(auth)):
         "jurnal": db.q("SELECT * FROM yozuv_jurnali ORDER BY id DESC LIMIT 30"),
         "cc_staff": ichki.staff_list(),
         "tg_accounts": _tg_accounts(db), "tg_conflicts": tgusers.conflicts(db),
-        "bot_people": db.q("SELECT id, name FROM people ORDER BY name"), **nav("sozlamalar")})
+        "bot_people": db.q("SELECT id, name FROM people ORDER BY name"),
+        "att_time": db.meta("davomat_vaqti") or "12:00",
+        "ask_time": db.meta("sklad_vaqti") or os.environ.get("SKLAD_SOROV_VAQTI", "19:00"), **nav("sozlamalar")})
 
 
 def _tg_accounts(db) -> list[dict]:
@@ -556,6 +558,15 @@ def internal_bot_messages(request: Request, dan: str | None = None, gacha: str |
 def internal_journal(request: Request, limit: int = 50):
     ichki.check_internal(request)
     return {"rows": sklad_routes.get_db().q("SELECT * FROM yozuv_jurnali ORDER BY id DESC LIMIT ?", (min(limit, 500),))}
+
+
+@app.get("/ichki/sklad")
+def internal_sklad(request: Request, dan: str | None = None, gacha: str | None = None):
+    ichki.check_internal(request)
+    try:
+        return ichki.sklad_status(sklad_routes.get_db(), dan, gacha)
+    except ichki.WriteError as e:
+        return {"xato": str(e)}
 
 
 @app.get("/ichki/xodimlar")
@@ -682,6 +693,15 @@ async def settings_save(request: Request, _=Depends(auth)):
     svc.percents.save_investor(str(form.get("investor_name", "")), inv_pct)
     db = sklad_routes.get_db()
     from db import now
+    times = {}
+    for key in ("davomat_vaqti", "sklad_vaqti"):
+        v = str(form.get(key, "")).strip()[:5]
+        if v:
+            if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v):
+                raise HTTPException(400, "Vaqt HH:MM ko'rinishida bo'lsin (masalan 12:00)")
+            times[key] = v
+    for key, v in times.items():
+        db.set_meta(key, v)
     with db.tx():
         for key, value in form.items():
             if key.startswith("w_daily_"):
@@ -694,7 +714,7 @@ async def settings_save(request: Request, _=Depends(auth)):
             if db.conn.execute("SELECT 1 FROM people WHERE is_owner=1").fetchone():
                 db.conn.execute("UPDATE people SET name=?, is_admin=1 WHERE is_owner=1", (owner_name,))
             else:
-                db.conn.execute("INSERT INTO people(name, is_admin, is_owner, token) VALUES(?,1,1,?)",
+                db.conn.execute("INSERT INTO people(name, is_admin, is_super, is_owner, token) VALUES(?,1,1,1,?)",
                                 (owner_name, new_token()))
         for key, value in form.items():
             if key.startswith("tgname_") and key[7:].lstrip("-").isdigit():

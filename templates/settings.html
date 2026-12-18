@@ -69,12 +69,18 @@
       Rollarni o'zgartirish: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a>.
       Har bir akkauntning ismi va bog'lanishi — pastdagi «Telegram akkauntlar» jadvalida.</p>
     {% if bot and bot.last_error %}<div class="warnbox">Bot xatosi: {{ bot.last_error }}</div>{% endif %}
+    <div class="row" style="gap:18px;flex-wrap:wrap;margin:8px 0 12px">
+      <label>Davomat so'rovi («klinika ishladimi?»): <input type="time" name="davomat_vaqti" value="{{ att_time }}" required></label>
+      <label>Sklad so'rovi («skladdan nima oldingiz?»): <input type="time" name="sklad_vaqti" value="{{ ask_time }}" required></label>
+    </div>
+    <p class="muted" style="margin-top:-6px">Har kuni shu vaqtda (Toshkent vaqti) bot so'raydi. Sklad so'rovi klinika ishlagan kuni va ishga kelgan xodimga boradi.
+      Barcha natijalar va «Kam qoldi» xabarlari super adminga keladi.</p>
     <table>
       <thead><tr><th>Kim</th><th>Vazifasi</th><th>Telegram</th></tr></thead>
       <tbody>
       {% for x in people %}
         <tr><td>{{ x.name }}</td>
-          <td class="muted" style="font-size:13px">{{ [('oladi', x.is_taker), ('tekshiradi', x.is_checker), ('admin', x.is_admin), ('davomat', x.is_attendance)]|selectattr(1)|map(attribute=0)|join(', ') or '—' }}</td>
+          <td class="muted" style="font-size:13px">{{ [('super admin', x.is_super), ('oladi', x.is_taker), ('davomat', x.is_attendance)]|selectattr(1)|map(attribute=0)|join(', ') or '—' }}</td>
           <td>{{ tgcell(x, '', 'p', False) }}</td></tr>
       {% endfor %}
       {% for x in sups %}

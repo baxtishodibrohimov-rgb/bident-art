@@ -17,10 +17,8 @@ router = APIRouter()
 TG_RE = re.compile(r"^(@[A-Za-z0-9_]{5,32}|-?\d{5,15})$")
 BOT_ROLES = [
     ("is_taker", "Skladdan material oladi", "har kuni sklad so'rovi vaqtida «skladdan nima oldingiz?» deb so'raladi"),
-    ("is_checker", "Skladni tekshiradi", "ertalab skladni sanab, qoldiqni tasdiqlaydi"),
-    ("is_attendance", "Davomat beradi", "har kuni davomat vaqtida «kimlar keldi?» deb so'raladi"),
-    ("is_admin", "Admin xabarlarini oladi", "Cliniccards eslatmalari va buyurtma takliflari keladi"),
-    ("is_super", "Super admin", "datchik signallari keladi, davomatni tahrirlay oladi"),
+    ("is_attendance", "Davomat beradi", "har kuni «klinika ishladimi?», keyin kim keldi deb so'raladi"),
+    ("is_super", "Super admin", "barcha bot natijalari, «Kam qoldi» va datchik signallari keladi, davomatni tahrirlaydi"),
 ]
 ROLE_KEYS = {k for k, _, _ in BOT_ROLES}
 

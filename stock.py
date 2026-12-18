@@ -158,7 +158,7 @@ def sync(db: DB, client, start: date, end: date | None = None) -> dict:
 # --- xodim botga yozgan «nima oldim» matni ---------------------------------
 import re as _re
 
-_QTY = _re.compile(r"(?<![^\W\d_])(\d+(?:[.,]\d+)?)\s*(ta|dona|x|шт|штук|pcs)?\b", _re.I)
+_QTY = _re.compile(r"(?<![^\W\d_])(\d+(?:[.,]\d+)?)\s*(ta|та|dona|дона|штук|шт|pcs|t|т|x)?\b", _re.I)
 
 
 def parse_taken(text: str) -> list[tuple[str, str, float]]:
@@ -166,6 +166,7 @@ def parse_taken(text: str) -> list[tuple[str, str, float]]:
     out = []
     for raw in _re.split(r"[\n;]+|,(?!\d)", text or ""):
         raw = raw.strip(" \t-–—•*.")
+        raw = _re.sub(r"^\d{1,2}\s*[.)](?!\d)\s*", "", raw)     # «1. Mikroimplant 2 ta» — tartib raqami
         if not raw:
             continue
         found = list(_QTY.finditer(raw))
