@@ -110,7 +110,7 @@ def test_bot_logs_messages_and_replies(mirror_db):
     bot.handle({"update_id": 2, "message": {"chat": {"id": 88}, "text": "salom", "from": {"id": 88, "first_name": "Notanish"}}})
     rows = db.q("SELECT * FROM bot_xabarlari ORDER BY id")
     assert [r["tur"] for r in rows] == ["tushum", "boshqa"]
-    assert rows[0]["summa"] == 3_200_000 and rows[0]["xodim"] == "Madina"
+    assert rows[0]["summa"] == 3_200_000 and rows[0]["xodim"] == "Karimova Madina"
     assert rows[0]["staff_id"] == "90001"     # ism bo'yicha avtomatik bog'landi
     assert "Tushum: 3 200 000" in rows[0]["javob"]
     assert rows[1]["javob"]                   # notanishga ham javob yozildi
@@ -265,3 +265,156 @@ def test_doctor_pay_page(mirror_db, monkeypatch):
     monkeypatch.setenv("MCP_BAZA", str(mirror_db.parent / "yoq.db"))
     assert "hali yuklanmagan" in c.get("/oylik").text
     assert c.get("/oylik/excel").status_code == 503
+
+
+# --- Telegram: har kim o'z ismi bilan ---------------------------------------------------------
+def _bot():
+    db = DB(":memory:")
+    tg = FakeTG()
+    bot = Bot(db, TelegramAPI("x", transport=httpx.MockTransport(tg)), "Biodent")
+    bot.identify()
+    return db, tg, bot
+
+
+def _m(uid, text, **user):
+    return {"update_id": 1, "message": {"chat": {"id": uid, "type": "private"}, "text": text, "from": {"id": uid, **user}}}
+
+
+def test_wrong_name_bug_fixed(mirror_db):
+    """«Aziza» xatosi: bitta havola ikki telefonda ochilsa yoki bitta chat ikki xodimga ulansa, xabar boshqa nom bilan
+    saqlanardi. Endi havola boshqa akkauntga o'tmaydi va bitta akkaunt — bitta xodim."""
+    import tgusers
+    from db import new_token
+    db, tg, bot = _bot()
+    ta, ts = new_token(), new_token()
+    db.run("INSERT INTO people(name, is_taker, token) VALUES('Aziza', 1, ?)", (ta,))
+    db.run("INSERT INTO people(name, is_taker, token) VALUES('Sevinch', 1, ?)", (ts,))
+    bot.handle(_m(100, f"/start {ta}", first_name="Aziza"))
+    # Aziza havolasi Sevinchga yuborildi — Sevinch uni ochdi: ulanmaydi, Aziza o'z akkauntida qoladi
+    bot.handle(_m(200, f"/start {ta}", first_name="Sevinch"))
+    assert "boshqa Telegram akkauntga ulangan" in tg.last(200)[1]
+    assert db.one("SELECT chat_id FROM people WHERE name='Aziza'")["chat_id"] == 100
+    bot.handle(_m(200, f"/start {ts}", first_name="Sevinch"))
+    bot.handle(_m(200, "Mikroimplant 2 ta", first_name="Sevinch"))
+    assert db.one("SELECT xodim FROM bot_xabarlari ORDER BY id DESC")["xodim"] == "Sevinch"
+    # eski xato natijasi: bitta chat ikki xodimda — oxirgi ulangani olinadi, admin tuzatadi
+    db.run("UPDATE people SET chat_id=200, linked_at='2026-01-01 00:00:00' WHERE name='Aziza'")
+    assert [c["chat_id"] for c in tgusers.conflicts(db)] == [200]
+    assert tgusers.identity(db, 200)["ism"] == "Sevinch"
+    tgusers.link_person(db, 200, db.one("SELECT id FROM people WHERE name='Sevinch'")["id"])
+    assert tgusers.conflicts(db) == [] and db.one("SELECT chat_id FROM people WHERE name='Aziza'")["chat_id"] is None
+    # yangi ulanish ham boshqa xodimdan chatni olib tashlaydi
+    db.run("UPDATE people SET chat_id=200 WHERE name='Aziza'")
+    bot.handle(_m(200, f"/start {ts}", first_name="Sevinch"))
+    assert db.one("SELECT chat_id FROM people WHERE name='Aziza'")["chat_id"] is None
+
+
+def test_new_user_asked_for_name(mirror_db):
+    import tgusers
+    db, tg, bot = _bot()
+    db.run("INSERT INTO workers(full_name, position, created_at) VALUES('Nodira Aliyeva', 'Assistent', '2026-12-01')")
+    db.run("INSERT INTO people(name, is_admin, chat_id, token) VALUES('Boss', 1, 1, 'tk')")
+    bot.handle(_m(300, "salom", first_name="N", username="nodi"))
+    text, buttons = tg.last(300)[1], tg.last(300)[2]
+    assert "Siz kimsiz" in text and "nm:w:1" in buttons and "nm:s:87756" in buttons
+    # ro'yxatdan tanladi
+    bot.handle({"update_id": 2, "callback_query": {"id": "q", "data": "nm:w:1", "from": {"id": 300},
+                                                    "message": {"chat": {"id": 300}, "message_id": 1}}})
+    assert "Rahmat, Nodira Aliyeva" in tg.last(300)[1] and "yangi odam" in tg.last(1)[1]
+    bot.handle(_m(300, "bugun 5 ta bemor keldi"))
+    assert tg.last(300)[1] != TEXT_ASK
+    i = tgusers.identity(db, 300)
+    assert i["ism"] == "Nodira Aliyeva" and i["ism_asosi"] == "tanlagan" and i["username"] == "nodi"
+    # boshqasi ismini yozdi; Cliniccards xodimini tanlagan bo'lsa staff_id ham to'ladi
+    bot.handle(_m(400, "/start"))
+    bot.handle(_m(400, "  Jasur   Toirov "))
+    assert tgusers.identity(db, 400)["ism"] == "Jasur Toirov"
+    bot.handle(_m(500, "salom"))
+    bot.handle({"update_id": 3, "callback_query": {"id": "q", "data": "nm:s:87756", "from": {"id": 500},
+                                                    "message": {"chat": {"id": 500}, "message_id": 1}}})
+    i = tgusers.identity(db, 500)
+    assert i["ism"] == "Rasuljonov Abdulatif" and i["staff_id"] == "87756"
+    # admin ismni o'zgartiradi — eski xabarlar ham yangi ism bilan, staff_id bilan
+    tgusers.set_name(db, 300, "Aliyeva Nodira (assistent)", "admin")
+    ichki.link_staff(db, 300, "90001")
+    rows = [r for r in ichki.bot_messages(db, None, None, None, None)["rows"] if r["tg_id"] == 300]
+    assert {r["xodim"] for r in rows} == {"Aliyeva Nodira (assistent)"} and {r["staff_id"] for r in rows} == {"90001"}
+    assert rows[0]["yozilgan_ism"] == ""   # birinchi xabar paytida hali noma'lum edi
+
+
+TEXT_ASK = Bot.ASK_NAME
+
+
+def test_staff_overview_and_app_sql(mirror_db):
+    import tgusers
+    db, tg, bot = _bot()
+    wid = db.run("INSERT INTO workers(full_name, position, active, created_at) VALUES('Karimova Madina','Assistent',1,'2026-11-01')")
+    db.run("INSERT INTO workers(full_name, position, active, created_at) VALUES('Eski Xodim','Hamshira',0,'2026-01-01')")
+    db.run("INSERT INTO people(name, worker_id, is_taker, chat_id, token) VALUES('Karimova Madina', ?, 1, 55, 'secret-tok')", (wid,))
+    db.run("INSERT INTO people(name, is_admin, is_owner, token) VALUES('Bosh', 1, 1, 'tok2')")
+    tgusers.touch(db, {"id": 55, "first_name": "Madina", "username": "madi"})
+    tgusers.touch(db, {"id": 66, "first_name": "Kimdir"})
+    tgusers.set_name(db, 66, "Gulnoza", "ozi")
+    o = ichki.staff_overview(db)
+    by = {x["ism"]: x for x in o["xodimlar"]}
+    m = by["Karimova Madina"]
+    assert m["vazifa"] == "assistent" and m["cliniccards_staff_id"] == "90001" and m["faol"]
+    assert m["telegram"]["id"] == 55 and m["telegram"]["username"] == "@madi" and m["bot_vazifalari"] == ["sklad: oladi"]
+    assert by["Eski Xodim"]["faol"] is False
+    assert by["Bosh"]["vazifa"] == "bosh admin" and by["Bosh"]["qoshilgan"]
+    assert by["Rasuljonov Abdulatif"]["vazifa"] == "shifokor" and by["Rasuljonov Abdulatif"]["manba"] == "Cliniccards"
+    assert "Karimova Madina" not in [x["ism"] for x in o["xodimlar"] if x["manba"] == "Cliniccards"]
+    assert [(u["telegram_id"], u["dasturdagi_ismi"]) for u in o["boglanmagan_telegram"]] == [(66, "Gulnoza")]
+    # sxema: maxfiy ustunlar belgilangan
+    sx = {t["jadval"]: t for t in ichki.app_schema(db)["jadvallar"]}
+    assert "token TEXT (yashirin)" in sx["people"]["ustunlar"] and sx["workers"]["qatorlar"] == 2
+    assert sx["tg_users"]["izoh"]
+    # SELECT: maxfiy ustun NULL, yozish va boshqa amallar rad etiladi
+    r = ichki.app_select(db, "SELECT name, token, token AS t FROM people ORDER BY id")
+    assert r["ustunlar"] == ["name", "token", "t"] and r["qatorlar"][0] == ["Karimova Madina", None, None]
+    assert all(v is None for row in ichki.app_select(db, "SELECT * FROM people")["qatorlar"] for v in row[-6:-5])
+    assert "secret-tok" not in str(ichki.app_select(db, "SELECT * FROM people"))
+    assert "secret-tok" not in str(ichki.app_select(db, "SELECT group_concat(token) FROM people"))
+    for bad in ("DELETE FROM people", "UPDATE people SET name='x'", "SELECT 1; DELETE FROM people",
+                "WITH x AS (SELECT 1) DELETE FROM people", "PRAGMA table_info(people)",
+                "SELECT load_extension('x')", "ATTACH 'x.db' AS y", "SELECT * FROM people; DROP TABLE people"):
+        with pytest.raises(ichki.WriteError):
+            ichki.app_select(db, bad)
+    assert db.one("SELECT COUNT(*) n FROM people")["n"] == 2
+    db.run("UPDATE people SET name='yoziladi' WHERE id=2")      # asosiy ulanish yozishda davom etadi
+    assert ichki.app_select(db, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c LIMIT 900) SELECT x FROM c") \
+        ["kesildi"] is True
+    ichki.SQL_TIMEOUT, old = 0.05, ichki.SQL_TIMEOUT
+    try:
+        with pytest.raises(ichki.WriteError, match="soniyadan"):
+            ichki.app_select(db, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT count(*) FROM c")
+    finally:
+        ichki.SQL_TIMEOUT = old
+
+
+def test_app_sql_file_db_readonly(tmp_path):
+    db = DB(tmp_path / "app.db")
+    db.run("INSERT INTO people(name, token) VALUES('A', 'maxfiy')")
+    r = ichki.app_select(db, "SELECT name, token FROM people")
+    assert r["qatorlar"] == [["A", None]]
+    with pytest.raises(ichki.WriteError):
+        ichki.app_select(db, "DELETE FROM people")
+    assert db.one("SELECT token FROM people")["token"] == "maxfiy"
+
+
+def test_settings_tg_accounts(mirror_db, monkeypatch, svc):
+    import tgusers
+    webapp, db, c = _web(monkeypatch, svc)
+    db.run("INSERT INTO people(name, is_taker, chat_id, token) VALUES('Aziza', 1, 77, 't1')")
+    db.run("INSERT INTO people(name, is_taker, chat_id, token) VALUES('Sevinch', 1, 77, 't2')")
+    tgusers.touch(db, {"id": 77, "first_name": "Sevi", "username": "sev"})
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    page = c.get("/sozlamalar").text
+    assert "Telegram akkauntlar" in page and "Bitta Telegram akkaunt bir nechta xodimga" in page and "@sev" in page
+    form = {"klinika": "22.5"}
+    sev = db.one("SELECT id FROM people WHERE name='Sevinch'")["id"]
+    r = c.post("/sozlamalar", data={**form, "tgname_77": "Sevinch Murodova", "tgperson_77": str(sev), "tgstaff_77": "90001"})
+    assert r.status_code == 200
+    assert db.one("SELECT chat_id FROM people WHERE name='Aziza'")["chat_id"] is None
+    i = tgusers.identity(db, 77)
+    assert i["ism"] == "Sevinch Murodova" and i["person"] == "Sevinch" and i["staff_id"] == "90001"

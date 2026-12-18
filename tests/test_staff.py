@@ -207,4 +207,4 @@ def test_worker_links_by_telegram_id_or_username(env):
     assert db.one("SELECT COUNT(*) n FROM people WHERE worker_id=?", (b,))["n"] == 1
     # notanish odam
     bot.handle({"update_id": 4, "message": {"chat": {"id": 999}, "text": "/start", "from": {"id": 999}}})
-    assert "maxsus havola" in tg.last(999)[1]
+    assert "Siz kimsiz" in tg.last(999)[1]   # bot tanimagan odamdan ismini so'raydi

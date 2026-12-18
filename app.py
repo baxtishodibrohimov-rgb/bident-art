@@ -27,6 +27,7 @@ from material_payments import UZS_CURRENCIES
 from report import Period
 import finance
 import ichki
+import tgusers
 import yangilash
 from service import HERE, Percents, Service, load_env, start_date_from_env
 
@@ -436,7 +437,25 @@ def settings_page(request: Request, _=Depends(auth)):
         "upd_m": yangilash.mirror_status(), "upd_a": yangilash.app_status(),
         "jurnal": db.q("SELECT * FROM yozuv_jurnali ORDER BY id DESC LIMIT 30"),
         "cc_staff": ichki.staff_list(),
-        "tg_staff": {r["tg_id"]: r for r in db.q("SELECT * FROM tg_staff")}, **nav("sozlamalar")})
+        "tg_accounts": _tg_accounts(db), "tg_conflicts": tgusers.conflicts(db),
+        "bot_people": db.q("SELECT id, name FROM people ORDER BY name"), **nav("sozlamalar")})
+
+
+def _tg_accounts(db) -> list[dict]:
+    ids = [r["tg_id"] for r in db.q("""SELECT tg_id FROM tg_users UNION SELECT chat_id FROM people WHERE chat_id IS NOT NULL
+                                       UNION SELECT tg_id FROM bot_xabarlari""")]
+    sup = {r["chat_id"] for r in db.q("SELECT chat_id FROM suppliers WHERE chat_id IS NOT NULL")}
+    counts = {r["tg_id"]: r["n"] for r in db.q("SELECT tg_id, COUNT(*) AS n FROM bot_xabarlari GROUP BY tg_id")}
+    out = []
+    for i in ids:
+        if i in sup:
+            continue
+        a = tgusers.identity(db, i)
+        u = db.one("SELECT ism, ism_manba FROM tg_users WHERE tg_id=?", (i,))
+        a["admin_ism"] = u["ism"] if u and u["ism_manba"] == "admin" else ""
+        a["xabarlar"] = counts.get(i, 0)
+        out.append(a)
+    return sorted(out, key=lambda a: (a["oxirgi"] or "", a["tg_id"]), reverse=True)
 
 
 # --- Claude (MCP) uchun ichki API: faqat 127.0.0.1 va ICHKI_KALIT bilan -----------------------------
@@ -459,6 +478,29 @@ def internal_bot_messages(request: Request, dan: str | None = None, gacha: str |
 def internal_journal(request: Request, limit: int = 50):
     ichki.check_internal(request)
     return {"rows": sklad_routes.get_db().q("SELECT * FROM yozuv_jurnali ORDER BY id DESC LIMIT ?", (min(limit, 500),))}
+
+
+@app.get("/ichki/xodimlar")
+def internal_staff(request: Request):
+    ichki.check_internal(request)
+    return ichki.staff_overview(sklad_routes.get_db())
+
+
+@app.get("/ichki/sxema")
+def internal_schema(request: Request):
+    ichki.check_internal(request)
+    return ichki.app_schema(sklad_routes.get_db())
+
+
+@app.post("/ichki/sorov")
+async def internal_select(request: Request):
+    """Faqat o'qish: SELECT. Hech narsa yozmaydi."""
+    ichki.check_internal(request)
+    body = await request.json()
+    try:
+        return ichki.app_select(sklad_routes.get_db(), body.get("sql"))
+    except ichki.WriteError as e:
+        return {"xato": str(e)}
 
 
 @app.post("/ichki/tushum-tasdiq")
@@ -576,6 +618,22 @@ async def settings_save(request: Request, _=Depends(auth)):
             else:
                 db.conn.execute("INSERT INTO people(name, is_admin, is_owner, token) VALUES(?,1,1,?)",
                                 (owner_name, new_token()))
+        for key, value in form.items():
+            if key.startswith("tgname_") and key[7:].lstrip("-").isdigit():
+                tg = int(key[7:])
+                u = db.conn.execute("SELECT ism, ism_manba FROM tg_users WHERE tg_id=?", (tg,)).fetchone()
+                cur = u[0] if u and u[1] == "admin" else ""
+                if " ".join(str(value).split()) != cur:
+                    if str(value).strip():
+                        tgusers.set_name(db, tg, str(value), "admin")
+                    elif u and u[1] == "admin":
+                        tgusers.set_name(db, tg, "", "")
+            elif key.startswith("tgperson_") and key[9:].lstrip("-").isdigit():
+                tg = int(key[9:])
+                cur = tgusers.person_of(db, tg)
+                many = db.conn.execute("SELECT COUNT(*) FROM people WHERE chat_id=?", (tg,)).fetchone()[0] > 1
+                if str(cur["id"] if cur else "") != str(value) or many:
+                    tgusers.link_person(db, tg, int(value) if str(value).isdigit() else None)
         for key, value in form.items():
             if key.startswith("tgstaff_") and key[8:].lstrip("-").isdigit():
                 tg = int(key[8:])

@@ -183,7 +183,8 @@ def test_tools(built):
     assert set(t) == {"bemor_qidirish", "bemor_kartasi", "qabullar", "bajarilgan_ishlar", "moliya_hisoboti",
                       "narxlar", "klinika_royxatlari", "baza_sxemasi", "sql_sorov", "xarajatlar", "kontragentlar",
                       "kassa_harakati", "ombor", "shifokor_hisobi", "shifokor_oyligi", "bot_xabarlari",
-                      "yozuvlar_jurnali", "kunlik_tushumni_tasdiqlash", "qabul_holatini_belgilash"}
+                      "yozuvlar_jurnali", "kunlik_tushumni_tasdiqlash", "qabul_holatini_belgilash",
+                      "xodimlar", "dastur_sxemasi", "dastur_sorov"}
     r = t["bemor_qidirish"]("karimov anvar")
     assert r["topildi"] == 1 and r["bemorlar"][0]["qarz"] == "1 250 000 so'm"
     assert t["bemor_qidirish"]("90 123 45")["bemorlar"][0]["id"] == "1"
@@ -420,3 +421,26 @@ def test_write_and_pay_tools(built, monkeypatch):
         assert "kunlar" in one["shifokorlar"][0] and "tolovlar" in one["shifokorlar"][0]
     with pytest.raises(ValueError):
         t["shifokor_oyligi"](D(-10), D(0), "Mavjudemas Odam")
+
+
+def test_app_read_tools(built, monkeypatch):
+    """xodimlar / dastur_sxemasi / dastur_sorov — faqat o'qiydigan ichki manzillarga boradi."""
+    server, *_ = built
+    t = tools(server)
+    monkeypatch.setenv("ICHKI_KALIT", "i" * 40)
+    sent = []
+
+    def fake_request(method, url, headers=None, timeout=None, **kw):
+        sent.append((method, url.rsplit("/", 1)[-1], kw.get("json")))
+        if url.endswith("/sorov") and "DELETE" in kw["json"]["sql"]:
+            return httpx.Response(200, json={"xato": "Faqat SELECT (yoki WITH ... SELECT) so'rovi"})
+        return httpx.Response(200, json={"ok": url.rsplit("/", 1)[-1]})
+
+    monkeypatch.setattr(httpx, "request", fake_request)
+    assert t["xodimlar"]() == {"ok": "xodimlar"}
+    assert t["dastur_sxemasi"]() == {"ok": "sxema"}
+    assert t["dastur_sorov"]("SELECT 1") == {"ok": "sorov"}
+    with pytest.raises(ValueError, match="Faqat SELECT"):
+        t["dastur_sorov"]("DELETE FROM people")
+    assert sent == [("GET", "xodimlar", None), ("GET", "sxema", None), ("POST", "sorov", {"sql": "SELECT 1"}),
+                    ("POST", "sorov", {"sql": "DELETE FROM people"})]

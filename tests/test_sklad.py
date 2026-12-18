@@ -432,7 +432,7 @@ def test_owner_photos_cloud_and_excel(env, tmp_path, monkeypatch):
     photo = lambda chat, cap="": {"update_id": 9, "message": {"chat": {"id": chat}, "photo": [{"file_id": "a"}, {"file_id": "b"}],
                                                               "caption": cap, "from": {"id": chat}}}
     bot.handle(photo(999))
-    assert "faqat bosh admin" in tg.last(999)[1] and db.one("SELECT COUNT(*) n FROM photo_inbox")["n"] == 0
+    assert "Siz kimsiz" in tg.last(999)[1] and db.one("SELECT COUNT(*) n FROM photo_inbox")["n"] == 0
     bot.handle(photo(300, "plomba"))
     bot.handle(photo(300))
     assert "bulutchaga tushdi (jami 2 ta)" in tg.last(300)[1]

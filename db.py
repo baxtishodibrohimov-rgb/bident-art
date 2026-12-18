@@ -171,6 +171,14 @@ CREATE TABLE IF NOT EXISTS tg_staff (          -- Telegram akkaunt ↔ Cliniccar
     avto INTEGER NOT NULL DEFAULT 0,    -- 1: ism bo'yicha o'zi bog'langan, 0: admin tanlagan
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tg_users (          -- botga yozgan / ulangan har bir Telegram akkaunt va uning O'Z ismi
+    tg_id INTEGER PRIMARY KEY,
+    ism TEXT NOT NULL DEFAULT '',       -- dasturdagi ismi
+    ism_manba TEXT NOT NULL DEFAULT '', -- '' | 'ozi' (o'zi yozgan) | 'tanlagan' (ro'yxatdan) | 'admin'
+    tg_ism TEXT NOT NULL DEFAULT '',    -- Telegram profilidagi ism
+    username TEXT NOT NULL DEFAULT '',
+    birinchi TEXT, oxirgi TEXT
+);
 CREATE TABLE IF NOT EXISTS tushum_tasdiqlari (  -- kunlik tushum tasdiqlari (Claude yoki veb orqali)
     id INTEGER PRIMARY KEY,
     sana TEXT NOT NULL,
@@ -255,10 +263,19 @@ class DB:
                 ("reports", "text", "TEXT DEFAULT ''"),
                 ("people", "is_owner", "INTEGER NOT NULL DEFAULT 0"),   # bosh admin: bulutchaga rasm yuboradi
                 ("suppliers", "linked_at", "TEXT"),
+                ("people", "created_at", "TEXT"),
             ):  # eski bazaga yangi ustunlar
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+            self.conn.execute("""CREATE TRIGGER IF NOT EXISTS people_created AFTER INSERT ON people
+                                 WHEN NEW.created_at IS NULL BEGIN
+                                 UPDATE people SET created_at = datetime('now', '+5 hours') WHERE id = NEW.id; END""")
+            # eski ma'lumotdan Telegram akkauntlar ro'yxati (bir marta, takrorlanmaydi)
+            self.conn.execute("""INSERT OR IGNORE INTO tg_users(tg_id, tg_ism, birinchi, oxirgi)
+                                 SELECT tg_id, MAX(tg_ism), MIN(vaqt), MAX(vaqt) FROM bot_xabarlari GROUP BY tg_id""")
+            self.conn.execute("""INSERT OR IGNORE INTO tg_users(tg_id, tg_ism, birinchi)
+                                 SELECT chat_id, COALESCE(tg_name, ''), linked_at FROM people WHERE chat_id IS NOT NULL""")
 
     # --- umumiy ----------------------------------------------------------
     def q(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:

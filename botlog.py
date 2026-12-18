@@ -74,18 +74,21 @@ def log(db: DB, msg: dict, step: str | None = None) -> int:
     name = " ".join(x for x in (user.get("first_name"), user.get("last_name")) if x)
     if user.get("username"):
         name = f"{name} @{user['username']}".strip()
-    person = db.one("SELECT id, name FROM people WHERE chat_id=?", (chat_id,))
+    import tgusers
+    tgusers.touch(db, user, chat_id)
+    person = tgusers.person_of(db, tg_id)
     try:
         import ichki
         ichki.auto_link(db, tg_id, person["name"] if person else "", name.split(" @")[0])
     except Exception:
         pass
-    staff_id, staff_ism = staff_for(db, tg_id)
+    who = tgusers.identity(db, tg_id)
     tur, summa = classify(text, step) if not text.startswith("/") else ("boshqa", None)
+    # xodim/staff — yozilgan paytdagi holat; o'qishda (bot_messages) har doim joriy bog'lanishdan olinadi
     return db.run("""INSERT INTO bot_xabarlari(vaqt, tg_id, tg_ism, person_id, xodim, staff_id, staff_ism, matn, tur, summa)
                      VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                  (now(), tg_id, name, person["id"] if person else None, person["name"] if person else "",
-                   staff_id, staff_ism, text, tur, summa))
+                  (now(), tg_id, name, person["id"] if person else None, who["ism"] if who["ism_asosi"] != "telegram" else "",
+                   who["staff_id"], who["staff_ism"], text, tur, summa))
 
 
 def add_reply(db: DB, row_id: int, text: str) -> None:

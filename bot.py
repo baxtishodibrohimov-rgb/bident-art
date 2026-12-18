@@ -25,6 +25,7 @@ import httpx
 
 import staff
 import botlog
+import tgusers
 import stock
 from db import DB, TZ, now, today
 
@@ -241,9 +242,49 @@ class Bot:
                 self.last_error = f"Xabarni saqlab bo'lmadi: {e}"
                 self._log = None
             try:
-                self._handle_message(msg, chat_id)
+                if not self.maybe_ask_name(msg, chat_id):
+                    self._handle_message(msg, chat_id)
             finally:
                 self._log = None
+
+    # ------------------------------------------------------------------ yangi odam: ismini so'rash
+    ASK_NAME = ("Assalomu alaykum! Siz kimsiz? Ro'yxatdan o'zingizni tanlang yoki ism-familiyangizni yozib yuboring.")
+
+    def maybe_ask_name(self, msg: dict, chat_id) -> bool:
+        """Bot tanimagan odam (havola bilan ulanmagan, admin ism bermagan) birinchi yozganda ismini so'raydi."""
+        if msg["chat"].get("type", "private") != "private":
+            return False
+        text = (msg.get("text") or "").strip()
+        step = self.db.state(chat_id).get("step")
+        if step == "ism" and text and not text.startswith("/"):
+            self.save_own_name(chat_id, text, "ozi")
+            return True
+        if step or (text.startswith("/start") and text[6:].strip()) or text in ("/bekor", "/cancel"):
+            return False
+        if text.startswith("/start") and self.link_worker(chat_id, msg.get("from") or {}):
+            return True
+        if tgusers.known(self.db, chat_id):
+            return False
+        self.db.set_state(chat_id, {"step": "ism"})
+        opts = tgusers.choices(self.db)
+        self.send(chat_id, self.ASK_NAME, {"inline_keyboard": [[{"text": n, "callback_data": c}] for c, n in opts]} if opts else None)
+        return True
+
+    def save_own_name(self, chat_id, ism, manba, staff=None) -> None:
+        ism = " ".join(ism.split())[:80]
+        if len(ism) < 2:
+            self.send(chat_id, "Ismingizni to'liq yozing (masalan: Karimova Madina).")
+            return
+        tgusers.set_name(self.db, chat_id, ism, manba)
+        if staff:
+            import ichki
+            ichki.link_staff(self.db, chat_id, staff, avto=True)
+        self.db.set_state(chat_id, None)
+        u = tgusers.identity(self.db, chat_id)
+        tg = (u["tg_ism"] + (f" @{u['username']}" if u["username"] else "")).strip()
+        self.send(chat_id, f"Rahmat, {ism}! Yozib oldim ✅ Endi xabarlaringiz shu ism bilan saqlanadi.")
+        self.to_admins(f"🆕 Botga yangi odam yozdi: «{ism}» ({tg or chat_id}, ID {chat_id}).\n"
+                       "Tekshirib, kerak bo'lsa dasturda bog'lang: Sozlamalar → 5. Telegram.")
 
     def _handle_message(self, msg: dict, chat_id) -> None:
         text = (msg.get("text") or "").strip()
@@ -263,8 +304,13 @@ class Bot:
         if token:
             p = self.db.one("SELECT * FROM people WHERE token=?", (token,))
             if p:
-                self.db.run("UPDATE people SET chat_id=?, tg_name=?, linked_at=? WHERE id=?",
-                            (chat_id, self.tg_name(user), now(), p["id"]))
+                if p["chat_id"] and p["chat_id"] != chat_id:   # havola boshqa akkauntga ulangan — o'tkazilmaydi
+                    self.send(chat_id, "Bu havola boshqa Telegram akkauntga ulangan. Administratordan o'zingiz uchun "
+                                       "yangi havola so'rang.")
+                    self.to_admins(f"⚠️ {p['name']} havolasini boshqa akkaunt ochdi: {self.tg_name(user)} (ID {chat_id}). "
+                                   "Ulanmadi. Agar bu o'sha odamning yangi telefoni bo'lsa — dasturda «yangi havola» bering.")
+                    return
+                tgusers.bind_chat(self.db, p["id"], chat_id, self.tg_name(user))
                 if p["chat_id"] != chat_id:
                     self.to_admins(f"✅ Botga ulandi: {p['name']} ({self.tg_name(user)})")
                 roles = [r for r, f in (("sklad hisoboti", p["is_taker"]), ("sklad tekshiruvi", p["is_checker"]),
@@ -274,6 +320,9 @@ class Bot:
                 return
             s = self.db.one("SELECT * FROM suppliers WHERE token=?", (token,))
             if s:
+                if s["chat_id"] and s["chat_id"] != chat_id:
+                    self.send(chat_id, "Bu havola boshqa Telegram akkauntga ulangan. Administratordan yangi havola so'rang.")
+                    return
                 self.db.run("UPDATE suppliers SET chat_id=?, tg_name=?, linked_at=? WHERE id=?",
                             (chat_id, self.tg_name(user), now(), s["id"]))
                 self.send(chat_id, f"Assalomu alaykum! Siz {self.clinic} klinikasining sotuvchilar ro'yxatiga ulandingiz "
@@ -287,6 +336,10 @@ class Bot:
         if p:
             self.send(chat_id, f"{p['name']}, siz {self.clinic} botiga ulangansiz.")
             return
+        u = tgusers.identity(self.db, chat_id)
+        if u["ism_asosi"] != "telegram":
+            self.send(chat_id, f"{u['ism']}, sizni taniyman. Vazifa berish uchun administrator maxsus havola yuboradi.")
+            return
         self.send(chat_id, f"Bu bot {self.clinic} klinikasi uchun. Administrator bergan maxsus havola orqali kiring.")
 
     def link_worker(self, chat_id, user) -> bool:
@@ -298,12 +351,15 @@ class Bot:
         if not w:
             return False
         p = self.db.one("SELECT * FROM people WHERE worker_id=?", (w["id"],))
+        if p and p["chat_id"] and p["chat_id"] != chat_id:   # boshqa akkauntga ulangan — o'g'irlanmaydi
+            self.to_admins(f"⚠️ Hamshiralar ro'yxatida {w['full_name']} uchun kiritilgan Telegram ({w['tg']}) bilan boshqa "
+                           f"akkaunt kirdi: {self.tg_name(user)} (ID {chat_id}). Ulanmadi — ro'yxatdagi Telegram ID ni tekshiring.")
+            return False
         if not p:
             from db import new_token
             self.db.run("INSERT INTO people(name, worker_id, token) VALUES(?,?,?)", (w["full_name"], w["id"], new_token()))
             p = self.db.one("SELECT * FROM people WHERE worker_id=?", (w["id"],))
-        self.db.run("UPDATE people SET chat_id=?, tg_name=?, linked_at=? WHERE id=?",
-                    (chat_id, self.tg_name(user), now(), p["id"]))
+        tgusers.bind_chat(self.db, p["id"], chat_id, self.tg_name(user))
         roles = [r for r, f in (("sklad hisoboti", p["is_taker"]), ("sklad tekshiruvi", p["is_checker"]),
                                 ("tasdiq va buyurtmalar", p["is_admin"]), ("kunlik davomat", p["is_attendance"])) if f]
         self.send(chat_id, f"{w['full_name']}, siz {self.clinic} botiga ulandingiz.\n"
@@ -348,10 +404,26 @@ class Bot:
                 self.on_supplier_ack(chat_id, int(parts[1]))
             elif kind == "att" and p and p["is_attendance"]:  # davomat
                 self.on_attendance(chat_id, p, parts[1:])
+            elif kind == "nm" and self.db.state(chat_id).get("step") == "ism":   # yangi odam o'zini tanladi
+                self.on_pick_name(chat_id, parts[1], parts[2])
         except Exception as e:
             self.last_error = f"{e}"
             traceback.print_exc()
             self.send(chat_id, "Xatolik yuz berdi, qaytadan urinib ko'ring yoki /bekor deb yozing.")
+
+    def on_pick_name(self, chat_id, kind, ident) -> None:
+        if kind == "w":
+            w = self.db.one("SELECT full_name FROM workers WHERE id=?", (int(ident),))
+            if w:
+                self.save_own_name(chat_id, w["full_name"], "tanlagan")
+                return
+        elif kind == "s":
+            import ichki
+            st = next((s for s in ichki.staff_list() if s["id"] == ident), None)
+            if st:
+                self.save_own_name(chat_id, st["full_name"], "tanlagan", staff=st["id"])
+                return
+        self.send(chat_id, "Ro'yxatdan topilmadi — ism-familiyangizni yozib yuboring.")
 
     def on_report_answer(self, chat_id, p, answer, rid):
         rep = self.db.one("SELECT * FROM reports WHERE id=? AND person_id=?", (rid, p["id"]))

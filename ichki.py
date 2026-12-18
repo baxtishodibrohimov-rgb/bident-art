@@ -18,6 +18,7 @@ import html
 import json
 import os
 import sqlite3
+import time
 from datetime import date, datetime, timedelta
 
 from fastapi import HTTPException, Request
@@ -71,13 +72,13 @@ def auto_link(db: DB, tg_id: int, *names: str) -> None:
             return
 
 
-def link_staff(db: DB, tg_id: int, staff_id: str) -> None:
+def link_staff(db: DB, tg_id: int, staff_id: str, avto: bool = False) -> None:
     if not staff_id:
         db.run("DELETE FROM tg_staff WHERE tg_id=?", (tg_id,))
         return
     name = next((s["full_name"] for s in staff_list() if s["id"] == staff_id), "")
-    db.run("INSERT OR REPLACE INTO tg_staff(tg_id, staff_id, staff_ism, avto, created_at) VALUES(?,?,?,0,?)",
-           (tg_id, staff_id, name, now()))
+    db.run("INSERT OR REPLACE INTO tg_staff(tg_id, staff_id, staff_ism, avto, created_at) VALUES(?,?,?,?,?)",
+           (tg_id, staff_id, name, int(avto), now()))
     db.run("UPDATE bot_xabarlari SET staff_id=?, staff_ism=? WHERE tg_id=?", (staff_id, name, tg_id))
 
 
@@ -265,20 +266,29 @@ def bot_messages(db: DB, dan: str | None, gacha: str | None, xodim: str | None, 
         raise WriteError("Sana YYYY-MM-DD ko'rinishida bo'lsin")
     if b < a:
         a, b = b, a
-    rows = db.q("SELECT * FROM bot_xabarlari WHERE substr(vaqt,1,10) BETWEEN ? AND ? ORDER BY vaqt",
-                (a.isoformat(), b.isoformat()))
+    import tgusers
+    who: dict = {}
+    rows = []
+    for r in db.q("SELECT * FROM bot_xabarlari WHERE substr(vaqt,1,10) BETWEEN ? AND ? ORDER BY vaqt",
+                  (a.isoformat(), b.isoformat())):
+        r = dict(r)
+        i = who.get(r["tg_id"]) or who.setdefault(r["tg_id"], tgusers.identity(db, r["tg_id"]))
+        # ism va staff_id — joriy bog'lanishdan (admin tuzatsa, eski xabarlar ham to'g'ri ko'rinadi)
+        r.update(yozilgan_ism=r["xodim"], xodim=i["ism"], ism_asosi=i["ism_asosi"], staff_id=i["staff_id"],
+                 staff_ism=i["staff_ism"], username=i["username"])
+        rows.append(r)
     if tur:
         if tur not in TURLAR:
             raise WriteError(f"Tur: {', '.join(TURLAR)}")
         rows = [r for r in rows if r["tur"] == tur]
     if xodim:
         w = norm(xodim)
-        rows = [r for r in rows if w in norm(f"{r['xodim']} {r['staff_ism']} {r['tg_ism']}") or w == str(r["tg_id"])]
+        rows = [r for r in rows if w in norm(f"{r['xodim']} {r['staff_ism']} {r['tg_ism']} {r['username']}")
+                or w == str(r["tg_id"])]
     daily: dict = {}
     for r in rows:
-        who = r["staff_ism"] or r["xodim"] or r["tg_ism"] or str(r["tg_id"])
         d = daily.setdefault(r["vaqt"][:10], {})
-        x = d.setdefault(who, {"xabarlar": 0, "tushum_xabarlari": 0, "aytilgan_tushum": 0.0})
+        x = d.setdefault(r["xodim"], {"xabarlar": 0, "tushum_xabarlari": 0, "aytilgan_tushum": 0.0})
         x["xabarlar"] += 1
         if r["tur"] == "tushum":
             x["tushum_xabarlari"] += 1
@@ -300,3 +310,170 @@ def check_internal(request: Request) -> None:
     if (len(key) < 32 or not hmac.compare_digest(key, got) or host not in ("127.0.0.1", "::1")
             or "x-forwarded-for" in request.headers or "x-real-ip" in request.headers):
         raise HTTPException(404)
+
+
+# --- o'qish: dasturning o'z bazasi (Claude: xodimlar, dastur_sxemasi, dastur_sorov) -------------------------
+import re as _re  # noqa: E402
+
+YASHIRIN = _re.compile(r"token|parol|password|passwd|secret|kalit|api_?key|session|sessiya|cookie|hash", _re.I)
+ROLE_UZ = {"DOCTOR": "shifokor", "ASSISTANT": "assistent", "NURSE": "hamshira", "MANAGER": "menejer",
+           "ADMINISTRATOR": "administrator", "ADMIN": "administrator", "DIRECTOR": "direktor", "OWNER": "egasi",
+           "CASHIER": "kassir", "RECEPTION": "administrator", "TECHNICIAN": "texnik"}
+MAX_ROWS = 500
+SQL_TIMEOUT = 5.0
+
+
+def _mirror_staff() -> list[dict]:
+    conn = mirror()
+    if not conn:
+        return []
+    try:
+        return [dict(r) for r in conn.execute("SELECT id, full_name, role, date_added FROM staff ORDER BY full_name")]
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+
+
+def staff_overview(db: DB) -> dict:
+    """Dasturdagi barcha xodimlar (hamshiralar ro'yxati, bot xodimlari, Cliniccards xodimlari) bitta ro'yxatda +
+    xodimga bog'lanmagan Telegram akkauntlar."""
+    import tgusers
+    from mcp_server.oylik import same_person
+    cc = _mirror_staff()
+    cc_by_id = {s["id"]: s for s in cc}
+    tg_of_staff = {r["staff_id"]: r["tg_id"] for r in db.q("SELECT * FROM tg_staff")}
+    used_staff, used_tg = set(), set()
+
+    def tg_info(tg_id):
+        if not tg_id:
+            return None
+        used_tg.add(tg_id)
+        i = tgusers.identity(db, tg_id)
+        return {"id": tg_id, "username": ("@" + i["username"]) if i["username"] else None,
+                "profil_ismi": i["tg_ism"] or None, "oxirgi_xabar": i["oxirgi"]}
+
+    def match_staff(name, tg_id):
+        st = db.one("SELECT staff_id FROM tg_staff WHERE tg_id=?", (tg_id,)) if tg_id else None
+        s = cc_by_id.get(st["staff_id"]) if st else None
+        s = s or next((x for x in cc if same_person(name, x["full_name"])), None)
+        if s:
+            used_staff.add(s["id"])
+        return s
+
+    def roles(p):
+        if not p:
+            return []
+        return [r for r, f in (("bosh admin", p["is_owner"]), ("admin", p["is_admin"]), ("sklad: oladi", p["is_taker"]),
+                               ("sklad: tekshiradi", p["is_checker"]), ("davomat", p["is_attendance"])) if f]
+
+    out = []
+    for w in db.q("SELECT * FROM workers ORDER BY active DESC, full_name"):
+        p = db.one("SELECT * FROM people WHERE worker_id=?", (w["id"],))
+        tg = p["chat_id"] if p else None
+        s = match_staff(w["full_name"], tg)
+        out.append({"ism": w["full_name"], "vazifa": (w["position"] or "hamshira").lower(), "manba": "hamshiralar ro'yxati",
+                    "cliniccards_staff_id": s["id"] if s else None,
+                    "cliniccards_lavozimi": ROLE_UZ.get(s["role"], s["role"]) if s else None,
+                    "telegram": tg_info(tg), "bot_vazifalari": roles(p), "faol": bool(w["active"]),
+                    "qoshilgan": w["created_at"]})
+    for p in db.q("SELECT * FROM people WHERE worker_id IS NULL ORDER BY name"):
+        s = match_staff(p["name"], p["chat_id"])
+        r = roles(p)
+        vazifa = "bosh admin" if p["is_owner"] else "admin" if p["is_admin"] else \
+            (ROLE_UZ.get(s["role"], s["role"]) if s else "bot foydalanuvchisi")
+        out.append({"ism": p["name"], "vazifa": vazifa, "manba": "Telegram bot xodimlari",
+                    "cliniccards_staff_id": s["id"] if s else None,
+                    "cliniccards_lavozimi": ROLE_UZ.get(s["role"], s["role"]) if s else None,
+                    "telegram": tg_info(p["chat_id"]), "bot_vazifalari": r, "faol": bool(r) or bool(p["chat_id"]),
+                    "qoshilgan": p["created_at"] or p["linked_at"]})
+    for s in cc:
+        if s["id"] in used_staff:
+            continue
+        out.append({"ism": s["full_name"], "vazifa": ROLE_UZ.get(s["role"], (s["role"] or "").lower()),
+                    "manba": "Cliniccards", "cliniccards_staff_id": s["id"],
+                    "cliniccards_lavozimi": ROLE_UZ.get(s["role"], s["role"]),
+                    "telegram": tg_info(tg_of_staff.get(s["id"])), "bot_vazifalari": [],
+                    "faol": True, "qoshilgan": s["date_added"]})
+    sup_tg = {r["chat_id"] for r in db.q("SELECT chat_id FROM suppliers WHERE chat_id IS NOT NULL")}
+    all_tg = {r["tg_id"] for r in db.q("SELECT tg_id FROM tg_users UNION SELECT tg_id FROM bot_xabarlari")}
+    unbound = []
+    for tg_id in sorted(all_tg - used_tg - sup_tg):
+        i = tgusers.identity(db, tg_id)
+        n = db.one("SELECT COUNT(*) AS n FROM bot_xabarlari WHERE tg_id=?", (tg_id,))["n"]
+        unbound.append({"telegram_id": tg_id, "username": ("@" + i["username"]) if i["username"] else None,
+                        "profil_ismi": i["tg_ism"] or None, "dasturdagi_ismi": i["ism"], "ism_qayerdan": i["ism_asosi"],
+                        "cliniccards_staff_id": i["staff_id"], "xabarlar": n,
+                        "birinchi": i["birinchi"], "oxirgi": i["oxirgi"]})
+    return {"xodimlar": out, "boglanmagan_telegram": unbound,
+            "sotuvchilar_telegrami": [{"sotuvchi": r["contact"] or r["name"], "firma": r["name"], "telegram_id": r["chat_id"]}
+                                      for r in db.q("SELECT * FROM suppliers WHERE chat_id IS NOT NULL ORDER BY name")],
+            "ziddiyatlar": tgusers.conflicts(db),
+            "cliniccards_holati": "ko'chirilmagan" if not cc else f"{len(cc)} xodim"}
+
+
+def _table_notes() -> dict:
+    from db import SCHEMA
+    return {m.group(1): m.group(2).strip()
+            for m in _re.finditer(r"CREATE TABLE IF NOT EXISTS (\w+)\s*\([^\n]*?--\s*([^\n]*)", SCHEMA)}
+
+
+def app_schema(db: DB) -> dict:
+    notes = _table_notes()
+    tables = []
+    for t in db.q("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"):
+        name = t["name"]
+        cols = db.q(f'PRAGMA table_info("{name}")')
+        tables.append({"jadval": name, "izoh": notes.get(name) or None,
+                       "qatorlar": db.one(f'SELECT COUNT(*) AS n FROM "{name}"')["n"],
+                       "ustunlar": [f"{c['name']} {c['type']}".strip() + (" (yashirin)" if YASHIRIN.search(c["name"]) else "")
+                                    for c in cols]})
+    return {"jadvallar": tables,
+            "izoh": "«yashirin» ustunlar (token, parol va h.k.) dastur_sorov natijasida doim bo'sh (NULL) qaytadi."}
+
+
+def app_select(db: DB, sql: str) -> dict:
+    """Dastur bazasiga faqat SELECT: alohida faqat-o'qish ulanishi, authorizer, 5 soniya, 500 qator, maxfiy ustunlar NULL."""
+    sql = str(sql or "").strip().rstrip(";").strip()
+    if not _re.match(r"(?is)^(select|with)\b", sql):
+        raise WriteError("Faqat SELECT (yoki WITH ... SELECT) so'rovi")
+    allowed = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION}
+    if hasattr(sqlite3, "SQLITE_RECURSIVE"):
+        allowed.add(sqlite3.SQLITE_RECURSIVE)
+
+    def authorizer(action, arg1, arg2, *_):
+        if action == sqlite3.SQLITE_READ and arg2 and YASHIRIN.search(arg2):
+            return sqlite3.SQLITE_IGNORE      # maxfiy ustun — qiymat o'rniga NULL
+        if action == sqlite3.SQLITE_FUNCTION and str(arg2 or "").lower() in ("load_extension", "readfile", "writefile"):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
+
+    shared = getattr(db, "path", ":memory:") == ":memory:"
+    conn = db.conn if shared else sqlite3.connect(f"file:{db.path}?mode=ro", uri=True, timeout=5)
+    if shared:
+        db.lock.acquire()
+    deadline = time.monotonic() + SQL_TIMEOUT
+    try:
+        conn.execute("PRAGMA query_only = ON")
+        conn.set_authorizer(authorizer)
+        conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10_000)
+        try:
+            cur = conn.execute(sql)
+            rows = cur.fetchmany(MAX_ROWS + 1)
+        except sqlite3.OperationalError as e:
+            if "interrupted" in str(e):
+                raise WriteError(f"So'rov {SQL_TIMEOUT:g} soniyadan oshdi — soddaroq so'rov yozing")
+            raise WriteError(f"SQL xato: {e}")
+        except (sqlite3.DatabaseError, sqlite3.Warning, ValueError) as e:
+            raise WriteError(f"SQL xato: {e}")
+        cols = [d[0] for d in cur.description or []]
+        return {"ustunlar": cols, "qatorlar": [[f"<{len(v)} bayt>" if isinstance(v, bytes) else v for v in r] for r in rows[:MAX_ROWS]], "soni": min(len(rows), MAX_ROWS),
+                "kesildi": len(rows) > MAX_ROWS}
+    finally:
+        conn.set_authorizer(None)
+        conn.set_progress_handler(None, 0)
+        if shared:
+            conn.execute("PRAGMA query_only = OFF")
+            db.lock.release()
+        else:
+            conn.close()

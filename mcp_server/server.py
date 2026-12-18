@@ -161,8 +161,9 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         instructions=("Bident art stomatologiya klinikasi ma'lumotlari (Cliniccards'dan ko'chirilgan, faqat o'qish). "
                       "Javoblarni o'zbek tilida bering, summalarni so'mda, minglik bo'shliq bilan (1 250 000 so'm). "
                       "Avval tayyor toollardan foydalaning (bemor_qidirish, bemor_kartasi, qabullar, bajarilgan_ishlar, "
-                      "moliya_hisoboti, xarajatlar, kontragentlar, kassa_harakati, ombor, shifokor_oyligi, bot_xabarlari, narxlar, "
-                      "klinika_royxatlari); ular yetmasa — baza_sxemasi, keyin sql_sorov. "
+                      "moliya_hisoboti, xarajatlar, kontragentlar, kassa_harakati, ombor, shifokor_oyligi, bot_xabarlari, xodimlar, "
+                      "narxlar, klinika_royxatlari); ular yetmasa — baza_sxemasi, keyin sql_sorov (Cliniccards nusxasi) yoki "
+                      "dastur_sxemasi, keyin dastur_sorov (hisobot dasturining o'z bazasi: sklad, hamshiralar, bot, maoshlar). "
                       "Shifokor oyligi: to'lov o'sha kuni bemorni QABUL QILGAN shifokor hisobiga, o'sha kuni qabul bo'lmasa — "
                       "bemor kartasidagi kurator bo'yicha (shifokor_oyligi tooli). "
                       "Faqat ikkita yozish amali bor: kunlik_tushumni_tasdiqlash va qabul_holatini_belgilash — ularni faqat "
@@ -833,11 +834,37 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
                 "kunlik_jamlanma": kunlar,
                 "tasdiqlangan_tushum": {dmy(k): {"summa": som(v["summa"]), "tasdiqladi": v["tasdiqladi"], "vaqt": dmy(v["vaqt"])}
                                         for k, v in d.get("tasdiqlar", {}).items()},
-                "xabarlar": [{"id": r["id"], "vaqt": dmy(r["vaqt"]), "xodim": r.get("staff_ism") or r.get("xodim") or r.get("tg_ism"),
-                              "telegram_id": r["tg_id"], "staff_id": r.get("staff_id"), "tur": r["tur"],
+                "xabarlar": [{"id": r["id"], "vaqt": dmy(r["vaqt"]), "xodim": r.get("xodim") or r.get("tg_ism"),
+                              "ism_qayerdan": r.get("ism_asosi"), "telegram_id": r["tg_id"],
+                              "username": ("@" + r["username"]) if r.get("username") else None,
+                              "staff_id": r.get("staff_id"), "tur": r["tur"],
                               "summa": som(r["summa"]) if r.get("summa") else None,
                               "matn": r["matn"], "javob": r.get("javob")} for r in rows[:MAX_ROWS]],
                 "kesildi": len(rows) > MAX_ROWS}
+
+    @mcp.tool()
+    def xodimlar() -> dict:
+        """Hisobot dasturidagi BARCHA xodimlar (faqat o'qish): ism, vazifa (shifokor, assistent, hamshira, admin...),
+        Cliniccards staff_id (bo'lsa), ulangan Telegram (id, @username), botdagi vazifalari, faol yoki yo'q, qo'shilgan sana.
+        Alohida ro'yxatlar: botga yozgan, lekin hech bir xodimga bog'lanmagan Telegram akkauntlar (o'zi aytgan ismi bilan);
+        sotuvchilarning Telegrami; bitta Telegram bir nechta xodimga ulangan ziddiyatlar.
+        Qachon: "kim botga ulangan", "Sevinchning Telegrami qaysi", "bu Telegram ID kimniki"."""
+        return ichki("GET", "/ichki/xodimlar")
+
+    @mcp.tool()
+    def dastur_sxemasi() -> dict:
+        """Hisobot DASTURINING O'Z bazasi (Cliniccards nusxasi emas): jadvallar, izohi, ustunlar va qatorlar soni.
+        Bu yerda: sklad (products, movements, reports...), hamshiralar va davomat (workers, attendance, clinic_days),
+        shifokorga berilgan maosh (doctor_payouts), bot (people, tg_users, bot_xabarlari), Claude yozuvlari va h.k.
+        dastur_sorov dan oldin chaqiring."""
+        return ichki("GET", "/ichki/sxema")
+
+    @mcp.tool()
+    def dastur_sorov(sql: str) -> dict:
+        """Hisobot dasturining o'z bazasiga FAQAT SELECT so'rovi (SQLite). Ko'pi bilan 500 qator, 5 soniya.
+        Parol, token, kalit, sessiya kabi maxfiy ustunlar doim bo'sh (NULL) qaytadi. Hech narsa yozmaydi.
+        Jadvallar: dastur_sxemasi. Cliniccards ma'lumoti uchun esa sql_sorov."""
+        return ichki("POST", "/ichki/sorov", json={"sql": sql})
 
     @mcp.tool()
     def yozuvlar_jurnali() -> dict:

@@ -67,31 +67,50 @@
     {% set ntotal = people|length + sups|length %}
     <p class="muted">Ulangan: <b>{{ nlink }}</b> / {{ ntotal }}. Ulanmaganlarga «📤 Telegram orqali yuborish» bilan havola jo'nating.
       Rollarni o'zgartirish: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a>.
-      «Cliniccards xodimi» — botga yozgan xabarlari Claude'da shu xodim nomi bilan ko'rinadi (ism mos kelsa o'zi bog'lanadi).</p>
+      Har bir akkauntning ismi va bog'lanishi — pastdagi «Telegram akkauntlar» jadvalida.</p>
     {% if bot and bot.last_error %}<div class="warnbox">Bot xatosi: {{ bot.last_error }}</div>{% endif %}
     <table>
-      <thead><tr><th>Kim</th><th>Vazifasi</th><th>Telegram</th><th>Cliniccards xodimi</th></tr></thead>
+      <thead><tr><th>Kim</th><th>Vazifasi</th><th>Telegram</th></tr></thead>
       <tbody>
       {% for x in people %}
         <tr><td>{{ x.name }}</td>
           <td class="muted" style="font-size:13px">{{ [('oladi', x.is_taker), ('tekshiradi', x.is_checker), ('admin', x.is_admin), ('davomat', x.is_attendance)]|selectattr(1)|map(attribute=0)|join(', ') or '—' }}</td>
-          <td>{{ tgcell(x, '', 'p', False) }}</td>
-          <td>{% if x.chat_id %}{% set cur = tg_staff.get(x.chat_id) %}
-            {% if cc_staff %}<select name="tgstaff_{{ x.chat_id }}" class="ccstaff">
-              <option value="">— bog'lanmagan —</option>
-              {% for st in cc_staff %}<option value="{{ st.id }}" {{ 'selected' if cur and cur.staff_id == st.id }}>{{ st.full_name }}</option>{% endfor %}
-            </select>{% if cur and cur.avto %} <span class="muted" title="Ism bo'yicha o'zi bog'landi">avto</span>{% endif %}
-            {% else %}<span class="muted">{{ cur.staff_ism if cur else '—' }}</span>{% endif %}
-          {% else %}<span class="muted">—</span>{% endif %}</td></tr>
+          <td>{{ tgcell(x, '', 'p', False) }}</td></tr>
       {% endfor %}
       {% for x in sups %}
         <tr><td>{{ x.contact or x.name }}{% if x.contact %} <span class="muted">· {{ x.name }}</span>{% endif %}</td>
           <td class="muted" style="font-size:13px">sotuvchi</td>
-          <td>{{ tgcell(x, '', 's', False) }}</td><td></td></tr>
+          <td>{{ tgcell(x, '', 's', False) }}</td></tr>
       {% endfor %}
-      {% if not ntotal %}<tr><td colspan="4" class="muted">Hali hech kim qo'shilmagan: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a>.</td></tr>{% endif %}
+      {% if not ntotal %}<tr><td colspan="3" class="muted">Hali hech kim qo'shilmagan: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a>.</td></tr>{% endif %}
       </tbody>
     </table>
+    <h3 id="tg" style="margin:18px 0 6px">Telegram akkauntlar — har biri o'z ismi bilan</h3>
+    <p class="muted">Botga yozgan yoki ulangan har bir akkaunt. Xabarlar (va Claude'dagi bot_xabarlari) shu yerdagi ism bilan ko'rinadi:
+      siz yozgan ism → Cliniccards xodimi → dastur xodimi → odamning o'zi aytgan ismi. Bu yerda o'zgartirsangiz, eski xabarlar ham yangi ism bilan chiqadi.
+      «Dastur xodimi» — bot vazifalari (sklad, davomat, admin) shu xodimniki bo'ladi; bitta akkaunt faqat bitta xodimga ulanadi.</p>
+    {% if tg_conflicts %}<div class="warnbox">Bitta Telegram akkaunt bir nechta xodimga ulangan (eski xato):
+      {% for c in tg_conflicts %}<br>ID {{ c.chat_id }}: {{ c.xodimlar }}{% endfor %}
+      <br>Quyidagi jadvalda «Dastur xodimi»ni to'g'ri tanlab «Saqlash» bosing.</div>{% endif %}
+    <div class="scroll"><table>
+      <thead><tr><th>Telegram</th><th>Ism (dasturda)</th><th>Dastur xodimi</th><th>Cliniccards xodimi</th><th class="r">Xabar</th></tr></thead>
+      <tbody>
+      {% for a in tg_accounts %}
+        <tr><td>{{ a.tg_ism or '—' }}{% if a.username %} <span class="muted">@{{ a.username }}</span>{% endif %}<br><span class="muted" style="font-size:12px">ID {{ a.tg_id }}</span></td>
+          <td><input name="tgname_{{ a.tg_id }}" value="{{ a.admin_ism }}" placeholder="{{ a.ism }}" style="width:100%;min-width:150px">
+            <br><span class="muted" style="font-size:12px">hozir: <b>{{ a.ism }}</b>{% if a.ozi_aytgan %} · o'zi: «{{ a.ozi_aytgan }}»{% endif %}</span></td>
+          <td><select name="tgperson_{{ a.tg_id }}"><option value="">—</option>
+            {% for p in bot_people %}<option value="{{ p.id }}" {{ 'selected' if p.id == a.person_id }}>{{ p.name }}</option>{% endfor %}
+          </select></td>
+          <td>{% if cc_staff %}<select name="tgstaff_{{ a.tg_id }}" class="ccstaff">
+              <option value="">— bog'lanmagan —</option>
+              {% for st in cc_staff %}<option value="{{ st.id }}" {{ 'selected' if a.staff_id == st.id }}>{{ st.full_name }}</option>{% endfor %}
+            </select>{% if a.staff_avto %} <span class="muted" title="Ism bo'yicha yoki odamning o'zi tanlagan — tekshiring">avto</span>{% endif %}
+            {% else %}<span class="muted">{{ a.staff_ism or '—' }}</span>{% endif %}</td>
+          <td class="r">{{ a.xabarlar }}</td></tr>
+      {% else %}<tr><td colspan="5" class="muted">Hali hech kim botga yozmagan.</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
   </section>
   <div class="savebar"><button class="btn primary" type="submit">Saqlash</button></div>
 </form>
