@@ -19,10 +19,10 @@ _state: dict = {"db": None, "bot": None}
 
 STATUS_UZ = {"soraldi": "javob kutilmoqda", "olinmadi": "olinmadi", "kiritilmoqda": "kiritilmoqda",
              "tekshiruvda": "tekshiruvda", "tasdiqlandi": "tasdiqlandi", "farq": "farq bilan tasdiqlandi",
-             "cc_chiqarildi": "Cliniccards'dan chiqarildi",
+             "cc_chiqarildi": "Cliniccards'dan chiqarildi", "adminda": "adminga yuborildi", "tekshirildi": "tekshirildi",
              "taklif": "taklif (admin qarori kutilmoqda)", "yuborildi": "sotuvchiga yuborildi",
              "qabul": "sotuvchi qabul qildi", "keldi": "keldi (kirim qilindi)", "bekor": "bekor qilindi"}
-STATUS_CLS = {"tasdiqlandi": "good", "cc_chiqarildi": "good", "olinmadi": "good", "farq": "warn", "tekshiruvda": "warn",
+STATUS_CLS = {"adminda": "warn", "tekshirildi": "good", "tasdiqlandi": "good", "cc_chiqarildi": "good", "olinmadi": "good", "farq": "warn", "tekshiruvda": "warn",
               "soraldi": "off", "kiritilmoqda": "off", "taklif": "warn", "yuborildi": "warn", "qabul": "warn",
               "keldi": "good", "bekor": "off"}
 STOCK_CLS = {"tugagan": "bad", "kam": "warn", "yetarli": "good"}
@@ -67,7 +67,7 @@ def setup(app, templates, auth, service):
         value = sum(max(0, r["qty"]) * r["last_price"] for r in all_rows)
         view = v if v in ("list", "cards") else request.cookies.get("sklad_view", "list")
         photos = {r["product_id"] for r in db.q("SELECT product_id FROM product_photos")}
-        resp = page(request, "sklad.html", rows=rows, all_count=len(all_rows), f=f, counts=counts, status=stock.status,
+        resp = page(request, "sklad.html", unwritten=stock.unwritten(db), rows=rows, all_count=len(all_rows), f=f, counts=counts, status=stock.status,
                     value=value, rows_value=sum(max(0, r["qty"]) * r["last_price"] for r in rows), view=view,
                     photos=photos, synced=db.meta("stock_synced"), sklad_boshi=db.meta("sklad_boshi"),
                     today=_dt.now(TZ).date().isoformat())
@@ -300,7 +300,21 @@ def setup(app, templates, auth, service):
         for it in db.q("""SELECT ri.*, p.name, p.unit FROM report_items ri JOIN products p ON p.id=ri.product_id
                           WHERE ri.report_id IN (SELECT id FROM reports ORDER BY id DESC LIMIT 200)"""):
             items.setdefault(it["report_id"], []).append(it)
-        return page(request, "reports.html", reps=reps, items=items)
+        lines = {}
+        for ln in db.q("""SELECT l.*, p.name AS pname, p.unit FROM report_lines l LEFT JOIN products p ON p.id=l.product_id
+                          WHERE l.report_id IN (SELECT id FROM reports ORDER BY id DESC LIMIT 200) ORDER BY l.id"""):
+            lines.setdefault(ln["report_id"], []).append(ln)
+        return page(request, "reports.html", reps=reps, items=items, lines=lines, unwritten=stock.unwritten(db),
+                    all_products=db.q("SELECT id, name, unit FROM products ORDER BY name"))
+
+    @router.post("/sklad/qator/{line_id}")
+    def line_product(line_id: int, product_id: str = Form(""), _=Depends(auth)):
+        """Xodim yozgan qatorni skladdagi mahsulotga qo'lda bog'lash (bot o'zi topa olmagan bo'lsa)."""
+        db = get_db()
+        if product_id and not db.one("SELECT 1 FROM products WHERE id=?", (product_id,)):
+            raise HTTPException(400, "Mahsulot topilmadi")
+        db.run("UPDATE report_lines SET product_id=? WHERE id=?", (product_id or None, line_id))
+        return RedirectResponse("/sklad/hisobotlar?xabar=Saqlandi", status_code=303)
 
     @router.get("/buyurtmalar")
     def orders(request: Request, _=Depends(auth)):
@@ -347,3 +361,28 @@ def setup(app, templates, auth, service):
         _state["bot"] = botmod.start_background(get_db(), token, os.environ.get("KLINIKA_NOMI", "Biodent"),
                                                 os.environ.get("SKLAD_SOROV_VAQTI", "19:00"),
                                                 os.environ.get("DAVOMAT_VAQTI", "20:00"))
+        import threading
+        threading.Thread(target=stock_watch, daemon=True).start()
+
+    def stock_watch():
+        """Har soatda Cliniccards skladini yangilaydi; har kuni ESLATMA_VAQTI da (standart 10:00)
+        spisat qilinmaganlar haqida adminlarga eslatadi."""
+        import time
+        at = os.environ.get("ESLATMA_VAQTI", "10:00")
+        last_sync = 0.0
+        while True:
+            db = get_db()
+            try:
+                if db.meta("stock_synced") and time.time() - last_sync > 3600:
+                    last_sync = time.time()
+                    svc = service()
+                    stock.sync(db, svc.client, stock.start_date(db, svc.start_date))
+                    if get_bot():
+                        get_bot().propose_orders()
+                t = _dt.now(TZ)
+                if get_bot() and t.strftime("%H:%M") >= at and db.meta("last_unwritten_day") != t.strftime("%Y-%m-%d"):
+                    db.set_meta("last_unwritten_day", t.strftime("%Y-%m-%d"))
+                    get_bot().remind_unwritten()
+            except Exception as e:  # tarmoq xatosi — keyingi safar
+                print("sklad kuzatuvi:", e)
+            time.sleep(60)

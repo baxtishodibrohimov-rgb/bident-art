@@ -3,9 +3,10 @@
 Tartib:
 - Birinchi sinxronlashda Cliniccards'dagi BARCHA nakladnoylardan boshlang'ich qoldiq hisoblanadi
   (kirim +, chiqim/hisobdan chiqarish/qaytarish −, skladlar orasidagi ko'chirish hisobga olinmaydi).
-- Keyingi sinxronlashlarda faqat YANGI kirim nakladnoylari qo'shiladi.
-  Chiqim esa bot orqali (xodim hisoboti + tekshiruvchi tasdig'i) yoziladi, shuning uchun
-  Cliniccards'dagi yangi chiqim nakladnoylari qayta hisoblanmaydi — ikki marta ayrilmasin.
+- Keyingi sinxronlashlarda YANGI kirim (+) va spisaniye (−) nakladnoylari qo'shiladi:
+  dasturdagi sklad Cliniccards'ning «datchigi» — qoldiqni o'zi kamaytirmaydi.
+- Xodim botda «nima oldim» deb yozadi. Aytilgani Cliniccards'da spisat qilinmagan bo'lsa,
+  `unwritten()` ogohlantiradi: «Cliniccards'da spisat qiling».
 - «Skladni qaytadan boshlash» (reset): hamma qoldiq 0 qilinadi, mahsulotlar yashiriladi va
   faqat tanlangan sanadan keyingi KIRIM nakladnoylari hisoblanadi. Kirim kelgan mahsulot
   yana ko'rinadi; kirimi yo'q mahsulot ro'yxatda chiqmaydi.
@@ -122,7 +123,10 @@ def sync(db: DB, client, start: date, end: date | None = None) -> dict:
                 continue
             db.conn.execute("INSERT INTO seen_invoices(invoice_id) VALUES(?)", (inv_id,))
             sign = invoice_sign(inv)
-            if sign == 0 or (not first and sign < 0):
+            if sign == 0:
+                continue
+            # qayta boshlangan kun (va undan oldingi) chiqimlari — nollash, ular hisoblanmaydi
+            if sign < 0 and fresh and str(inv.get("date") or "")[:10] <= (db.meta("sklad_boshi") or ""):
                 continue
             sup = ensure_supplier(db, inv.get("supplier_name"), inv.get("supplier_id")) if sign > 0 else None
             for item in inv.get("invoice_items") or []:
@@ -131,7 +135,7 @@ def sync(db: DB, client, start: date, end: date | None = None) -> dict:
                     db.conn.execute("INSERT INTO products(id, name, unit, active) VALUES(?,?,?,?)",
                                     (pid, f"Mahsulot #{pid}", item.get("measure_name") or "", 0 if fresh else 1))
                 count = _num(item.get("count"))
-                kind = "boshlangich" if first else "kirim"
+                kind = "boshlangich" if first else ("kirim" if sign > 0 else "spisaniye")
                 db.move(pid, sign * count, kind, f"nakladnoy {inv.get('invoice_number') or inv_id}",
                         f"{inv.get('date') or ''} {inv.get('supplier_name') or inv.get('type') or ''}".strip())
                 if sign > 0:
@@ -149,6 +153,71 @@ def sync(db: DB, client, start: date, end: date | None = None) -> dict:
     db.set_meta("stock_synced", now())
     return {"products": len(products), "new_products": added, "invoices": len(invoices),
             "first": first, "new_income_items": new_income}
+
+
+# --- xodim botga yozgan «nima oldim» matni ---------------------------------
+import re as _re
+
+_QTY = _re.compile(r"(?<![^\W\d_])(\d+(?:[.,]\d+)?)\s*(ta|dona|x|шт|штук|pcs)?\b", _re.I)
+
+
+def parse_taken(text: str) -> list[tuple[str, str, float]]:
+    """«Mikroimplant 2 ta\nBreket 4 ta» → [(qator, nom, son)]. Son yozilmasa 1 deb olinadi."""
+    out = []
+    for raw in _re.split(r"[\n;]+|,(?!\d)", text or ""):
+        raw = raw.strip(" \t-–—•*.")
+        if not raw:
+            continue
+        found = list(_QTY.finditer(raw))
+        # birlik («ta») bilan yozilgan son ustun; bo'lmasa oxirgi son
+        m = next((x for x in reversed(found) if x.group(2)), found[-1] if found else None)
+        if m:
+            qty = float(m.group(1).replace(",", "."))
+            name = (raw[:m.start()] + " " + raw[m.end():])
+        else:
+            qty, name = 1.0, raw
+        name = " ".join(name.replace(":", " ").replace("—", " ").replace("–", " ").split()).strip(" -")
+        if name and qty > 0:
+            out.append((raw, name, qty))
+    return out
+
+
+def match_product(db: DB, name: str) -> str | None:
+    """Nomga skladdagi bitta mahsulot aniq mos kelsa, uning id si."""
+    rows = db.q("SELECT id, name FROM products")
+    low = name.lower()
+    exact = [r for r in rows if r["name"].lower() == low]
+    if len(exact) == 1:
+        return exact[0]["id"]
+    for cand in (search(db, name, 50), search(db, name.split()[0], 50) if len(name.split()[0]) >= 4 else []):
+        if len(cand) == 1:
+            return cand[0]["id"]
+    return None
+
+
+def unwritten(db: DB) -> list[dict]:
+    """Xodimlar botda «oldim» degan, lekin Cliniccards'da hali spisat qilinmagan mahsulotlar.
+
+    Sklad boshlangan kundan keyingi: xodimlar aytgani − Cliniccards spisaniyesi (har mahsulot bo'yicha)."""
+    since = db.meta("sklad_boshi") or "0000-00-00"
+    taken = db.q("""SELECT l.product_id, p.name, p.unit, SUM(l.qty) AS q, MIN(r.day) AS first_day,
+                           GROUP_CONCAT(DISTINCT pe.name) AS who
+                    FROM report_lines l JOIN reports r ON r.id=l.report_id JOIN products p ON p.id=l.product_id
+                    JOIN people pe ON pe.id=r.person_id
+                    WHERE l.product_id IS NOT NULL AND r.day >= ? GROUP BY l.product_id""", (since,))
+    out = []
+    for t in taken:
+        w = db.one("SELECT -COALESCE(SUM(delta), 0) AS w FROM movements WHERE product_id=? AND kind='spisaniye'",
+                   (t["product_id"],))["w"]
+        if t["q"] - w > 1e-9:
+            out.append({"product_id": t["product_id"], "name": t["name"], "unit": t["unit"], "taken": t["q"],
+                        "written": w, "missing": t["q"] - w, "since": t["first_day"], "who": t["who"]})
+    return sorted(out, key=lambda x: x["since"])
+
+
+def unmatched_lines(db: DB) -> list:
+    return db.q("""SELECT l.*, r.day, pe.name AS person FROM report_lines l JOIN reports r ON r.id=l.report_id
+                   JOIN people pe ON pe.id=r.person_id WHERE l.product_id IS NULL ORDER BY r.day DESC, l.id""")
 
 
 def status(p) -> str:

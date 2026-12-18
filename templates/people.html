@@ -8,8 +8,8 @@
   {% if '404' in bot.last_error or '401' in bot.last_error %}<br><b>Bot tokeni noto'g'ri.</b> @BotFather → /mybots → bot → API Token dan tokenni oling va serverda <code>cd /root/bident-art && bash deploy/sozla.sh</code> bilan qayta kiriting. Token tuzalmaguncha ulanish havolalari ishlamaydi.{% endif %}</div>
 {% elif not bot %}<div class="warnbox">Telegram bot ulanmagan: serverda <code>bash deploy/sozla.sh</code> bilan <b>TELEGRAM_BOT_TOKEN</b> kiriting.</div>{% endif %}
 <div class="card">
-  <p style="margin:0 0 8px"><b>Vazifalar:</b> <b>Oladi</b> — har kuni bot «skladdan narsa oldingizmi?» deb so'raydi. <b>Tekshiradi</b> — skladga borib qoldiqni tasdiqlaydi.
-  <b>Admin</b> — «Cliniccards'dan chiqaring» xabari, buyurtma takliflari va davomat natijasi keladi.
+  <p style="margin:0 0 8px"><b>Vazifalar:</b> <b>Oladi</b> — har kuni bot «skladdan narsa oldingizmi?» deb so'raydi. <b>Tekshiradi</b> — admin yuborgan hisobotni skladda tekshiradi.
+  <b>Admin</b> — xodimlar nima olgani, «spisat qilinmagan» eslatmasi, buyurtma takliflari va davomat natijasi keladi.
   <b>Davomat</b> — har kuni «bugun klinika ishladimi, kimlar keldi?» deb so'raladi.</p>
   <p class="muted" style="margin:0">Ulash: «📤 Telegram orqali yuborish» ni bosing → Telegram ochiladi → odamni tanlab yuboring (biznes akkauntdan ham bo'ladi).
   U havolani ochib «Start» bossa, shu yerda <b>✓ Ulangan</b> va uning Telegram nomi chiqadi, adminlarga «✅ Botga ulandi» xabari keladi. Sklad so'rovi: <b>{{ ask_time }}</b>, davomat so'rovi: <b>{{ att_time }}</b> (Toshkent vaqti; SKLAD_SOROV_VAQTI, DAVOMAT_VAQTI).</p>

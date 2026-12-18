@@ -74,6 +74,14 @@ CREATE TABLE IF NOT EXISTS report_items (
     expected_after REAL,
     actual_after REAL
 );
+CREATE TABLE IF NOT EXISTS report_lines (   -- xodim botga yozgan erkin matn qatorlari: «Mikroimplant 2 ta»
+    id INTEGER PRIMARY KEY,
+    report_id INTEGER NOT NULL REFERENCES reports(id),
+    raw TEXT NOT NULL,
+    name TEXT NOT NULL,
+    qty REAL NOT NULL,
+    product_id TEXT REFERENCES products(id)   -- skladdagi mahsulotga moslangan bo'lsa
+);
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY,
     product_id TEXT NOT NULL REFERENCES products(id),
@@ -179,6 +187,7 @@ class DB:
                 ("people", "tg_name", "TEXT DEFAULT ''"),      # ulangan Telegram akkaunt (ism @username)
                 ("suppliers", "tg_name", "TEXT DEFAULT ''"),
                 ("people", "linked_at", "TEXT"),
+                ("reports", "text", "TEXT DEFAULT ''"),
                 ("suppliers", "linked_at", "TEXT"),
             ):  # eski bazaga yangi ustunlar
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}

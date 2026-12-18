@@ -1,0 +1,14 @@
+{% if unwritten %}
+<section class="panel warnpanel" style="padding:12px 16px;margin:10px 0;border:1px solid var(--warn)">
+  <h2 style="margin:0 0 4px;font-size:17px;color:var(--warn)">⚠ Cliniccards'da spisat qilinmagan — {{ unwritten|length }} ta mahsulot</h2>
+  <p class="muted" style="margin:0 0 8px">Xodimlar botda «oldim» degan, lekin Cliniccards'da (Склад → Списание) hali chiqarilmagan. Spisat qilgach, «Cliniccards'dan yangilash» bosing — ro'yxatdan o'zi yo'qoladi.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Mahsulot</th><th class="r">Olingan</th><th class="r">Spisat qilingan</th><th class="r">Spisat qiling</th><th>Kim oldi</th><th>Qachondan</th></tr></thead>
+    <tbody>{% for u in unwritten %}
+      <tr><td><a class="rowlink" href="/sklad/mahsulot/{{ u.product_id }}">{{ u.name }}</a></td><td class="r">{{ u.taken|son }}</td>
+        <td class="r">{{ u.written|son }}</td><td class="r" style="color:var(--warn);font-weight:700">{{ u.missing|son }} {{ u.unit }}</td>
+        <td>{{ u.who }}</td><td class="num">{{ u.since[8:10] }}.{{ u.since[5:7] }}.{{ u.since[:4] }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}

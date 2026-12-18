@@ -103,7 +103,7 @@ def test_opening_balance_and_new_income(env):
     p1 = db.one("SELECT * FROM products WHERE id='1'")
     assert p1["last_price"] == 45000 and p1["supplier_id"] is not None
     assert db.one("SELECT name FROM suppliers")["name"] == "Dental Market"
-    # yangi kirim qo'shiladi, yangi chiqim nakladnoyi esa qayta ayrilmaydi (bot orqali hisoblanadi)
+    # yangi kirim qo'shiladi, Cliniccards spisaniyesi ayriladi (dastur — Cliniccards «datchigi»)
     NEW_INVOICES.extend([
         {"invoice_id": "20", "type": "INCOME", "date": "2026-11-05", "supplier_name": "Dental Market",
          "invoice_items": [{"product_id": 1, "count": 5, "price": 47000}]},
@@ -112,10 +112,10 @@ def test_opening_balance_and_new_income(env):
     res = stock.sync(db, client, date(2015, 1, 1), date(2026, 11, 8))
     assert not res["first"] and res["new_income_items"] == 1
     p1 = db.one("SELECT * FROM products WHERE id='1'")
-    assert p1["qty"] == 12 and p1["last_price"] == 47000
+    assert p1["qty"] == 10 and p1["last_price"] == 47000          # 7 + 5 − 2
     # takroriy sinxron hech narsani o'zgartirmaydi
     stock.sync(db, client, date(2015, 1, 1), date(2026, 11, 8))
-    assert db.one("SELECT qty FROM products WHERE id='1'")["qty"] == 12
+    assert db.one("SELECT qty FROM products WHERE id='1'")["qty"] == 10
 
 
 def test_full_flow(env):
@@ -134,38 +134,47 @@ def test_full_flow(env):
     bot.handle(msg(999, "/start notanish"))
     assert "maxsus havola" in tg.last(999)[1]
 
-    # kunlik so'rov
+    # kunlik so'rov → «Ha» → bitta xabarda ro'yxat
     assert bot.ask_takers() == 1 and bot.ask_takers() == 0   # bir kunda bir marta
     chat, text, buttons = tg.last(101)
-    assert "skladdan" in text and buttons[0].startswith("r:yes:")
+    assert "Assalomu alaykum, azizlar!" in text and "skladdan" in text and buttons[0].startswith("r:yes:")
     bot.handle(btn(101, buttons[0]))
-    bot.handle(msg(101, "plomba"))
-    pick = tg.last(101)[2]
-    assert pick == ["pick:1"]
-    bot.handle(btn(101, "pick:1"))
-    bot.handle(msg(101, "abc"))
-    assert "son" in tg.last(101)[1]
-    bot.handle(msg(101, "3"))
-    chat, text, buttons = tg.last(101)
-    assert "Kompozit plomba A2 — 3 dona" in text
-    bot.handle(btn(101, buttons[1]))   # Tugatdim
+    assert "Mikroimplant 2 ta" in tg.last(101)[1]          # namuna
+    bot.handle(msg(101, "Kompozit plomba 3 ta\nUbistezin 2\nNoma'lum narsa 1 ta"))
+    assert tg.last(101)[1] == "Rahmat, sog' bo'ling! 🙏"
+    lines = db.q("SELECT name, qty, product_id FROM report_lines ORDER BY id")
+    assert [(r["name"], r["qty"], r["product_id"]) for r in lines] == [
+        ("Kompozit plomba", 3, "1"), ("Ubistezin", 2, "2"), ("Noma'lum narsa", 1, None)]
+    assert db.one("SELECT qty FROM products WHERE id='1'")["qty"] == 7        # bot qoldiqni o'zi kamaytirmaydi
 
-    # tekshiruvchiga: 7 − 3 = 4 qolishi kerak
+    # adminga → tekshiruvchiga yuborish
+    chat, text, buttons = tg.last(103)
+    assert "📦 Ali" in text and "skladdan oldi" in text and "Kompozit plomba — 3 dona" in text
+    assert buttons == [f"fwd:{db.one('SELECT id FROM reports')['id']}"]
+    bot.handle(btn(101, buttons[0]))                     # xodim bossa — hech narsa bo'lmaydi
+    assert db.one("SELECT status FROM reports")["status"] == "adminda"
+    bot.handle(btn(103, buttons[0]))
+    assert "Tekshiruvchiga yuborildi: Vali" in tg.last(103)[1]
     chat, text, buttons = tg.last(102)
-    assert "4 dona qolishi kerak" in text and buttons[0].startswith("chk:ok:")
+    assert "🔍 Tekshiring: Ali" in text and buttons[0].startswith("chk:ok:")
     bot.handle(btn(102, buttons[0]))
+    assert db.one("SELECT status FROM reports")["status"] == "tekshirildi"
+    assert "✅ Vali tekshirdi" in tg.last(103)[1]
+
+    # Cliniccards'da spisat qilinmagan → ogohlantirish; spisat qilingach yo'qoladi
+    un = {u["name"]: u["missing"] for u in stock.unwritten(db)}
+    assert un == {"Kompozit plomba A2": 3, "Anestetik Ubistezin": 2}
+    assert bot.remind_unwritten() == 2 and "spisat qilinmagan" in tg.last(103)[1]
+    NEW_INVOICES.append({"invoice_id": "40", "type": "OUTCOME", "date": "2026-11-08",
+                         "invoice_items": [{"product_id": 1, "count": 3}, {"product_id": 2, "count": 1}]})
+    stock.sync(db, client, date(2015, 1, 1), date(2026, 11, 8))
+    assert {u["name"]: u["missing"] for u in stock.unwritten(db)} == {"Anestetik Ubistezin": 1}
     assert db.one("SELECT qty FROM products WHERE id='1'")["qty"] == 4
 
-    # adminga: Cliniccards'dan chiqarish + buyurtma taklifi (4 ≤ 5)
-    admin_msgs = [m for m in tg.sent if m[0] == 103]
-    cc = [m for m in admin_msgs if "Cliniccards'dan chiqarish" in m[1]][0]
-    offer = [m for m in admin_msgs if "kam qoldi" in m[1]][0]
+    # buyurtma taklifi (4 ≤ 5) → sotuvchi
+    assert bot.propose_orders() == 1 and bot.propose_orders() == 0
+    offer = [m for m in tg.sent if m[0] == 103 and "kam qoldi" in m[1]][0]
     assert "10 dona × 45 000 = ~450 000 so'm" in offer[1]
-    bot.handle(btn(103, cc[2][0]))
-    assert db.one("SELECT status FROM reports")["status"] == "cc_chiqarildi"
-
-    # takroriy taklif yo'q
-    assert bot.propose_orders() == 0
     bot.handle(btn(103, offer[2][0]))  # Yuborish
     chat, text, buttons = tg.last(200)
     assert "buyurtma" in text and "Kompozit plomba A2 — 10 dona" in text
@@ -178,28 +187,34 @@ def test_full_flow(env):
     assert db.one("SELECT status FROM orders")["status"] == "qabul"
 
 
-def test_checker_finds_difference(env):
+def test_manual_report_and_unmatched_line(env, tmp_path, monkeypatch):
     db, client, tg, bot = env
     stock.sync(db, client, date(2015, 1, 1), date(2026, 11, 8))
-    t_ali, t_vali, t_boss = add_person(db, "Ali", taker=1), add_person(db, "Vali", checker=1), add_person(db, "Boss", admin=1)
-    for chat, tok in ((101, t_ali), (102, t_vali), (103, t_boss)):
+    t_ali, t_boss = add_person(db, "Ali", taker=1), add_person(db, "Boss", admin=1)
+    for chat, tok in ((101, t_ali), (103, t_boss)):
         bot.handle(msg(chat, f"/start {tok}"))
     bot.handle(msg(101, "/oldim"))
-    bot.handle(msg(101, "ubistezin"))
-    bot.handle(btn(101, "pick:2"))
-    bot.handle(msg(101, "5"))
-    bot.handle(btn(101, tg.last(101)[2][1]))
-    chat, text, buttons = tg.last(102)
-    assert "45 karpula qolishi kerak" in text
-    bot.handle(btn(102, buttons[1]))   # Noto'g'ri
-    assert "haqiqatda nechta" in tg.last(102)[1]
-    bot.handle(msg(102, "40"))
-    assert db.one("SELECT qty FROM products WHERE id='2'")["qty"] == 40
-    assert db.one("SELECT status FROM reports")["status"] == "farq"
-    farq = [m for m in tg.sent if m[0] == 103 and "farq" in m[1]][0][1]
-    assert "kutilgan 45, haqiqatda 40 (-5 karpula)" in farq
-    kinds = [r["kind"] for r in db.q("SELECT kind FROM movements WHERE product_id='2' ORDER BY id")]
-    assert kinds == ["boshlangich", "chiqim", "tuzatish"]
+    bot.handle(msg(101, "..."))
+    assert "Tushunmadim" in tg.last(101)[1]
+    bot.handle(msg(101, "Paxta 2 ta"))
+    assert "Rahmat" in tg.last(101)[1]
+    bot.handle(btn(103, tg.last(103)[2][0]))
+    assert "Tekshiruvchi botga ulanmagan" in tg.last(103)[1]
+    # saytda qo'lda bog'lash
+    monkeypatch.setenv("HISOBOT_PAROL", "maxfiy")
+    import app as webapp
+    import sklad_routes
+    from fastapi.testclient import TestClient
+    monkeypatch.setitem(sklad_routes._state, "db", db)
+    monkeypatch.setattr(webapp, "attempts", __import__("auth").Attempts())
+    c = TestClient(webapp.app)
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    r = c.get("/sklad/hisobotlar")
+    assert "Paxta — 2" in r.text and "skladda topilmadi" in r.text and "spisat qilinmagan" not in r.text
+    lid = db.one("SELECT id FROM report_lines")["id"]
+    r = c.post(f"/sklad/qator/{lid}", data={"product_id": "2"}, follow_redirects=True)
+    assert "→ Anestetik Ubistezin" in r.text and "spisat qilinmagan" in r.text
+    assert "spisat qilinmagan" in c.get("/sklad").text
 
 
 def test_no_and_unlinked_supplier(env):

@@ -3,32 +3,28 @@
 # [kimdan ("bot" | "men"), matn, tugmalar]
 CHATS = {
     "Sklad hisoboti": {"who": "Xodim · Oladi", "msgs": [
-        ("bot", "Assalomu alaykum, Aziza!\nBugun skladdan biror narsa oldingizmi?", ["Ha, oldim", "Yo'q"]),
+        ("bot", "Assalomu alaykum, azizlar!\nBugun (18.12.2026) skladdan biror narsa oldingizmi?", ["Ha, oldim", "Yo'q"]),
         ("men", "Ha, oldim", None),
-        ("bot", "Qaysi mahsulotni oldingiz? Nomini (yoki bir qismini) yozing.", None),
-        ("men", "plomba", None),
-        ("bot", "Qaysi biri?", ["Kompozit plomba A2 (7 dona)"]),
-        ("men", "Kompozit plomba A2", None),
-        ("bot", "Kompozit plomba A2 — nechta oldingiz? (dona)", None),
-        ("men", "3", None),
-        ("bot", "Yozildi:\n• Kompozit plomba A2 — 3 dona", ["Yana qo'shish", "Tugatdim"]),
-        ("men", "Tugatdim", None),
-        ("bot", "Rahmat! Hisobot tekshiruvchiga yuborildi.", None),
-    ]},
-    "Sklad tekshiruvi": {"who": "Tekshiruvchi", "msgs": [
-        ("bot", "Sklad tekshiruvi. Aziza Karimova bugun oldi:\n• Kompozit plomba A2 — 3 dona → skladda 4 dona qolishi kerak\n\n"
-                "Skladga borib tekshiring. Qoldiq to'g'rimi?", ["To'g'ri", "Noto'g'ri"]),
-        ("men", "To'g'ri", None),
-        ("bot", "Rahmat! Qoldiq yangilandi.", None),
+        ("bot", "Olgan mahsulotlaringiz nomi va sonini yozing, har birini yangi qatordan. Masalan:\n"
+                "Mikroimplant 2 ta\nBreket 4 ta\nKompozit A2 1 ta", None),
+        ("men", "Mikroimplant 2 ta\nBreket 4 ta\nKompozit A2 1 ta", None),
+        ("bot", "Rahmat, sog' bo'ling! 🙏", None),
     ]},
     "Admin": {"who": "Admin", "msgs": [
-        ("bot", "Tekshirildi. Aziza Karimova bugun oldi:\n• Kompozit plomba A2 — 3 dona\n\n"
-                "Cliniccards'dan chiqarish kerak (Склад → Списание).", ["Chiqarildi"]),
+        ("bot", "📦 Sevinch 18.12.2026 kuni skladdan oldi:\n• Mikroimplant — 2 ta\n• Breket — 4 ta\n• Kompozit A2 — 1 ta",
+         ["Tekshiruvchiga yuborish"]),
+        ("men", "Tekshiruvchiga yuborish", None),
+        ("bot", "Tekshiruvchiga yuborildi: Havoxon.", None),
+        ("bot", "✅ Havoxon tekshirdi: Sevinch 18.12.2026 kuni olgan narsalar.", None),
+        ("bot", "⚠️ Cliniccards'da spisat qilinmagan (Склад → Списание):\n• Mikroimplant — 2 ta (Sevinch)", None),
         ("bot", "Skladda kam qoldi: Kompozit plomba A2 — 4 dona (chegara 5).\nTaklif: 10 dona × 45 000 = ~450 000 so'm\n"
                 "Sotuvchi: Dental Market\n\nSotuvchiga buyurtma yuborilsinmi?", ["Yuborish", "Bekor"]),
-        ("men", "Yuborish", None),
-        ("bot", "Buyurtma Dental Market'ga yuborildi: Kompozit plomba A2 — 10 dona", None),
-        ("bot", "Dental Market buyurtmani qabul qildi: Kompozit plomba A2 — 10 dona", None),
+    ]},
+    "Sklad tekshiruvi": {"who": "Tekshiruvchi", "msgs": [
+        ("bot", "🔍 Tekshiring: Sevinch 18.12.2026 kuni skladdan oldi:\n• Mikroimplant — 2 ta\n• Breket — 4 ta\n"
+                "• Kompozit A2 — 1 ta\n\nYuborgan: Havoxon", ["Tekshirdim ✓"]),
+        ("men", "Tekshirdim ✓", None),
+        ("bot", "Rahmat! Belgilandi: tekshirildi.", None),
     ]},
     "Sotuvchi": {"who": "Sotuvchi", "msgs": [
         ("bot", "Assalomu alaykum! Biodent klinikasidan buyurtma:\nKompozit plomba A2 — 10 dona\n\n"

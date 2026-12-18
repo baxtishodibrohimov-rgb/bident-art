@@ -3,10 +3,10 @@
 Ish tartibi:
 1. Har kuni SKLAD_SOROV_VAQTI da (standart 18:00) bot «olib ketuvchi» xodimlardan so'raydi:
    «Bugun skladdan narsa oldingizmi?» — [Ha] [Yo'q].
-2. «Ha» bo'lsa: mahsulot nomini yozadi → ro'yxatdan tanlaydi → sonini yozadi → [Yana qo'shish] [Tugatdim].
-3. Tekshiruvchiga: «Skladda shu mahsulotlar shuncha qolishi kerak. To'g'rimi?» — [To'g'ri] [Noto'g'ri].
-   «Noto'g'ri» bo'lsa, har bir mahsulotning haqiqiy sonini so'raydi va qoldiqni shunga tenglashtiradi.
-4. Adminlarga: «Cliniccards'dan chiqaring: ...» — [Chiqarildi].
+2. «Ha» bo'lsa: olgan mahsulotlarini bitta xabarda yozadi («Mikroimplant 2 ta» ...) → «Rahmat, sog' bo'ling!».
+3. Adminga: «Sevinch skladdan oldi: ...» — [Tekshiruvchiga yuborish].
+4. Tekshiruvchiga: «Tekshiring: ...» — [Tekshirdim ✓] → adminga xabar.
+   Bot qoldiqni o'zi kamaytirmaydi: Cliniccards'da spisat qilinmagani dasturda ogohlantirish bo'lib chiqadi.
 5. Kam qolgan mahsulot uchun adminlarga taklif: «... buyurtma beraymi?» — [Yuborish] [Bekor].
    «Yuborish» → sotuvchiga buyurtma xabari — [Qabul qildim].
 
@@ -114,7 +114,8 @@ class Bot:
                 continue
             rid = self.db.run("INSERT INTO reports(person_id, day, status, created_at) VALUES(?,?,?,?)",
                               (p["id"], day, "soraldi", now()))
-            self.send(p["chat_id"], f"Assalomu alaykum, {p['name']}!\nBugun ({day}) skladdan biror narsa oldingizmi?",
+            self.send(p["chat_id"], f"Assalomu alaykum, azizlar!\nBugun ({datetime.fromisoformat(day):%d.%m.%Y}) "
+                                    "skladdan biror narsa oldingizmi?",
                       kb([("Ha, oldim", f"r:yes:{rid}"), ("Yo'q", f"r:no:{rid}")]))
             sent += 1
         return sent
@@ -288,8 +289,14 @@ class Bot:
             return
         rid = self.db.run("INSERT INTO reports(person_id, day, status, created_at) VALUES(?,?,?,?)",
                           (p["id"], today(), "kiritilmoqda", now()))
-        self.db.set_state(chat_id, {"step": "search", "report": rid})
-        self.send(chat_id, "Qaysi mahsulotni oldingiz? Nomini (yoki bir qismini) yozing.")
+        self.ask_list(chat_id, rid)
+
+    ASK_LIST = ("Olgan mahsulotlaringiz nomi va sonini yozing, har birini yangi qatordan. Masalan:\n"
+                "Mikroimplant 2 ta\nBreket 4 ta\nKompozit A2 1 ta")
+
+    def ask_list(self, chat_id, rid):
+        self.db.set_state(chat_id, {"step": "list", "report": rid})
+        self.send(chat_id, self.ASK_LIST)
 
     # ------------------------------------------------------------------ tugmalar
     def on_button(self, chat_id, data: str):
@@ -299,19 +306,9 @@ class Bot:
         try:
             if kind == "r" and p:                       # xodim: Ha / Yo'q
                 self.on_report_answer(chat_id, p, parts[1], int(parts[2]))
-            elif kind == "pick" and p:                  # xodim mahsulot tanladi
-                st = self.db.state(chat_id)
-                if st.get("report"):
-                    prod = self.db.one("SELECT * FROM products WHERE id=?", (parts[1],))
-                    self.db.set_state(chat_id, {**st, "step": "qty", "product": parts[1]})
-                    self.send(chat_id, f"{prod['name']} — nechta oldingiz? ({prod['unit'] or 'dona'})\nSonini yozing, masalan: 2")
-            elif kind == "more" and p:
-                st = self.db.state(chat_id)
-                self.db.set_state(chat_id, {**st, "step": "search"})
-                self.send(chat_id, "Keyingi mahsulot nomini yozing.")
-            elif kind == "done" and p:
-                self.finish_report(chat_id, int(parts[1]))
-            elif kind == "chk" and p and p["is_checker"]:  # tekshiruvchi
+            elif kind == "fwd" and p and p["is_admin"]:    # admin: tekshiruvchiga yuborish
+                self.forward_to_checkers(chat_id, p, int(parts[1]))
+            elif kind == "chk" and p and p["is_checker"]:  # tekshiruvchi: tekshirdim
                 self.on_check(chat_id, p, parts[1], int(parts[2]))
             elif kind == "cc" and p and p["is_admin"]:     # admin: Cliniccards'dan chiqarildi
                 self.db.run("UPDATE reports SET status='cc_chiqarildi', cc_done_at=? WHERE id=?", (now(), int(parts[1])))
@@ -337,36 +334,14 @@ class Bot:
             self.send(chat_id, "Rahmat, yozib qo'ydim: bugun skladdan hech narsa olinmadi.")
         else:
             self.db.run("UPDATE reports SET status='kiritilmoqda' WHERE id=?", (rid,))
-            self.db.set_state(chat_id, {"step": "search", "report": rid})
-            self.send(chat_id, "Qaysi mahsulotni oldingiz? Nomini (yoki bir qismini) yozing.")
+            self.ask_list(chat_id, rid)
 
     # ------------------------------------------------------------------ matn
     def on_text(self, chat_id, text):
         st = self.db.state(chat_id)
         step = st.get("step")
-        if step == "search":
-            found = stock.search(self.db, text)
-            if not found:
-                self.send(chat_id, f"«{text}» topilmadi. Boshqacha yozib ko'ring (masalan, nomining bir qismi).")
-                return
-            self.send(chat_id, "Qaysi biri?", kb(*[[(f"{r['name']} ({fq(r['qty'])} {r['unit']})"[:60], f"pick:{r['id']}")]
-                                                  for r in found]))
-        elif step == "qty":
-            n = self.parse_num(text)
-            if n is None or n <= 0:
-                self.send(chat_id, "Iltimos, faqat son yozing, masalan: 2 yoki 0.5")
-                return
-            rid, pid = st["report"], st["product"]
-            self.db.run("INSERT INTO report_items(report_id, product_id, qty) VALUES(?,?,?)", (rid, pid, n))
-            self.db.set_state(chat_id, {"step": "added", "report": rid})
-            items = self.report_lines(rid)
-            self.send(chat_id, "Yozildi:\n" + items, kb([("Yana qo'shish", "more"), ("Tugatdim", f"done:{rid}")]))
-        elif step == "actual":
-            n = self.parse_num(text)
-            if n is None or n < 0:
-                self.send(chat_id, "Iltimos, skladdagi haqiqiy sonni yozing, masalan: 4")
-                return
-            self.on_actual(chat_id, st, n)
+        if step == "list":
+            self.save_list(chat_id, st["report"], text)
         else:
             p = self.person(chat_id)
             hint = "\nSkladdan narsa olgan bo'lsangiz, /oldim deb yozing." if p and p["is_taker"] else ""
@@ -379,105 +354,75 @@ class Bot:
         except (ValueError, IndexError):
             return None
 
-    def report_lines(self, rid, with_expected=False) -> str:
-        rows = self.db.q("""SELECT ri.*, p.name, p.unit, p.qty AS stock FROM report_items ri
-                            JOIN products p ON p.id = ri.product_id WHERE ri.report_id=? ORDER BY ri.id""", (rid,))
-        lines = []
-        for r in rows:
-            line = f"• {r['name']} — {fq(r['qty'])} {r['unit']}"
-            if with_expected:
-                line += f" → skladda {fq(r['expected_after'])} {r['unit']} qolishi kerak"
-            lines.append(line)
-        return "\n".join(lines) or "—"
+    def report_lines(self, rid) -> str:
+        rows = self.db.q("""SELECT l.*, p.name AS pname, p.unit FROM report_lines l
+                            LEFT JOIN products p ON p.id = l.product_id WHERE l.report_id=? ORDER BY l.id""", (rid,))
+        if rows:
+            return "\n".join(f"• {r['name']} — {fq(r['qty'])} {r['unit'] or 'ta'}" for r in rows)
+        rep = self.db.one("SELECT text FROM reports WHERE id=?", (rid,))
+        return (rep["text"] if rep else "") or "—"
 
-    # ------------------------------------------------------------------ hisobot → tekshiruv
-    def finish_report(self, chat_id, rid):
+    # ------------------------------------------------------------------ hisobot → admin → tekshiruvchi
+    def save_list(self, chat_id, rid, text):
         rep = self.db.one("SELECT r.*, pe.name FROM reports r JOIN people pe ON pe.id=r.person_id WHERE r.id=?", (rid,))
         if not rep or rep["status"] != "kiritilmoqda":
-            self.send(chat_id, "Bu hisobot allaqachon yuborilgan.")
+            self.db.set_state(chat_id, None)
+            self.send(chat_id, "Bu hisobot allaqachon yuborilgan. Yana olgan bo'lsangiz, /oldim deb yozing.")
             return
+        lines = stock.parse_taken(text)
+        if not lines:
+            self.send(chat_id, "Tushunmadim. " + self.ASK_LIST)
+            return
+        with self.db.tx():
+            for raw, name, qty in lines:
+                self.db.conn.execute("INSERT INTO report_lines(report_id, raw, name, qty, product_id) VALUES(?,?,?,?,?)",
+                                     (rid, raw, name, qty, stock.match_product(self.db, name)))
+            self.db.conn.execute("UPDATE reports SET status='adminda', text=? WHERE id=?", (text.strip(), rid))
         self.db.set_state(chat_id, None)
-        items = self.db.q("SELECT * FROM report_items WHERE report_id=?", (rid,))
-        if not items:
-            self.db.run("UPDATE reports SET status='olinmadi' WHERE id=?", (rid,))
-            self.send(chat_id, "Hech narsa kiritilmadi.")
+        self.send(chat_id, "Rahmat, sog' bo'ling! 🙏")
+        day = datetime.fromisoformat(rep["day"])
+        msg = f"📦 {rep['name']} {day:%d.%m.%Y} kuni skladdan oldi:\n{self.report_lines(rid)}"
+        if not self.admins():
+            self.last_error = "Admin botga ulanmagan — sklad hisoboti hech kimga bormadi"
+        self.to_admins(msg, kb([("Tekshiruvchiga yuborish", f"fwd:{rid}")]))
+
+    def forward_to_checkers(self, chat_id, admin, rid):
+        rep = self.db.one("SELECT r.*, pe.name FROM reports r JOIN people pe ON pe.id=r.person_id WHERE r.id=?", (rid,))
+        if not rep or rep["status"] != "adminda":
+            self.send(chat_id, "Bu hisobot allaqachon tekshiruvchiga yuborilgan.")
             return
-        # kutilgan qoldiq: hozirgi qoldiq − shu hisobotda olingan (bir mahsulot bir necha marta bo'lsa — yig'indisi)
-        taken: dict[str, float] = {}
-        for it in items:
-            taken[it["product_id"]] = taken.get(it["product_id"], 0) + it["qty"]
-        for it in items:
-            cur = self.db.one("SELECT qty FROM products WHERE id=?", (it["product_id"],))["qty"]
-            self.db.run("UPDATE report_items SET expected_after=? WHERE id=?", (cur - taken[it["product_id"]], it["id"]))
-        self.db.run("UPDATE reports SET status='tekshiruvda' WHERE id=?", (rid,))
-        self.send(chat_id, "Rahmat! Hisobot tekshiruvchiga yuborildi:\n" + self.report_lines(rid))
         checkers = self.checkers()
-        text = (f"Sklad tekshiruvi. {rep['name']} {rep['day']} kuni oldi:\n{self.report_lines(rid, True)}\n\n"
-                "Skladga borib tekshiring. Qoldiq to'g'rimi?")
         if not checkers:
-            self.to_admins("Diqqat: tekshiruvchi botga ulanmagan. " + text)
+            self.send(chat_id, "Tekshiruvchi botga ulanmagan. Saytda «Telegram bot → Xodimlar»dan tekshiruvchini ulang.")
+            return
+        day = datetime.fromisoformat(rep["day"])
+        text = (f"🔍 Tekshiring: {rep['name']} {day:%d.%m.%Y} kuni skladdan oldi:\n{self.report_lines(rid)}\n\n"
+                f"Yuborgan: {admin['name']}")
         for c in checkers:
-            self.send(c["chat_id"], text, kb([("To'g'ri", f"chk:ok:{rid}"), ("Noto'g'ri", f"chk:bad:{rid}")]))
+            self.send(c["chat_id"], text, kb([("Tekshirdim ✓", f"chk:ok:{rid}")]))
+        self.db.run("UPDATE reports SET status='tekshiruvda' WHERE id=?", (rid,))
+        self.send(chat_id, f"Tekshiruvchiga yuborildi: {', '.join(c['name'] for c in checkers)}.")
 
     def on_check(self, chat_id, p, answer, rid):
-        rep = self.db.one("SELECT * FROM reports WHERE id=?", (rid,))
+        rep = self.db.one("SELECT r.*, pe.name FROM reports r JOIN people pe ON pe.id=r.person_id WHERE r.id=?", (rid,))
         if not rep or rep["status"] != "tekshiruvda":
             self.send(chat_id, "Bu hisobot allaqachon tekshirilgan.")
             return
-        if answer == "ok":
-            self.apply_report(rid, p, actual=None)
-            self.send(chat_id, "Rahmat! Qoldiq yangilandi.")
-        else:
-            items = [r["id"] for r in self.db.q("SELECT id FROM report_items WHERE report_id=? ORDER BY id", (rid,))]
-            self.db.set_state(chat_id, {"step": "actual", "report": rid, "items": items, "pos": 0})
-            self.ask_actual(chat_id, items[0])
+        self.db.run("UPDATE reports SET status='tekshirildi', checked_by=?, checked_at=? WHERE id=?", (p["id"], now(), rid))
+        self.send(chat_id, "Rahmat! Belgilandi: tekshirildi.")
+        day = datetime.fromisoformat(rep["day"])
+        for a in self.admins():
+            if a["chat_id"] != chat_id:
+                self.send(a["chat_id"], f"✅ {p['name']} tekshirdi: {rep['name']} {day:%d.%m.%Y} kuni olgan narsalar.")
 
-    def ask_actual(self, chat_id, item_id):
-        r = self.db.one("""SELECT ri.*, p.name, p.unit FROM report_items ri JOIN products p ON p.id=ri.product_id
-                           WHERE ri.id=?""", (item_id,))
-        self.send(chat_id, f"{r['name']}: skladda haqiqatda nechta bor? ({r['unit'] or 'dona'})\n"
-                           f"Kutilgan: {fq(r['expected_after'])}")
-
-    def on_actual(self, chat_id, st, n):
-        items, pos = st["items"], st["pos"]
-        self.db.run("UPDATE report_items SET actual_after=? WHERE id=?", (n, items[pos]))
-        pos += 1
-        if pos < len(items):
-            self.db.set_state(chat_id, {**st, "pos": pos})
-            self.ask_actual(chat_id, items[pos])
-            return
-        self.db.set_state(chat_id, None)
-        self.apply_report(st["report"], self.person(chat_id), actual=True)
-        self.send(chat_id, "Rahmat! Qoldiq haqiqiy songa tenglashtirildi, farq adminga yuborildi.")
-
-    def apply_report(self, rid, checker, actual):
-        rep = self.db.one("SELECT r.*, pe.name FROM reports r JOIN people pe ON pe.id=r.person_id WHERE r.id=?", (rid,))
-        items = self.db.q("""SELECT ri.*, p.name, p.unit FROM report_items ri JOIN products p ON p.id=ri.product_id
-                             WHERE ri.report_id=? ORDER BY ri.id""", (rid,))
-        diffs = []
-        with self.db.tx():
-            for it in items:
-                self.db.move(it["product_id"], -it["qty"], "chiqim", f"hisobot #{rid}", f"{rep['name']}, {rep['day']}")
-            if actual:
-                done = set()
-                for it in items:
-                    if it["product_id"] in done or it["actual_after"] is None:
-                        continue
-                    done.add(it["product_id"])
-                    d = self.db.set_qty(it["product_id"], it["actual_after"], f"hisobot #{rid}", "tekshiruvda farq")
-                    if d:
-                        diffs.append(f"• {it['name']}: kutilgan {fq(it['expected_after'])}, haqiqatda "
-                                     f"{fq(it['actual_after'])} ({'+' if d > 0 else ''}{fq(d)} {it['unit']})")
-            status = "farq" if diffs else "tasdiqlandi"
-            self.db.conn.execute("UPDATE reports SET status=?, checked_by=?, checked_at=? WHERE id=?",
-                                 (status, checker["id"] if checker else None, now(), rid))
-        lines = "\n".join(f"• {it['name']} — {fq(it['qty'])} {it['unit']}" for it in items)
-        text = (f"Tekshirildi ({checker['name'] if checker else '—'}). {rep['name']} {rep['day']} kuni oldi:\n{lines}\n\n"
-                "Cliniccards'dan chiqarish kerak (Склад → Списание).")
-        if diffs:
-            text += "\n\nSkladda farq chiqdi, qoldiq haqiqiy songa tenglashtirildi:\n" + "\n".join(diffs)
-        self.to_admins(text, kb([("Chiqarildi", f"cc:{rid}")]))
-        self.propose_orders()
+    def remind_unwritten(self) -> int:
+        """Adminlarga: xodimlar olgan, lekin Cliniccards'da spisat qilinmagan mahsulotlar."""
+        rows = stock.unwritten(self.db)
+        if not rows:
+            return 0
+        lines = "\n".join(f"• {r['name']} — {fq(r['missing'])} {r['unit'] or 'ta'} ({r['who']})" for r in rows[:30])
+        self.to_admins("⚠️ Cliniccards'da spisat qilinmagan (Склад → Списание):\n" + lines)
+        return len(rows)
 
     # ------------------------------------------------------------------ buyurtmalar
     def propose_orders(self) -> int:

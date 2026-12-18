@@ -3,12 +3,20 @@
 {% block content %}
 <h1 class="sr-only">Kunlik sklad hisobotlari</h1>
 {% include "_sklad_nav.html" %}
+{% include "_unwritten.html" %}
 <section class="panel"><div class="scroll"><table>
   <thead><tr><th>Kun</th><th>Hamshira</th><th>Nima oldi</th><th>Holat</th><th>Tekshirdi</th></tr></thead>
   <tbody>
   {% for r in reps %}
     <tr><td class="num">{{ r.day }}</td><td>{{ r.person }}</td>
-      <td>{% for it in items.get(r.id, []) %}{{ it.name }} — {{ it.qty|son }} {{ it.unit }}{% if it.actual_after is not none and it.actual_after != it.expected_after %} <span style="color:var(--warn)">(kutilgan {{ it.expected_after|son }}, haqiqatda {{ it.actual_after|son }})</span>{% endif %}<br>{% else %}<span class="muted">—</span>{% endfor %}</td>
+      <td>{% for ln in lines.get(r.id, []) %}
+          <div>{{ ln.name }} — {{ ln.qty|son }} {{ ln.unit or 'ta' }}
+          {% if ln.product_id %}<span class="muted" style="font-size:12px">→ {{ ln.pname }}</span>
+          {% else %}<form method="post" action="/sklad/qator/{{ ln.id }}" class="inline" style="display:inline-flex;gap:4px">
+            <select name="product_id" required aria-label="Skladdagi mahsulot"><option value="">skladda topilmadi — tanlang</option>
+              {% for pr in all_products %}<option value="{{ pr.id }}">{{ pr.name }}</option>{% endfor %}</select>
+            <button class="btn" type="submit">Bog'lash</button></form>{% endif %}</div>
+        {% endfor %}{% for it in items.get(r.id, []) %}{{ it.name }} — {{ it.qty|son }} {{ it.unit }}{% if it.actual_after is not none and it.actual_after != it.expected_after %} <span style="color:var(--warn)">(kutilgan {{ it.expected_after|son }}, haqiqatda {{ it.actual_after|son }})</span>{% endif %}<br>{% else %}{% if not lines.get(r.id) %}<span class="muted">—</span>{% endif %}{% endfor %}</td>
       <td><span class="pill {{ holat_cls.get(r.status, 'off') }}">{{ holat.get(r.status, r.status) }}</span></td>
       <td>{{ r.checker or '' }}</td></tr>
   {% else %}<tr><td colspan="5" class="muted">Hali hisobot yo'q.</td></tr>{% endfor %}

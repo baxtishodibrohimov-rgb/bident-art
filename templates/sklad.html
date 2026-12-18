@@ -4,6 +4,7 @@
 <h1 class="sr-only">Sklad qoldig'i</h1>
 {% include "_sklad_nav.html" %}
 {% if not synced and not sklad_boshi %}<div class="warnbox">Mahsulotlar hali yo'q. «Cliniccards'dan yangilash» tugmasini bosing — birinchi marta qoldiq Cliniccards'dagi barcha nakladnoylardan hisoblanadi (1–2 daqiqa).</div>{% endif %}
+{% include "_unwritten.html" %}
 <details class="panel noprint" style="margin:10px 0;padding:10px 14px">
   <summary>{% if sklad_boshi %}Sklad hisobi <b>{{ sklad_boshi[8:10] }}.{{ sklad_boshi[5:7] }}.{{ sklad_boshi[:4] }}</b> dan boshlangan{% else %}Skladni qaytadan boshlash (noldan){% endif %}</summary>
   <form method="post" action="/sklad/qayta-boshlash" style="margin-top:10px"
