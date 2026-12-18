@@ -235,6 +235,18 @@ def kassa(request: Request, p: Period = Depends(get_period), _=Depends(auth)):
         "currencies": len({g.extra for g in groups if g.extra}), **nav("bosh"), **period_context(p)})
 
 
+@app.get("/kassa/excel")
+def kassa_receivers_excel(p: Period = Depends(get_period), qabul: str = "", _=Depends(auth)):
+    """Kassaga tushgan pul — kim qabul qilgani bo'yicha Excel (`qabul` — bitta odam)."""
+    from excel import receivers_xlsx
+    data = receivers_xlsx(service().kassa_detail(p), p.label, qabul)
+    label = re.sub(r"[^\w.\-]+", "_", qabul, flags=re.UNICODE).strip("_")
+    name = f"kassa_qabul_{p.key}" + (f"_{label}" if label else "") + ".xlsx"
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="kassa_qabul_{p.key}.xlsx"; '
+                                                    f"filename*=UTF-8''{quote(name)}"})
+
+
 @app.post("/kassa/shifokor")
 def move_payment(patient_id: str = Form(...), at: str = Form(...), amount: str = Form(...), pay_id: str = Form(""),
                  doctor_id: str = Form(""), back: str = Form("/kassa"), _=Depends(auth)):

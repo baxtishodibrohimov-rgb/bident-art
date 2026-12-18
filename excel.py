@@ -221,3 +221,51 @@ def products_xlsx(rows, status_fn) -> bytes:
     _widths(ws, [5, 40, 18, 9, 9, 9, 12, 14, 24, 10])
     ws.freeze_panes = "A2"
     return _save(wb)
+
+
+def receivers_xlsx(groups, period_label: str, who: str = "") -> bytes:
+    """Kassaga tushgan to'lovlar «kim qabul qildi» bo'yicha. `who` berilsa — faqat o'sha odam."""
+    rows = [(r.get("who") or "—", r, g.name) for g in groups for r in g.rows]
+    if who:
+        rows = [x for x in rows if x[0] == who]
+    rows.sort(key=lambda x: (x[0].lower(), x[1]["date"]))
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Jami"
+    ws.append([f"Kassaga tushgan pul — kim qabul qildi · {period_label}"])
+    ws["A1"].font = Font(bold=True, size=14)
+    _header(ws, ["Kim qabul qildi", "To'lovlar soni", "Summa"])
+    totals: dict[str, list] = {}
+    for w, r, _ in rows:
+        t = totals.setdefault(w, [0, Decimal(0)])
+        t[0] += 1
+        t[1] += r["amount"]
+    for w, (n, s) in totals.items():
+        ws.append([w, n, float(s)])
+    ws.append(["JAMI", sum(n for n, _ in totals.values()), float(sum((s for _, s in totals.values()), Decimal(0)))])
+    for c in ws[ws.max_row]:
+        c.font = Font(bold=True)
+    for row in ws.iter_rows(min_row=3):
+        row[2].number_format = "#,##0"
+    _widths(ws, [30, 16, 18])
+    for w in totals:
+        sh = wb.create_sheet(re.sub(r"[\\/*?:\[\]]", "_", w)[:31] or "—")
+        sh.append([f"{w} · {period_label}"])
+        sh["A1"].font = Font(bold=True, size=14)
+        _header(sh, ["№", "Sana", "Bemor", "Shifokor", "Kassa", "Summa"])
+        n, total = 0, Decimal(0)
+        for ww, r, desk in rows:
+            if ww != w:
+                continue
+            n += 1
+            total += r["amount"]
+            sh.append([n, r["date"][8:10] + "." + r["date"][5:7] + "." + r["date"][:4] + r["date"][10:16],
+                       r["patient"], r.get("doctor") or "", desk, float(r["amount"])])
+        sh.append(["", "", "", "", "JAMI", float(total)])
+        for c in sh[sh.max_row]:
+            c.font = Font(bold=True)
+        for row in sh.iter_rows(min_row=3):
+            row[5].number_format = "#,##0"
+        _widths(sh, [5, 17, 32, 26, 16, 15])
+        sh.freeze_panes = "A3"
+    return _save(wb)

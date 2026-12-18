@@ -354,6 +354,18 @@ def test_dashboard_pages(svc, monkeypatch):
     # kim qabul qilgani bo'yicha: filtr va har biri qancha qabul qilgani
     assert '<option value="Havoxon">Havoxon</option>' in k and 'data-who="Dilnoza"' in k
     assert '<b>Dilnoza</b><span class="num">1 000 000</span>' in k and '<b>—</b><span class="num">550 000</span>' in k
+    assert 'id="kwexcel" href="/kassa/excel?oy=2026-11"' in k
+    import io
+    from openpyxl import load_workbook
+    x = c.get("/kassa/excel?oy=2026-11")
+    wb = load_workbook(io.BytesIO(x.content))
+    assert x.status_code == 200 and wb.sheetnames == ["Jami", "Dilnoza", "Havoxon", "—"]
+    assert [r for r in wb["Jami"].iter_rows(min_row=3, values_only=True)][-1] == ("JAMI", 5, 2050000)
+    x = c.get("/kassa/excel?oy=2026-11&qabul=Havoxon")
+    wb = load_workbook(io.BytesIO(x.content))
+    assert wb.sheetnames == ["Jami", "Havoxon"] and "Havoxon" in x.headers["content-disposition"]
+    assert wb["Havoxon"]["C3"].value == "Usmonov Akmal" and wb["Havoxon"]["D3"].value == "Karimova madina"
+    assert wb["Havoxon"]["F4"].value == 500000
     assert "410 000" in c.get("/klinika?oy=2026-11").text
     x = c.get("/xarajatlar?oy=2026-11").text
     for text in ("Klinika ulushi (20%)", "Shifokorlar maoshi", "Hamshiralar maoshi", "Material rasxod", "900 000"):
