@@ -83,7 +83,7 @@ def fake_api(request: httpx.Request) -> httpx.Response:
              "supplier": "Dental Market", "spendings_category": "Materiallar"},
         ])
     if path == "/payments":
-        desk = {"id": "1", "name": "Naqd", "currency": "UZS"}
+        desk = {"id": "1", "name": "Naqd so&#39;m", "currency": "UZS"}
         card = {"id": "2", "name": "Terminal", "currency": "UZS"}
         return ok([{"amount": "500000", "patient_id": "900", "date": "2026-11-03 10:00:00", "cash_desk": desk, "cash_desk_id": "1",
                     "created_by": "Havoxon"},
@@ -316,7 +316,7 @@ def test_details(svc):
                                               "Shifokor belgilanmagan": Decimal("50000")}
     assert done[0].left_total == Decimal("100000")
     kassa = svc.kassa_detail("2026-11")
-    assert {g.name: g.total for g in kassa} == {"Naqd": Decimal("750000"), "Terminal": Decimal("1300000")}
+    assert {g.name: g.total for g in kassa} == {"Naqd so'm": Decimal("750000"), "Terminal": Decimal("1300000")}
     assert kassa[0].rows[0]["patient"] == "Rasulova Dilnoza"
     exp = svc.expenses_detail("2026-11")
     assert {g.name: g.total for g in exp} == {"Ijara": Decimal("600000"), "Materiallar": Decimal("300000")}
@@ -348,7 +348,7 @@ def test_dashboard_pages(svc, monkeypatch):
         assert text in r.text, text
     assert "Konsultatsiya" in c.get("/ishlar?oy=2026-11").text
     k = c.get("/kassa?oy=2026-11").text
-    assert "Terminal" in k and "1 300 000" in k
+    assert "Terminal" in k and "1 300 000" in k and "Naqd so&#39;m" in k and "&amp;#39;" not in k
     assert "Karimova madina" in k and "Aliyev Bobur" in k and "belgilanmagan" in k   # to'lov qaysi shifokor ishi uchun
     assert 'id="kdoc"' in k and 'id="kwho"' in k
     # kim qabul qilgani bo'yicha: filtr va har biri qancha qabul qilgani

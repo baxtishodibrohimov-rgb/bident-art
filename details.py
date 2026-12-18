@@ -77,11 +77,11 @@ def kassa(payments: list[dict], patients: dict[str, str], doctors_by_payment: di
         desk = p.get("cash_desk") or {}
         key = str(p.get("cash_desk_id") or desk.get("id") or "?")
         if key not in groups:
-            groups[key] = Group(key, desk.get("name") or f"Kassa #{key}", extra=desk.get("currency") or "")
+            groups[key] = Group(key, text(desk.get("name")) or f"Kassa #{key}", extra=text(desk.get("currency")))
         pid = str(p.get("patient_id") or "")
         groups[key].rows.append({
             "date": str(p.get("date") or "")[:16], "patient": patients.get(pid, f"#{pid}") if pid else "—",
-            "type": p.get("type") or "", "who": p.get("created_by") or "", "note": p.get("note") or "",
+            "type": p.get("type") or "", "who": text(p.get("created_by")), "note": text(p.get("note")),
             "amount": money(p.get("amount")),
         })
         doc = (doctors_by_payment.get(str(p.get("payment_id"))) if p.get("payment_id") not in (None, "") else None) \
