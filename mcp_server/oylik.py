@@ -156,8 +156,12 @@ def salary_links(conn, nm: dict[str, str], links: dict[str, list[str]] | None = 
         if norm(s) in taken:
             continue
         words = norm(s).split()
-        cands = [d for d, name in nm.items() if not d.startswith("ism:") and d not in links and words
-                 and all(any(w[:4] == x[:4] and len(w) >= 3 for x in norm(name).split()) for w in words)]
+        free = [(d, norm(name).split()) for d, name in nm.items() if not d.startswith("ism:") and d not in links]
+        # avval so'z to'liq mos («Abdulatif» = Rasuljonov Abdulatif), keyin birinchi 4 harf
+        # (aks holda «Abdulatif» Mamatxonov Abdulmalik ga ham mos tushib, hech kimga bog'lanmay qolardi)
+        cands = [d for d, xs in free if words and all(w in xs for w in words)]
+        if not cands:
+            cands = [d for d, xs in free if words and all(any(w[:4] == x[:4] and len(w) >= 3 for x in xs) for w in words)]
         if len(cands) == 1:
             out.setdefault(cands[0], {"names": [], "avto": True})["names"].append(s)
     return out

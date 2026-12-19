@@ -443,7 +443,8 @@ def test_doctor_pay_accepted_by_salary_counterparty_and_periods(tmp_path, monkey
     conn.executemany("INSERT INTO staff(id, full_name, role) VALUES(?,?,?)", [
         ("87756", "Rasuljonov Abdulatif", "DOCTOR"), ("87070", "Собиров Ахрорхон", "MANAGER")])
     conn.executemany("INSERT INTO patients(id, full_name, curator_id, curator) VALUES(?,?,?,?)", [
-        ("1", "Bemor Bir", "87070", "Собиров Ахрорхон"), ("2", "Bemor Ikki", "87070", "Собиров Ахрорхон")])
+        ("1", "Bemor Bir", "87070", "Собиров Ахрорхон"), ("2", "Bemor Ikki", "87070", "Собиров Ахрорхон"),
+        ("9", "Bemor To'qqiz", "87284", "Mamatxonov Abdulmalik")])   # «Abdu…» — Abdulatif bilan adashmasin
     conn.execute("INSERT INTO visits(id, patient_id, doctor_id, doctor, status, start) VALUES"
                  "('v1','2','87070','Собиров Ахрорхон','PLANNED','2026-09-26 09:00:00')")
     conn.executemany("INSERT INTO payments(id, patient_id, date, amount, created_by) VALUES(?,?,?,?,?)", [
