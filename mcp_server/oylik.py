@@ -145,11 +145,83 @@ def _is_salary_bill(r: dict) -> bool:
     return any(w in t for w in ("oylik", "zarabotnaya plata", "maosh"))
 
 
-def salary_links(conn, nm: dict[str, str], links: dict[str, list[str]] | None = None) -> dict[str, dict]:
+# --- kontragent guruhlari ------------------------------------------------------------------------
+GURUHLAR = ("Shifokor oyligi", "Assistent oyligi", "Ishxona", "Laboratoriya", "Material", "Boshqa")
+
+
+def guess_group(category: str | None, subcategory: str | None) -> str:
+    """Cliniccards xarajat kategoriyasidan guruh (taxmin; Sozlamalarda qo'lda o'zgartiriladi)."""
+    c, sc = norm(category), norm(subcategory)
+    t = f"{c} {sc}"
+
+    def has(text, *words):   # so'zlar ham norm() dan o'tadi (masalan «ishxona» → «ishona»)
+        return any(norm(w) in text for w in words)
+    if has(t, "shifokor", "vrach", "doktor"):
+        return "Shifokor oyligi"
+    if has(t, "assistent", "asistent", "hamshira", "medsestra"):
+        return "Assistent oyligi"
+    if has(c, "ishxona") or has(sc, "ishxona", "oshxona"):
+        return "Ishxona"
+    if has(t, "laboratoriya", "labaratoriya"):
+        return "Laboratoriya"
+    if has(c, "material") or has(sc, "ortodontiya", "implant"):
+        return "Material"
+    if has(t, "oylik", "zarabotnaya plata", "maosh"):
+        return "Assistent oyligi"
+    return "Boshqa"
+
+
+def _manual_groups(conn) -> dict[str, str]:
+    try:
+        return {r["supplier"]: r["guruh"] for r in _rows(conn, "SELECT supplier, guruh FROM supplier_groups")}
+    except sqlite3.Error:
+        return {}
+
+
+def supplier_groups(conn, manual: dict[str, str] | None = None) -> dict[str, dict]:
+    """Har kontragentning guruhi: {nom: {'guruh', 'avto', 'schyotlar', 'kategoriyalar'}}.
+    manual — Sozlamalarda qo'lda berilgan ({nom: guruh}); berilmasa — nusxadagi supplier_groups jadvali.
+    Qo'lda berilmaganiga — schyotlari kategoriyasi bo'yicha eng ko'p uchragan guruh (schyot bo'lmasa — kassa harakati)."""
+    manual = _manual_groups(conn) if manual is None else manual
+    votes: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    cats: dict[str, set] = defaultdict(set)
+    for r in _rows(conn, """SELECT coalesce(nullif(trim(supplier),''), trim(member)) AS nom, category, subcategory, COUNT(*) AS n
+                            FROM spendings GROUP BY 1, 2, 3"""):
+        if r["nom"]:
+            votes[r["nom"]][guess_group(r["category"], r["subcategory"])] += r["n"]
+            cats[r["nom"]].add(" / ".join(x for x in (r["category"], r["subcategory"]) if x))
+    for r in _rows(conn, """SELECT trim(supplier) AS nom, category, subcategory, COUNT(*) AS n FROM cash_flow
+                            WHERE type IN ('SPENDING','MONEYBACK') AND coalesce(trim(supplier),'') <> ''
+                            AND coalesce(patient_id,'') = '' GROUP BY 1, 2, 3"""):
+        if r["nom"] not in votes or not votes[r["nom"]]:
+            votes.setdefault(r["nom"], defaultdict(int))
+        if not cats.get(r["nom"]):
+            votes[r["nom"]][guess_group(r["category"], r["subcategory"])] += r["n"]
+    out = {}
+    for nom, v in votes.items():
+        guess = max(v.items(), key=lambda kv: (kv[1], -GURUHLAR.index(kv[0])))[0] if v else "Boshqa"
+        g = manual.get(nom)
+        out[nom] = {"guruh": g if g in GURUHLAR else guess, "avto": g not in GURUHLAR, "taxmin": guess,
+                    "schyotlar": sum(v.values()), "kategoriyalar": sorted(x for x in cats.get(nom, ()) if x)}
+    for nom, g in manual.items():
+        if nom not in out and g in GURUHLAR:
+            out[nom] = {"guruh": g, "avto": False, "taxmin": "Boshqa", "schyotlar": 0, "kategoriyalar": []}
+    return out
+
+
+def _is_doctor_bill(r: dict) -> bool:
+    """«Shifokor oyligi» schyotimi (assistent oyligi emas). Kategoriyasi yo'q bo'lsa — ha."""
+    t = norm(f"{r.get('category') or ''} {r.get('subcategory') or ''}")
+    return "shifokor" in t or not t.strip() or guess_group(r.get("category"), r.get("subcategory")) == "Shifokor oyligi"
+
+
+def salary_links(conn, nm: dict[str, str], links: dict[str, list[str]] | None = None,
+                 groups: dict[str, str] | None = None) -> dict[str, dict]:
     """Shifokor ↔ oylik kontragenti: {doctor_id: {'names': [...], 'avto': bool}}.
     links — Sozlamalarda qo'lda bog'langan ({doctor_id: [kontragent, ...]}); berilmasa — nusxadagi doctor_links.
-    Qo'lda bog'lanmagan shifokorga avtomatik: «Shifokor oyligi» schyoti yozilgan kontragent, nomining har bir so'zi
-    shifokor ismida bo'lsa («Abdulatif» → Rasuljonov Abdulatif; «Abdulatif labaratoriya» — yo'q)."""
+    Qo'lda bog'lanmagan shifokorga avtomatik: «Shifokor oyligi» guruhidagi kontragent, nomining HAR BIR so'zi
+    shifokor ismida TO'LIQ bo'lsa («Abdulatif» → Rasuljonov Abdulatif; «Abdulatif labaratoriya» — yo'q;
+    birinchi 4 harf bo'yicha emas, aks holda «Abdulatif» Mamatxonov Abdulmalik ga ham mos tushardi)."""
     if links is None:
         links = defaultdict(list)
         try:
@@ -159,18 +231,13 @@ def salary_links(conn, nm: dict[str, str], links: dict[str, list[str]] | None = 
             pass
     out = {d: {"names": [n for n in v if n], "avto": False} for d, v in links.items()}
     taken = {norm(n) for v in out.values() for n in v["names"]}
-    sups = [r["supplier"] for r in _rows(conn, "SELECT DISTINCT supplier, category, subcategory FROM spendings "
-                                               "WHERE coalesce(supplier,'')<>''") if _is_salary_bill(r)]
-    for s in dict.fromkeys(sups):
+    sups = [n for n, v in supplier_groups(conn, groups).items() if v["guruh"] == "Shifokor oyligi"]
+    for s in sorted(sups):
         if norm(s) in taken:
             continue
         words = norm(s).split()
-        free = [(d, norm(name).split()) for d, name in nm.items() if not d.startswith("ism:") and d not in links]
-        # avval so'z to'liq mos («Abdulatif» = Rasuljonov Abdulatif), keyin birinchi 4 harf
-        # (aks holda «Abdulatif» Mamatxonov Abdulmalik ga ham mos tushib, hech kimga bog'lanmay qolardi)
-        cands = [d for d, xs in free if words and all(w in xs for w in words)]
-        if not cands:
-            cands = [d for d, xs in free if words and all(any(w[:4] == x[:4] and len(w) >= 3 for x in xs) for w in words)]
+        cands = [d for d, name in nm.items() if not d.startswith("ism:") and d not in links and words
+                 and all(w in norm(name).split() for w in words)]
         if len(cands) == 1:
             out.setdefault(cands[0], {"names": [], "avto": True})["names"].append(s)
     return out
@@ -235,7 +302,8 @@ def salary_given(conn, doctor_id: str, doctor_name: str, sup_names: list[str]) -
     out = [{"date": b["date"], "summa": round(b["given"], 2), "schyot": b["amount"], "schyot_id": b["id"],
             "cash_desk": ", ".join(dict.fromkeys(x for x in b["desks"] if x)) or None, "comment": b["note"],
             "turi": "schyot", "davr_dan": (b["period_from"] or "")[:10] or None, "davr_gacha": (b["period_to"] or "")[:10] or None,
-            "tolov_sanalari": b["dates"], "kontragent": b["supplier"] or b["member"]} for b in bills]
+            "tolov_sanalari": b["dates"], "kontragent": b["supplier"] or b["member"],
+            "shifokor_schyoti": _is_doctor_bill(b)} for b in bills]
     return sorted(out + advances, key=lambda g: g["date"])
 
 
@@ -255,12 +323,13 @@ def _blank():
 
 
 def compute(conn, a: str, b: str, doctor_ids: list[str] | None = None,
-            links: dict[str, list[str]] | None = None, done: set[str] | None = None) -> dict:
+            links: dict[str, list[str]] | None = None, done: set[str] | None = None,
+            groups: dict[str, str] | None = None) -> dict:
     """Davr bo'yicha hisob: {'doctors': [...], 'unassigned': {...}, 'payments': [...], 'keyingi_oylikka': {...}}.
     done — «oylikka qo'shildi» deb belgilangan orqa sanali to'lovlar (id), keyingi oylikka qo'shiladigandan chiqariladi."""
     nm = names(conn)
     pct, default = percent_of(conn)
-    sal = salary_links(conn, nm, links)
+    sal = salary_links(conn, nm, links, groups)
     pays = attribute(conn, a, b)
     by_doc: dict[str, list] = defaultdict(list)
     for p in pays:
@@ -309,7 +378,7 @@ def compute(conn, a: str, b: str, doctor_ids: list[str] | None = None,
             "daily": daily, "weekly": weekly, "periods": periods, "payments": rows, "given": given,
         })
     doctors.sort(key=lambda d: -d["tushum"])
-    extra = pending_extra(late_payments(conn, links=links), done)
+    extra = pending_extra(late_payments(conn, links=links, groups=groups), done)
     for d in doctors:
         d["keyingi_oylikka"] = (extra.get(d["id"]) or {}).get("summa", 0.0)
     un = by_doc.get("", [])
@@ -351,12 +420,18 @@ def find_doctors(conn, text: str) -> list[str]:
 
 
 # --- orqa sana bilan kiritilgan to'lovlar ---------------------------------------------------------
-ORQA_BOSHI = "2026-07-31"   # shu sanadan beri tekshiriladi
+TARIX_KUN = 183            # eski holatlar ro'yxati: oxirgi 6 oy
+
+
+def tarix_boshi() -> str:
+    """Eski holatlar shu sanadan beri ro'yxatga olinadi (standart — oxirgi 6 oy; DATCHIK_TARIX bilan o'zgaradi)."""
+    import os
+    return (os.environ.get("DATCHIK_TARIX") or (date.today() - timedelta(days=TARIX_KUN)).isoformat()).strip()
 ORQA_KUN = 2                # kiritilgan sana to'lov sanasidan shundan ko'p kun keyin bo'lsa — «orqa sana»
 
 
-def late_payments(conn, since: str = ORQA_BOSHI, links: dict[str, list[str]] | None = None,
-                  late_days: int = ORQA_KUN) -> list[dict]:
+def late_payments(conn, since: str | None = None, links: dict[str, list[str]] | None = None,
+                  late_days: int = ORQA_KUN, groups: dict[str, str] | None = None) -> list[dict]:
     """Orqa sana bilan kiritilgan to'lovlar (to'lov sanasi since dan beri; vaqtlar Toshkent vaqtida). Ikki tur:
     • oylik_haftasi — to'lov sanasi shu shifokorga «Shifokor oyligi» schyoti (period_from–period_to) yozilgan haftaga
       tushadi, lekin to'lov schyot yozilgandan keyin kiritilgan;
@@ -365,13 +440,14 @@ def late_payments(conn, since: str = ORQA_BOSHI, links: dict[str, list[str]] | N
     (davr oyligi berilgan bo'lsa — ulush, aks holda 0: ulush oddiy oylikka tushadi). Hech narsani o'zgartirmaydi."""
     if not _has_col(conn, "payments", "date_created"):
         return []
+    since = since or tarix_boshi()
     pays = attribute(conn, since, "9999-12-31")
     made = {r["id"]: r["made"] for r in _rows(
         conn, f"SELECT id, {local_sql('date_created')} AS made FROM payments WHERE substr({local_sql('date')},1,10) >= ?",
         (since,))}
     nm = names(conn)
     pct, default = percent_of(conn)
-    sal = salary_links(conn, nm, links)
+    sal = salary_links(conn, nm, links, groups)
     given_cache: dict[str, list[dict]] = {}
 
     def periods(did) -> list[dict]:
@@ -394,19 +470,28 @@ def late_payments(conn, since: str = ORQA_BOSHI, links: dict[str, list[str]] | N
         if late <= 0:
             continue
         did = p["doctor_id"] or ""
-        paid = None
-        for g in periods(did):   # «Shifokor oyligi» schyoti shu haftaga yozilgan va to'lov undan keyin kiritilgan
-            if g.get("turi") == "schyot" and g["davr_dan"] <= p["day"] <= (g["davr_gacha"] or g["davr_dan"]) \
-                    and g["date"] < mk:
-                paid = {**g, "berilgan_sana": g["date"]}
-                break
-        if late <= late_days and not paid:
+
+        def closed(doc):   # «Shifokor oyligi» schyoti shu haftaga yozilgan va to'lov undan keyin kiritilgan
+            for g in periods(doc):
+                if g.get("turi") == "schyot" and g.get("shifokor_schyoti", True) \
+                        and g["davr_dan"] <= p["day"] <= (g["davr_gacha"] or g["davr_dan"]) and g["date"] < mk:
+                    return {**g, "berilgan_sana": g["date"], "yopgan": doc}
+            return None
+        paid = closed(did)
+        other = None
+        if not paid:       # qaysi shifokorga yozilganidan qat'i nazar: hafta boshqa shifokor uchun yopilgan bo'lsa ham
+            other = next((c for c in (closed(d) for d in sal if d != did and sal[d]["names"]) if c), None)
+        if late <= late_days and not paid and not other:
             continue
         cover = paid or next((g for g in periods(did) if g["davr_dan"] <= p["day"] <= (g["davr_gacha"] or g["davr_dan"])), None)
         pr = pct.get(did, default) if did else 0.0
         ulush = round((p["amount"] or 0) * pr / 100, 2)
+        if other and not cover:
+            cover = other
         out.append({"id": p["id"], "patient_id": p["patient_id"], "patient": p["patient"], "day": p["day"], "made": mk,
-                    "tur": "oylik_haftasi" if paid else "orqa_sana", "date": p["date"], "made_at": made_at,
+                    "tur": "oylik_haftasi" if paid or other else "orqa_sana", "date": p["date"], "made_at": made_at,
+                    "boshqa_yopgan": nm.get(other["yopgan"], other["yopgan"]) if other else None,
+                    "boshqa_yopilgan_sana": other["berilgan_sana"] if other else None,
                     "late": late, "amount": p["amount"], "created_by": p.get("created_by"), "cash_desk": p.get("cash_desk"),
                     "doctor_id": did or None, "doctor": p["doctor"], "pay_doctor": p.get("pay_doctor"), "asos": p["asos"],
                     "percent": pr, "ulush": ulush,
@@ -430,3 +515,95 @@ def pending_extra(late: list[dict], done: set[str] | None = None) -> dict[str, d
         v["tolovlar"] += 1
         v["rows"].append(x)
     return out
+
+
+# --- oylik schyoti to'g'rimi --------------------------------------------------------------------
+def salary_checks(conn, links: dict[str, list[str]] | None = None, groups: dict[str, str] | None = None,
+                  since: str | None = None) -> list[dict]:
+    """Har «Shifokor oyligi» schyoti (davri period_from–period_to) uchun: shu davrda shifokor ishlab topgan ulush
+    («Платёж принял» bo'yicha to'lovlar × foiz) va schyotga yozilgan summa. Bir davrga bir nechta schyot — jamlanadi.
+    since — schyot sanasi shundan keyin (standart: oxirgi 6 oy)."""
+    since = since or tarix_boshi()
+    nm = names(conn)
+    pct, default = percent_of(conn)
+    per: dict[tuple, dict] = {}
+    for did, v in salary_links(conn, nm, links, groups).items():
+        if not v["names"]:
+            continue
+        for g in salary_given(conn, did, nm.get(did, did), v["names"]):
+            if g["turi"] != "schyot" or not g.get("davr_dan") or not g.get("shifokor_schyoti"):
+                continue
+            key = (did, g["davr_dan"], g.get("davr_gacha") or g["davr_dan"])
+            x = per.setdefault(key, {"schyot": 0.0, "berilgan": 0.0, "sanalar": [], "ids": [], "kontragent": g["kontragent"]})
+            x["schyot"] += g.get("schyot") or 0
+            x["berilgan"] += g["summa"]
+            x["sanalar"].append(g["date"])
+            x["ids"].append(str(g["schyot_id"]))
+    per = {k: x for k, x in per.items() if max(x["sanalar"]) >= since}
+    if not per:
+        return []
+    pays = attribute(conn, min(k[1] for k in per), max(k[2] for k in per))
+    out = []
+    for (did, d1, d2), x in sorted(per.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        rows = [r for r in pays if r["doctor_id"] == did and d1 <= r["day"] <= d2]
+        p = pct.get(did, default)
+        tushum = sum(r["amount"] or 0 for r in rows)
+        ulush = round(tushum * p / 100, 2)
+        out.append({"doctor_id": did, "doctor": nm.get(did, did), "percent": p, "dan": d1, "gacha": d2,
+                    "tolovlar": len(rows), "tushum": tushum, "ulush": ulush, "schyot": round(x["schyot"], 2),
+                    "berilgan": round(x["berilgan"], 2), "farq": round(ulush - x["schyot"], 2),
+                    "schyot_sanasi": max(x["sanalar"]), "schyot_idlar": x["ids"], "kontragent": x["kontragent"]})
+    return out
+
+
+# --- kontragent guruhlari hisoboti -----------------------------------------------------------------
+def group_report(conn, a: str, b: str, groups: dict[str, str] | None = None) -> dict:
+    """Davrdagi xarajatlar guruhlar bo'yicha: yozilgan (schyotlar) va kassadan to'langan, hafta va oy kesimida,
+    har kontragent alohida."""
+    sg = supplier_groups(conn, groups)
+
+    def grp(nom):
+        return (sg.get(nom) or {}).get("guruh") or "Boshqa"
+
+    def month(day):
+        return day[:7]
+    rows = []
+    for r in _rows(conn, """SELECT substr(date,1,10) AS day, coalesce(nullif(trim(supplier),''), trim(member)) AS nom, amount
+                            FROM spendings WHERE substr(date,1,10) BETWEEN ? AND ?""", (a, b)):
+        if r["nom"]:
+            rows.append({"day": r["day"], "nom": r["nom"], "yozilgan": r["amount"] or 0, "tolangan": 0.0})
+    for r in _rows(conn, """SELECT substr(date,1,10) AS day, trim(supplier) AS nom, type, amount, currency FROM cash_flow
+                            WHERE type IN ('SPENDING','MONEYBACK') AND coalesce(patient_id,'') = ''
+                            AND coalesce(trim(supplier),'') <> '' AND substr(date,1,10) BETWEEN ? AND ?""", (a, b)):
+        if (r["currency"] or "UZS").upper() not in ("UZS", "SUM", "SO'M", ""):
+            continue    # dollar xarajatlar so'mga aralashmasin
+        v = abs(r["amount"] or 0) * (-1 if r["type"] == "MONEYBACK" else 1)
+        rows.append({"day": r["day"], "nom": r["nom"], "yozilgan": 0.0, "tolangan": v})
+
+    def blank():
+        return {"yozilgan": 0.0, "tolangan": 0.0}
+    weeks: dict[str, dict] = defaultdict(lambda: defaultdict(blank))
+    months: dict[str, dict] = defaultdict(lambda: defaultdict(blank))
+    per: dict[str, dict] = {}
+    for r in rows:
+        g = grp(r["nom"])
+        for bucket in (weeks[week_of(r["day"])][g], months[month(r["day"])][g]):
+            bucket["yozilgan"] += r["yozilgan"]
+            bucket["tolangan"] += r["tolangan"]
+        x = per.setdefault(r["nom"], {"nom": r["nom"], "guruh": g, "avto": (sg.get(r["nom"]) or {}).get("avto", True),
+                                      **blank(), "haftalar": defaultdict(blank)})
+        x["yozilgan"] += r["yozilgan"]
+        x["tolangan"] += r["tolangan"]
+        h = x["haftalar"][week_of(r["day"])]
+        h["yozilgan"] += r["yozilgan"]
+        h["tolangan"] += r["tolangan"]
+
+    def table(src):
+        return [{"davr": k, "guruhlar": {g: dict(src[k][g]) for g in GURUHLAR if g in src[k]},
+                 "jami": {f: sum(v[f] for v in src[k].values()) for f in ("yozilgan", "tolangan")}} for k in sorted(src)]
+    kont = sorted(per.values(), key=lambda x: (GURUHLAR.index(x["guruh"]), -x["yozilgan"] - x["tolangan"]))
+    for x in kont:
+        x["haftalar"] = {k: dict(v) for k, v in sorted(x["haftalar"].items())}
+    totals = {g: {f: sum(x[f] for x in kont if x["guruh"] == g) for f in ("yozilgan", "tolangan")} for g in GURUHLAR}
+    return {"dan": a, "gacha": b, "guruhlar": GURUHLAR, "haftalar": table(weeks), "oylar": table(months),
+            "kontragentlar": kont, "jami": totals}

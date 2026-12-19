@@ -139,6 +139,21 @@ class Percents:
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.path)
 
+    def supplier_groups(self) -> dict[str, str]:
+        """Kontragent guruhlari (Sozlamalarda qo'lda): {kontragent nomi: guruh}."""
+        if not self.path.exists():
+            return {}
+        return {str(k): str(v) for k, v in (json.loads(self.path.read_text(encoding="utf-8")).get("kontragent_guruhlari")
+                                            or {}).items() if v}
+
+    def save_supplier_groups(self, groups: dict[str, str]) -> None:
+        data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+        data["kontragent_guruhlari"] = {k: v for k, v in groups.items() if v}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.path)
+
     def save_investor(self, name: str, pct: float) -> None:
         data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
         data["investor"] = {"name": name.strip() or "Investor", "pct": pct}
@@ -155,7 +170,7 @@ class Percents:
         tmp = self.path.with_suffix(".tmp")
         old = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
         data = {"default": default, "klinika": clinic, "shifokorlar": doctors_share, "doctors": doctors}
-        for keep in ("investor", "oylik_kontragentlari"):
+        for keep in ("investor", "oylik_kontragentlari", "kontragent_guruhlari"):
             if old.get(keep):
                 data[keep] = old[keep]
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2),

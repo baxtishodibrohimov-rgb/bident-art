@@ -7,6 +7,7 @@
 {%- endmacro %}
 {% block content %}
 <div class="titlerow"><h1>{{ heading }}</h1>{% set action = '/moliya' if is_finance else '/material' %}{% include "_period.html" %}</div>
+{% if is_finance %}<p class="noprint" style="margin:-4px 0 10px"><a class="btn" href="/kontragent-guruhlar">🗂 Kontragent guruhlari: hafta / oy, shifokor oyligi nazorati</a></p>{% endif %}
 <div class="bar">
   {% if is_finance %}<div class="controls">
     <form class="inline" method="post" action="/yangilash"><button class="btn" type="submit">Cliniccards'dan yangilash</button></form>

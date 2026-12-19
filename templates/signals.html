@@ -2,17 +2,23 @@
 {% block title %}Signallar{% endblock %}
 {% block content %}
 <div class="titlerow"><h1>🚨 Signallar (datchik)</h1>
-  <span><a class="btn" href="/signallar/sinov">Sinov (31.07–17.12)</a>
+  <span><a class="btn" href="/signallar/sinov">Sinov (oxirgi 6 oy)</a>
   <form method="post" action="/signallar/tekshir" class="inline"><button class="btn" type="submit">Hozir tekshirish</button></form></span></div>
-<p class="muted" style="margin:0 0 10px">Dastur Cliniccards ma'lumoti har yangilanganda (har soatda) o'zi tekshiradi va yangi signalni
+<p class="muted" style="margin:0 0 10px">Dastur hech narsani o'zgartirmaydi, faqat xabar beradi. Dastur Cliniccards ma'lumoti har yangilanganda (har soatda) o'zi tekshiradi va yangi signalni
   <b>super admin</b>larga Telegram'da yuboradi{% if supers %} ({{ supers|map(attribute='name')|join(', ') }}{% if not supers|selectattr('chat_id')|list %} — <b>hali botga ulanmagan</b>{% endif %}){% else %} — <b>super admin belgilanmagan</b>: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a> da «Super admin» ni belgilang{% endif %}.
-  {% if since %}Kuzatuv {{ since[:16] }} dan boshlangan (undan oldingi tarix bo'yicha signal berilmaydi).{% endif %}
   {% if checked %}Oxirgi tekshirilgan ma'lumot: {{ checked }}.{% endif %}</p>
+{% set e = '&eski=1' if eski else '' %}
+<nav class="xtabs noprint" aria-label="Signallar">
+  <a href="/signallar" class="{{ 'on' if not eski }}">🔔 Yangi signallar ({{ n_new }})</a>
+  <a href="/signallar?eski=1" class="{{ 'on' if eski }}">🗂 Eski holatlar — oxirgi 6 oy ({{ n_old }})</a>
+</nav>
+<style>.xtabs{display:flex;gap:6px;margin:0 0 12px;border-bottom:2px solid var(--line)}.xtabs a{padding:9px 18px;font-weight:600;color:var(--muted);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-2px}.xtabs a.on{color:var(--fg);border-bottom-color:var(--accent,#2b7bb9)}</style>
+<p class="muted" style="margin:0 0 8px;font-size:13px">{% if eski %}20.12.2026 dan oldingi xatolar (oxirgi 6 oy) — faqat shu yerda, Telegram'ga yuborilmagan.{% else %}20.12.2026 dan keyin kiritilgan yoki o'zgargan yozuvlar — har biri super adminga Telegram'da ham keladi.{% endif %}</p>
 <div class="controls" style="flex-wrap:wrap;gap:6px">
-  <a class="btn{{ ' primary' if not tur }}" href="/signallar{{ '?hammasi=1' if hammasi }}">Hammasi{% if counts %} ({{ counts.values()|sum }}){% endif %}</a>
+  <a class="btn{{ ' primary' if not tur }}" href="/signallar?x=1{{ e }}{{ '&hammasi=1' if hammasi }}">Hammasi{% if counts %} ({{ counts.values()|sum }}){% endif %}</a>
   {% for k, name in turlar.items() %}{% if counts.get(k) or tur == k %}
-  <a class="btn{{ ' primary' if tur == k }}" href="/signallar?tur={{ k }}{{ '&hammasi=1' if hammasi }}">{{ name }} ({{ counts.get(k, 0) }})</a>{% endif %}{% endfor %}
-  <a class="btn" href="/signallar?{{ 'tur=' ~ tur ~ '&' if tur }}hammasi={{ 0 if hammasi else 1 }}">{{ "Faqat yangilari" if hammasi else "Ko'rilganlarni ham ko'rsatish" }}</a>
+  <a class="btn{{ ' primary' if tur == k }}" href="/signallar?tur={{ k }}{{ e }}{{ '&hammasi=1' if hammasi }}">{{ name }} ({{ counts.get(k, 0) }})</a>{% endif %}{% endfor %}
+  <a class="btn" href="/signallar?{{ 'tur=' ~ tur ~ '&' if tur }}hammasi={{ 0 if hammasi else 1 }}{{ e }}">{{ "Faqat ko'rilmaganlar" if hammasi else "Ko'rilganlarni ham ko'rsatish" }}</a>
 </div>
 {% if late and (not tur or tur in ('orqa_sana', 'oylik_haftasi')) %}
 <section class="panel">
@@ -34,7 +40,7 @@
 </section>
 {% endif %}
 <form method="post" action="/signallar/korildi">
-<input type="hidden" name="tur" value="{{ tur }}">
+<input type="hidden" name="tur" value="{{ tur }}"><input type="hidden" name="eski" value="{{ eski }}">
 <section class="panel">
   {% for r in rows %}
   <div style="border-bottom:1px solid var(--line);padding:10px 0;{{ 'opacity:.55' if r.korildi }}">

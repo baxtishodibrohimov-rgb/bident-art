@@ -96,6 +96,7 @@ CREATE TABLE payments (            -- bemorlardan kassaga tushgan to'lovlar
     doctor_id TEXT, doctor TEXT       -- «Платёж принял»: to'lovni qabul qilgan shifokor (API: created_by → xodim id)
 );
 CREATE TABLE doctor_links (doctor_id TEXT, supplier TEXT);   -- shifokor ↔ oylik kontragenti (dastur Sozlamalaridan)
+CREATE TABLE supplier_groups (supplier TEXT PRIMARY KEY, guruh TEXT);  -- kontragent guruhi (Sozlamalarda qo'lda berilgani)
 CREATE TABLE receipts (            -- fiskal cheklar
     id TEXT PRIMARY KEY, invoice_id TEXT, patient_id TEXT, doctor_id TEXT, pay_method TEXT,
     cash_amount REAL, card_amount REAL, status TEXT, date_created TEXT, fiscal_code TEXT, items TEXT
@@ -600,6 +601,9 @@ def derive(conn) -> None:
     links = data.get("oylik_kontragentlari") or {}
     _insert(conn, "doctor_links", [(str(d), str(n)) for d, names in links.items()
                                    for n in (names if isinstance(names, list) else [names])])
+    conn.execute("CREATE TABLE IF NOT EXISTS supplier_groups (supplier TEXT PRIMARY KEY, guruh TEXT)")
+    conn.execute("DELETE FROM supplier_groups")
+    _insert(conn, "supplier_groups", [(str(k), str(v)) for k, v in (data.get("kontragent_guruhlari") or {}).items() if v])
     conn.execute("DELETE FROM doctor_percents")
     _insert(conn, "doctor_percents", [(str(k), float(v)) for k, v in (data.get("doctors") or {}).items()])
     default = float(data.get("default") or 0) or 25.0

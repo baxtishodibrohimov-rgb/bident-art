@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Kontragent guruhlari{% endblock %}
+{% block content %}
+<div class="titlerow"><h1>🗂 Kontragent guruhlari</h1><a class="btn" href="/moliya">← Moliya</a></div>
+<form class="controls noprint" method="get" action="/kontragent-guruhlar" style="flex-wrap:wrap;gap:8px">
+  <label>dan <input type="date" name="dan" value="{{ dan }}"></label>
+  <label>gacha <input type="date" name="gacha" value="{{ gacha }}"></label>
+  <select name="korinish"><option value="hafta" {{ 'selected' if korinish == 'hafta' }}>haftalar</option>
+    <option value="oy" {{ 'selected' if korinish == 'oy' }}>oylar</option></select>
+  <button class="btn primary">Ko'rsatish</button>
+</form>
+<p class="muted" style="font-size:13px;margin:4px 0 12px">Yozilgan — Cliniccards'dagi xarajat schyotlari; to'langan — kassadan chiqqan pul
+  (kontragentdan qaytgani ayrilgan, dollar xarajatlar kirmaydi). Guruhni pastdagi jadvalda o'zgartirasiz.</p>
+
+{% if checks %}
+<section class="panel">
+  <div class="panel-h"><h2>Shifokor oyligi nazorati — ishlab topgan va yozilgan</h2></div>
+  <p class="muted" style="margin:0 0 6px;font-size:13px">Har oylik schyoti davri (period_from–period_to) bo'yicha: shifokor shu davrda ishlab topgan ulush
+    («Платёж принял» bo'yicha to'lovlar × foiz) va Cliniccards'ga yozilgan summa. Farq 1 000 so'mdan ko'p bo'lsa — signal.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Davr</th><th>Shifokor</th><th class="r">To'lovlar</th><th class="r">Tushum</th><th class="r">Foiz</th>
+      <th class="r">Ishlab topgan</th><th class="r">Yozilgan</th><th class="r">Farq</th><th>Yozilgan sana</th></tr></thead>
+    <tbody>{% for x in checks %}
+      <tr><td class="num">{{ x.dan[8:10] }}.{{ x.dan[5:7] }} – {{ x.gacha[8:10] }}.{{ x.gacha[5:7] }}.{{ x.gacha[:4] }}</td><td>{{ x.doctor }}</td>
+        <td class="r">{{ x.tolovlar }}</td><td class="r">{{ x.tushum|pul }}</td><td class="r">{{ x.percent|pul }}%</td>
+        <td class="r">{{ x.ulush|pul }}</td><td class="r">{{ x.schyot|pul }}</td>
+        <td class="r" style="font-weight:600;{{ 'color:var(--bad)' if x.farq|abs > 1000 }}">{{ x.farq|pul }}</td>
+        <td class="num">{{ x.schyot_sanasi[8:10] }}.{{ x.schyot_sanasi[5:7] }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+
+{% set tab = rep.oylar if korinish == 'oy' else rep.haftalar %}
+<section class="panel">
+  <div class="panel-h"><h2>{{ 'Oylar' if korinish == 'oy' else 'Haftalar' }} bo'yicha — har guruh jami (yozilgan / to'langan)</h2></div>
+  <div class="scroll"><table>
+    <thead><tr><th>{{ 'Oy' if korinish == 'oy' else 'Hafta' }}</th>{% for g in guruhlar %}<th class="r">{{ g }}</th>{% endfor %}<th class="r">Jami</th></tr></thead>
+    <tbody>{% for r in tab %}
+      <tr><td class="num">{% if korinish == 'oy' %}{{ r.davr[5:7] }}.{{ r.davr[:4] }}{% else %}{% set a, b = r.davr.split('|') %}{{ a[8:10] }}.{{ a[5:7] }} – {{ b[8:10] }}.{{ b[5:7] }}{% endif %}</td>
+        {% for g in guruhlar %}{% set v = r.guruhlar.get(g) %}<td class="r">{% if v %}{{ v.yozilgan|pul }}<br><span class="muted" style="font-size:12px">{{ v.tolangan|pul }}</span>{% else %}—{% endif %}</td>{% endfor %}
+        <td class="r" style="font-weight:600">{{ r.jami.yozilgan|pul }}<br><span class="muted" style="font-size:12px">{{ r.jami.tolangan|pul }}</span></td></tr>
+    {% else %}<tr><td colspan="8" class="muted">Bu davrda xarajat yo'q.</td></tr>{% endfor %}
+    <tr style="font-weight:600"><td>JAMI</td>{% for g in guruhlar %}<td class="r">{{ rep.jami[g].yozilgan|pul }}<br><span class="muted" style="font-size:12px">{{ rep.jami[g].tolangan|pul }}</span></td>{% endfor %}<td></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="panel">
+  <div class="panel-h"><h2>Har kontragent alohida</h2></div>
+  {% for g in guruhlar %}{% set ks = rep.kontragentlar|selectattr('guruh', 'equalto', g)|list %}{% if ks %}
+  <h3 style="margin:10px 0 4px">{{ g }} — yozilgan {{ rep.jami[g].yozilgan|pul }} · to'langan {{ rep.jami[g].tolangan|pul }}</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Kontragent</th><th class="r">Yozilgan</th><th class="r">To'langan</th><th>Haftalar (yozilgan)</th></tr></thead>
+    <tbody>{% for k in ks %}
+      <tr><td>{{ k.nom }}</td><td class="r">{{ k.yozilgan|pul }}</td><td class="r">{{ k.tolangan|pul }}</td>
+        <td class="muted" style="font-size:12px">{% for w, v in k.haftalar.items() %}{% if v.yozilgan or v.tolangan %}{% set a, b = w.split('|') %}{{ a[8:10] }}.{{ a[5:7] }}: {{ (v.yozilgan or v.tolangan)|pul }}{{ '; ' if not loop.last }}{% endif %}{% endfor %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% endif %}{% endfor %}
+</section>
+
+<form method="post" action="/kontragent-guruhlar">
+<section class="panel" id="guruh">
+  <div class="panel-h"><h2>Guruh berish</h2></div>
+  <p class="muted" style="margin:0 0 6px;font-size:13px">«avto» — Cliniccards'dagi xarajat kategoriyasi bo'yicha. «Shifokor oyligi» guruhidagi kontragent
+    shifokorga ismi to'liq mos kelsa o'zi bog'lanadi (masalan «Abdulatif» → Rasuljonov Abdulatif); qo'lda bog'lash —
+    <a class="rowlink" href="/sozlamalar">Sozlamalar → 3. Shifokorlar</a>.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Kontragent</th><th>Guruh</th><th>Cliniccards kategoriyalari</th><th>Shifokor</th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr><td>{{ r.nom }}</td>
+        <td><select name="g::{{ r.nom }}" aria-label="{{ r.nom }} guruhi">
+          <option value="avto" {{ 'selected' if r.avto }}>avto: {{ r.taxmin }}</option>
+          {% for g in guruhlar %}<option value="{{ g }}" {{ 'selected' if not r.avto and r.guruh == g }}>{{ g }}</option>{% endfor %}
+        </select></td>
+        <td class="muted" style="font-size:12px">{{ r.kategoriyalar|join('; ') or '—' }}</td>
+        <td>{% if r.guruh == 'Shifokor oyligi' %}{{ r.shifokor or "— bog'lanmagan" }}{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+<div class="savebar"><button class="btn primary" type="submit">Saqlash</button></div>
+</form>
+{% endblock %}

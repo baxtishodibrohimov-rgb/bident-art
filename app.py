@@ -222,24 +222,27 @@ def index(request: Request, p: Period = Depends(get_period), _=Depends(auth)):
         t = datetime.now(TZ).date()
         p = Period(t, t)   # standart: bugun
     o = service().overview(p, staff_salary(p))
-    signals = sklad_routes.get_db().one("SELECT COUNT(*) AS n FROM signallar WHERE korildi=0")["n"]
+    signals = sklad_routes.get_db().one("SELECT COUNT(*) AS n FROM signallar WHERE korildi=0 AND tarixiy=0")["n"]
     return templates.TemplateResponse(request, "index.html", {"o": o, "signals": signals, **nav("bosh"),
                                                               **period_context(p)})
 
 
 # --- Datchik signallari ----------------------------------------------------------------------------
 @app.get("/signallar")
-def signals_page(request: Request, tur: str = "", hammasi: int = 0, _=Depends(auth)):
+def signals_page(request: Request, tur: str = "", hammasi: int = 0, eski: int = 0, _=Depends(auth)):
     import datchik
     db = sklad_routes.get_db()
-    sql, args = "SELECT * FROM signallar WHERE 1=1", []
+    sql, args = "SELECT * FROM signallar WHERE tarixiy=?", [1 if eski else 0]
     if tur:
         sql += " AND tur=?"
         args.append(tur)
     if not hammasi:
         sql += " AND korildi=0"
-    rows = db.q(sql + " ORDER BY id DESC LIMIT 500", tuple(args))
-    counts = {r["tur"]: r["n"] for r in db.q("SELECT tur, COUNT(*) AS n FROM signallar WHERE korildi=0 GROUP BY tur")}
+    rows = db.q(sql + " ORDER BY sana DESC, id DESC LIMIT 500", tuple(args))
+    counts = {r["tur"]: r["n"] for r in db.q("SELECT tur, COUNT(*) AS n FROM signallar WHERE korildi=0 AND tarixiy=? "
+                                             "GROUP BY tur", (1 if eski else 0,))}
+    n_new = db.one("SELECT COUNT(*) n FROM signallar WHERE korildi=0 AND tarixiy=0")["n"]
+    n_old = db.one("SELECT COUNT(*) n FROM signallar WHERE korildi=0 AND tarixiy=1")["n"]
     supers = db.q("SELECT name, chat_id FROM people WHERE is_super=1")
     # orqa sana bilan to'lovlar — har shifokor bo'yicha (31.07.2026 dan beri, eski holatlar ham)
     late = db.q("""SELECT COALESCE(shifokor, 'Aniqlanmagan') AS shifokor, COUNT(*) AS n, SUM(summa) AS summa,
@@ -250,7 +253,7 @@ def signals_page(request: Request, tur: str = "", hammasi: int = 0, _=Depends(au
                    FROM signallar WHERE tur IN ('orqa_sana','oylik_haftasi') GROUP BY 1 ORDER BY kutilmoqda DESC, n DESC""")
     return templates.TemplateResponse(request, "signals.html", {
         "rows": rows, "counts": counts, "turlar": datchik.TUR_UZ, "tur": tur, "hammasi": hammasi, "supers": supers,
-        "late": late,
+        "late": late, "eski": eski, "n_new": n_new, "n_old": n_old, "nazorat": datchik.TOLOV_NAZORATI,
         "since": db.meta("datchik_boshi"), "checked": db.meta("datchik_synced"), **nav("signallar")})
 
 
@@ -259,7 +262,8 @@ async def signals_seen(request: Request, _=Depends(auth)):
     form = await request.form()
     db = sklad_routes.get_db()
     ids = [int(x) for x in form.getlist("id") if str(x).isdigit()]
-    back = "/signallar?" + (f"tur={quote(form.get('tur'))}&" if form.get("tur") else "")
+    back = "/signallar?" + (f"tur={quote(form.get('tur'))}&" if form.get("tur") else "") + \
+        ("eski=1&" if form.get("eski") == "1" else "")
     if form.get("oylikka"):   # «oylikka qo'shildi»: shifokorning keyingi oylikka qo'shiladigan summasidan chiqadi
         for i in ids:
             db.run("UPDATE signallar SET oylikka=1, korildi=1 WHERE id=? AND tur IN ('orqa_sana','oylik_haftasi')", (i,))
@@ -269,22 +273,73 @@ async def signals_seen(request: Request, _=Depends(auth)):
             db.run("UPDATE signallar SET oylikka=0 WHERE id=?", (i,))
         return RedirectResponse(back + "hammasi=1&xabar=" + quote("Belgi olib tashlandi"), status_code=303)
     if form.get("hammasi"):
-        db.run("UPDATE signallar SET korildi=1 WHERE korildi=0" + (" AND tur=?" if form.get("tur") else ""),
-               (form.get("tur"),) if form.get("tur") else ())
+        old = 1 if form.get("eski") == "1" else 0
+        db.run("UPDATE signallar SET korildi=1 WHERE korildi=0 AND tarixiy=?" + (" AND tur=?" if form.get("tur") else ""),
+               (old, form.get("tur")) if form.get("tur") else (old,))
     for i in ids:
         db.run("UPDATE signallar SET korildi=1 WHERE id=?", (i,))
     return RedirectResponse(back + "xabar=Belgilandi", status_code=303)
 
 
+# --- Kontragent guruhlari ---------------------------------------------------------------------------
+@app.get("/kontragent-guruhlar")
+def supplier_groups_page(request: Request, dan: str = "", gacha: str = "", korinish: str = "hafta", _=Depends(auth)):
+    """Kontragentlar guruhlar bo'yicha: hafta / oy jami, har kontragent alohida, shifokor oyligi nazorati; guruh berish."""
+    from datetime import date as _date, timedelta as _td
+    from mcp_server import oylik
+    gacha = gacha or _date.today().isoformat()
+    dan = dan or (_date.fromisoformat(gacha) - _td(days=90)).isoformat()
+    conn = ichki.mirror()
+    if conn is None:
+        raise HTTPException(503, "Cliniccards ma'lumoti hali yuklanmagan (Sozlamalar → Yangilash)")
+    svc = service()
+    manual = svc.percents.supplier_groups()
+    try:
+        rep = oylik.group_report(conn, dan, gacha, manual)
+        sg = oylik.supplier_groups(conn, manual)
+        nm = oylik.names(conn)
+        links = oylik.salary_links(conn, nm, svc.percents.salary_links(), manual)
+        checks = [x for x in oylik.salary_checks(conn, svc.percents.salary_links(), manual, since="0000")
+                  if x["gacha"] >= dan and x["dan"] <= gacha]
+    finally:
+        conn.close()
+    doc_of = {n: nm.get(d, d) for d, v in links.items() for n in v["names"]}
+    rows = [{"nom": k, **v, "shifokor": doc_of.get(k)} for k, v in sorted(sg.items(), key=lambda kv: (
+        oylik.GURUHLAR.index(kv[1]["guruh"]), kv[0].lower()))]
+    return templates.TemplateResponse(request, "supplier_groups.html", {
+        "rep": rep, "rows": rows, "guruhlar": oylik.GURUHLAR, "checks": checks, "dan": dan, "gacha": gacha,
+        "korinish": "oy" if korinish == "oy" else "hafta", **nav("moliya")})
+
+
+@app.post("/kontragent-guruhlar")
+async def supplier_groups_save(request: Request, _=Depends(auth)):
+    from mcp_server import oylik
+    form = await request.form()
+    svc = service()
+    groups = svc.percents.supplier_groups()
+    for key, value in form.items():
+        if key.startswith("g::"):
+            nom, val = key[3:], str(value)
+            if val == "avto":
+                groups.pop(nom, None)
+            elif val in oylik.GURUHLAR:
+                groups[nom] = val
+    svc.percents.save_supplier_groups(groups)
+    return RedirectResponse("/kontragent-guruhlar?xabar=" + quote("Saqlandi"), status_code=303)
+
+
 @app.get("/signallar/sinov")
-def signals_dry_run(request: Request, dan: str = "2026-07-31", gacha: str = "2026-12-17", _=Depends(auth)):
-    """Sinov: tanlangan davr bo'yicha signallar qancha bo'lardi. Hech narsa yozmaydi, Telegram'ga yubormaydi."""
+def signals_dry_run(request: Request, dan: str = "", gacha: str = "", _=Depends(auth)):
+    """Sinov: tanlangan davr bo'yicha signallar qancha bo'lardi (standart: oxirgi 6 oy). Hech narsa yozmaydi, yubormaydi."""
     import datchik
+    from datetime import date as _date, timedelta as _td
+    gacha = gacha or _date.today().isoformat()
+    dan = dan or (_date.fromisoformat(gacha) - _td(days=183)).isoformat()
     conn = ichki.mirror()
     if conn is None:
         raise HTTPException(503, "Cliniccards ma'lumoti hali yuklanmagan (Sozlamalar → Yangilash)")
     try:
-        res = datchik.dry_run(conn, dan, gacha)
+        res = datchik.dry_run(conn, dan, gacha, sklad_routes.get_db())
     finally:
         conn.close()
     return templates.TemplateResponse(request, "signals_test.html", {
@@ -556,6 +611,7 @@ def settings_page(request: Request, _=Depends(auth)):
         "tg_accounts": _tg_accounts(db), "tg_conflicts": tgusers.conflicts(db),
         "bot_people": db.q("SELECT id, name FROM people ORDER BY name"), "sal_sups": sal_sups,
         "att_time": db.meta("davomat_vaqti") or "12:00",
+        "qarz_min": db.meta("qarz_min") or "1000000", "qarz_kun": db.meta("qarz_kun") or "30",
         "ask_time": db.meta("sklad_vaqti") or os.environ.get("SKLAD_SOROV_VAQTI", "19:00"), **nav("sozlamalar")})
 
 
@@ -570,7 +626,7 @@ def _salary_counterparties(svc, doctors) -> tuple[list[str], dict[str, tuple[lis
                                            "ORDER BY supplier").fetchall()]
         nm = oylik.names(conn)
         nm.update({d["id"]: d["name"] for d in doctors})
-        links = oylik.salary_links(conn, nm, svc.percents.salary_links())
+        links = oylik.salary_links(conn, nm, svc.percents.salary_links(), svc.percents.supplier_groups())
     except Exception:
         return [], {}
     finally:
@@ -699,6 +755,14 @@ def _salary_links() -> dict[str, list[str]] | None:
         return None
 
 
+def _supplier_groups() -> dict[str, str] | None:
+    """Sozlamalardagi kontragent guruhlari (dastur sozlanmagan bo'lsa — nusxadagi nusxasi)."""
+    try:
+        return service().percents.supplier_groups()
+    except Exception:
+        return None
+
+
 def _added_to_salary() -> set[str]:
     """«Oylikka qo'shildi» deb belgilangan orqa sanali to'lovlar (to'lov id lari)."""
     try:
@@ -715,7 +779,7 @@ def _doctor_pay(dan, gacha):
     if conn is None:
         return a, b, None
     try:
-        return a, b, oylik.compute(conn, a, b, links=_salary_links(), done=_added_to_salary())
+        return a, b, oylik.compute(conn, a, b, links=_salary_links(), done=_added_to_salary(), groups=_supplier_groups())
     finally:
         conn.close()
 
@@ -788,6 +852,12 @@ async def settings_save(request: Request, _=Depends(auth)):
             times[key] = v
     for key, v in times.items():
         db.set_meta(key, v)
+    if "qarz_min" in form:      # 8-signal «Katta qarz» chegaralari
+        qmin, qkun = _sum(form.get("qarz_min", "")), _sum(form.get("qarz_kun", ""))
+        if qmin < 0 or not 1 <= qkun <= 3650:
+            raise HTTPException(400, "Katta qarz: summa 0 dan, kunlar 1 dan 3650 gacha bo'lsin")
+        db.set_meta("qarz_min", str(int(qmin)))
+        db.set_meta("qarz_kun", str(int(qkun)))
     with db.tx():
         for key, value in form.items():
             if key.startswith("w_daily_"):

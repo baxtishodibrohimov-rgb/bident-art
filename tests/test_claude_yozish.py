@@ -21,8 +21,11 @@ from mcp_server import mirror, oylik  # noqa: E402
 from test_hisobot import svc  # noqa: E402,F401
 from test_sklad import FakeTG  # noqa: E402
 
-YESTERDAY = (date.today() - timedelta(days=1)).isoformat()
-TOMORROW = (date.today() + timedelta(days=1)).isoformat()
+from db import TZ as _TZ  # noqa: E402
+from datetime import datetime as _dt  # noqa: E402
+_TODAY = _dt.now(_TZ).date()      # dastur Toshkent sanasi bilan ishlaydi (UTC yarim tunida farq qiladi)
+YESTERDAY = (_TODAY - timedelta(days=1)).isoformat()
+TOMORROW = (_TODAY + timedelta(days=1)).isoformat()
 
 
 def make_mirror(path: Path) -> None:

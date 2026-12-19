@@ -563,6 +563,8 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         qidiruv berilsa (nomining bir qismi) — shu kontragentning to'liq tarixi: schyotlar, kassadan to'lovlar (sana, kassa, summa),
         ombor nakladnoylari, jami va qarz.
         dan/gacha (YYYY-MM-DD) berilmasa — butun ko'chirilgan davr.
+        guruh — kontragent guruhi (Shifokor oyligi, Assistent oyligi, Ishxona, Laboratoriya, Material, Boshqa;
+        dasturdagi «Kontragent guruhlari» sahifasida beriladi).
         Qachon: "falon laboratoriyaga qancha qarzmiz", "yetkazib beruvchilarga qancha to'langan", "X ga qachon pul berilgan"."""
         start = (one("SELECT value FROM meta WHERE key='start'") or {}).get("value") or "2000-01-01"
         a, b = _period(dan or start, gacha or "2100-12-31")
@@ -573,6 +575,11 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
                "ORDER BY date", (a, b))
         for r in cf:
             r["kimga"] = r["supplier"] or r["member"]
+        c = connect()
+        try:
+            grp = {norm(k): v["guruh"] for k, v in oylik.supplier_groups(c).items()}
+        finally:
+            c.close()
         if not hammasi:
             # Cliniccards «Контрагенты» kabi oluvchi bo'yicha: kamida bitta kontragent schyoti bo'lsa — BARCHA
             # schyot va to'lovlari bilan; faqat oylik / xodimga / «Ishxona» bo'lsa — butunlay chiqadi.
@@ -611,7 +618,8 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
                     "izoh": "tolangan — kassadan berilgan barcha pul (qaytarishlar minus); balans = tolangan − schyotlar "
                             "(Cliniccards «Баланс»: minus — biz qarzmiz)",
                     "umumiy_qarz": som(sum(max(v["summa"] - v["tolangan"], 0) for _, v in rows)),
-                    "kontragentlar": [{"nomi": k, "schyotlar": v["schyotlar"], "summa": som(v["summa"]),
+                    "kontragentlar": [{"nomi": k, "guruh": grp.get(norm(k), "Boshqa"), "schyotlar": v["schyotlar"],
+                                       "summa": som(v["summa"]),
                                        "tolangan": som(v["tolangan"]), "qarz": som(v["summa"] - v["tolangan"]),
                                        "balans": som(v["tolangan"] - v["summa"]),
                                        "ombor_nakladnoylari": som(v["ombor"]) if v["ombor"] else None,
@@ -628,7 +636,7 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
             pays = [r for r in cf if norm(r["kimga"]) == norm(n)]
             stock = [r for r in st if norm(r["supplier"]) == norm(n)]
             total, paid = sum(r["amount"] for r in bills), paid_of(pays)
-            out.append({"nomi": n, "schyotlar_jami": som(total), "tolangan": som(paid), "qarz": som(total - paid),
+            out.append({"nomi": n, "guruh": grp.get(norm(n), "Boshqa"), "schyotlar_jami": som(total), "tolangan": som(paid), "qarz": som(total - paid),
                         "balans": som(paid - total),
                         "schyotga_bog'langan_tolov": som(sum(r["paid"] for r in bills)),
                         "schyotlar": [spend_view(r) for r in bills[:200]],

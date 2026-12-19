@@ -17,8 +17,11 @@ from db import DB  # noqa: E402
 from test_claude_yozish import _web, make_mirror, mirror_db, svc  # noqa: E402,F401
 from test_sklad import FakeTG  # noqa: E402
 
-TODAY = date.today().isoformat()
-OLD = (date.today() - timedelta(days=5)).isoformat()
+from db import TZ  # noqa: E402
+from datetime import datetime  # noqa: E402
+_T = datetime.now(TZ).date()      # Toshkent sanasi (fixture ham shunday)
+TODAY = _T.isoformat()
+OLD = (_T - timedelta(days=5)).isoformat()
 
 
 def seed(path):
@@ -76,7 +79,7 @@ def test_sensors(mirror_db, monkeypatch):
     n = datchik.run_if_synced(db, bot)
     sig = {r["tur"]: r for r in db.q("SELECT * FROM signallar")}
     assert {"akt_kamaydi", "ish_kamaydi", "tolov_ozgardi", "orqa_sana", "akt_shifokor"} <= set(sig)
-    assert n == db.one("SELECT COUNT(*) n FROM signallar")["n"]
+    assert n == db.one("SELECT COUNT(*) n FROM signallar WHERE tarixiy=0")["n"]
     assert "10 000 000 → 6 000 000" in sig["akt_kamaydi"]["xabar"] and "Bemor Ikki" in sig["akt_kamaydi"]["xabar"]
     texts = [r["xabar"] for r in db.q("SELECT xabar FROM signallar WHERE tur='ish_kamaydi'")]
     assert any("o'chirildi" in t and "Plomba" in t for t in texts) and any("10 000 000 → 6 000 000" in t for t in texts)
@@ -86,7 +89,8 @@ def test_sensors(mirror_db, monkeypatch):
     # super adminga Telegram'da, oddiy adminga emas
     to_super = [m[1] for m in tg.sent if m[0] == 9]
     assert len(to_super) == n and not [m for m in tg.sent if m[0] == 8]
-    assert all(r["yuborildi"] == 1 for r in db.q("SELECT yuborildi FROM signallar"))
+    assert all(r["yuborildi"] == 1 for r in db.q("SELECT yuborildi FROM signallar WHERE tarixiy=0"))
+    assert not any(r["yuborildi"] for r in db.q("SELECT yuborildi FROM signallar WHERE tarixiy=1"))
     # qayta tekshirish — takror yubormaydi
     sync(mirror_db, "2026-12-18 12:00").close()
     assert datchik.run_if_synced(db, bot) == 0
@@ -168,7 +172,7 @@ def test_late_payment_paid_week_and_history(tmp_path, monkeypatch, svc):
          ("ok1", "1", "2026-09-16 10:00:00", "2026-09-16 10:00:00", 1_000_000, "Rasuljonov Abdulatif", None),
          ("37094738", "2", "2026-12-01 09:31:23", "2026-12-19 09:31:23", 1_000_000, "Rasuljonov Abdulatif", None),
          ("kutadi", "2", "2026-12-18 10:00:00", "2026-12-22 10:00:00", 600_000, "Rasuljonov Abdulatif", None),
-         ("eski", "2", "2026-07-10 10:00:00", "2026-09-01 10:00:00", 900_000, "Rasuljonov Abdulatif", None))
+         ("eski", "2", "2026-05-10 10:00:00", "2026-09-01 10:00:00", 900_000, "Rasuljonov Abdulatif", None))  # 6 oydan oldin
     conn.execute("INSERT INTO visits(id, patient_id, doctor_id, doctor, status, start) "
                  "VALUES('vk','2','87756','Rasuljonov Abdulatif','VISITED','2026-12-18 14:00:00')")
     conn.execute("INSERT OR REPLACE INTO meta VALUES('synced_at', '2026-12-22 10:00')")
@@ -192,14 +196,18 @@ def test_late_payment_paid_week_and_history(tmp_path, monkeypatch, svc):
     bot.identify()
     db.run("INSERT INTO people(name, is_super, chat_id, token) VALUES('Men', 1, 9, 't')")
     db.set_meta("datchik_boshi", "2026-12-01 00:00")
-    assert datchik.run_if_synced(db, bot) == 1              # faqat 20.12 dan keyin kiritilgan «kutadi»
+    assert datchik.run_if_synced(db, bot) == 2              # faqat 20.12 dan keyingilar: «kutadi» va 30.12 dagi oylik
     sent = [m[1] for m in tg.sent if m[0] == 9]
-    assert len(sent) == 1 and "Orqa sana bilan to'lov" in sent[0] and "Homidova Mohinur" in sent[0]
+    orqa = [t for t in sent if "Orqa sana bilan to'lov" in t]
+    assert len(orqa) == 1 and "Homidova Mohinur" in orqa[0]
+    ox = [t for t in sent if "Oylik noto'g'ri yozildi" in t]
+    assert len(ox) == 1 and "18.12–24.12.2026" in ox[0] and "Ishlab topgan: 600 000 × 25% = 150 000" in ox[0] \
+        and "Yozilgan (Cliniccards): 900 000" in ox[0] and "Farq: -750 000" in ox[0]
     rows = {r["kalit"]: r for r in db.q("SELECT * FROM signallar WHERE tur IN ('orqa_sana','oylik_haftasi')")}
     assert set(rows) == {"35937756", "37094738", "kutadi"}
     assert rows["35937756"]["tarixiy"] == 1 and rows["37094738"]["tarixiy"] == 1 and rows["kutadi"]["tarixiy"] == 0
     t = rows["35937756"]["xabar"]
-    for part in ("🚨 Oylik berilgan haftaga to'lov", "Bemor: Yoldashaliyeva Mohimalak (karta 11)",
+    for part in ("🚨 1. Yopilgan haftaga to'lov", "Bemor: Yoldashaliyeva Mohimalak (karta 11)",
                  "Sana: 17.09.2026 12:17 (kiritildi 17.11.2026 12:17)", "Summa: 2 000 000 so'm",
                  "«Платёж принял»: Rasuljonov Abdulatif", "Akt shifokori: —", "Kurator: Rasuljonov Abdulatif",
                  "Kiritdi: Rasuljonov Abdulatif", "11.09–17.09 oyligi 18.09 da yozilgan",
@@ -228,7 +236,7 @@ def test_late_payment_paid_week_and_history(tmp_path, monkeypatch, svc):
     # sinov sahifasi: hech narsa yozmaydi
     n = db.one("SELECT COUNT(*) n FROM signallar")["n"]
     test = client.get("/signallar/sinov?dan=2026-07-31&gacha=2026-12-17").text
-    assert "Oylik berilgan haftaga" in test and db.one("SELECT COUNT(*) n FROM signallar")["n"] == n
+    assert "Yopilgan haftaga" in test and db.one("SELECT COUNT(*) n FROM signallar")["n"] == n
 
 
 def test_payment_control_signals(tmp_path, monkeypatch):
@@ -241,7 +249,8 @@ def test_payment_control_signals(tmp_path, monkeypatch):
         ("v1", "3", "87070", "Собиров Ахрорхон", "VISITED", "2026-12-21 10:00:00"),
         ("v2", "1", "87756", "Rasuljonov Abdulatif", "VISITED", "2026-12-21 11:00:00"),
         ("v3", "2", "87756", "Rasuljonov Abdulatif", "CANCELLED", "2026-12-22 11:00:00")])
-    conn.execute("INSERT INTO invoices(id, patient_id, date, amount, serial_number) VALUES('a1','1','2026-12-21',300000,'5')")
+    conn.execute("INSERT INTO invoices(id, patient_id, date, amount, serial_number, issuer_id, issuer) "
+                 "VALUES('a1','1','2026-12-21',300000,'5','87070','Собиров Ахрорхон')")
     conn.execute("INSERT INTO invoices(id, patient_id, date, amount, serial_number) VALUES('a2','1','2026-12-21',300000,'6')")
     conn.executemany("INSERT INTO invoice_items(invoice_id, name, price, quantity) VALUES(?,?,?,?)",
                      [("a1", "Plomba", 300000, 1), ("a2", "Plomba", 300000, 1)])
@@ -272,9 +281,10 @@ def test_payment_control_signals(tmp_path, monkeypatch):
     assert "Sana: 21.12.2026 11:00" in b1 and "Kurator: Собиров Ахрорхон" in b1 and "«Платёж принял»: Rasuljonov Abdulatif" in b1
     assert sorted(r["kalit"].split("|")[0] for r in sig["ikki_marta"]) == ["akt", "tolov"]
     assert "Plomba — 2 ta aktda (№5, №6)" in next(r["xabar"] for r in sig["ikki_marta"] if r["kalit"].startswith("akt"))
-    assert {r["kalit"] for r in sig["qabulsiz"]} == {"q1"}                   # bekor qilingan qabul — qabul emas
+    assert {r["kalit"] for r in sig["qabulsiz"] if not r["tarixiy"]} == {"q1"}   # bekor qilingan qabul — qabul emas
+    assert {r["kalit"] for r in sig["qabulsiz"] if r["tarixiy"]} == {"o1"}       # 20.12 dan oldingi — eski holat
     assert [r["kalit"] for r in sig["tolov_shifokor"]] == ["d1"] and "Akt shifokori: Собиров Ахрорхон" in sig["tolov_shifokor"][0]["xabar"]
-    assert not [r for r in db.q("SELECT kalit FROM signallar") if r["kalit"].startswith("o1")]   # 20.12 dan oldingi
+    assert all(r["tarixiy"] for r in db.q("SELECT * FROM signallar") if r["kalit"].startswith("o1"))   # eski — ro'yxatda
     n_sent = len([m for m in tg.sent if m[0] == 9])
     assert n_sent == db.one("SELECT COUNT(*) n FROM signallar WHERE tarixiy=0")["n"]
     # 4. o'zgargan va o'chirilgan to'lov (eski → yangi)
