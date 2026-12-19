@@ -242,8 +242,9 @@ def _blank():
 
 
 def compute(conn, a: str, b: str, doctor_ids: list[str] | None = None,
-            links: dict[str, list[str]] | None = None) -> dict:
-    """Davr bo'yicha hisob: {'doctors': [...], 'unassigned': {...}, 'payments': [...]}."""
+            links: dict[str, list[str]] | None = None, done: set[str] | None = None) -> dict:
+    """Davr bo'yicha hisob: {'doctors': [...], 'unassigned': {...}, 'payments': [...], 'keyingi_oylikka': {...}}.
+    done — «oylikka qo'shildi» deb belgilangan orqa sanali to'lovlar (id), keyingi oylikka qo'shiladigandan chiqariladi."""
     nm = names(conn)
     pct, default = percent_of(conn)
     sal = salary_links(conn, nm, links)
@@ -295,8 +296,11 @@ def compute(conn, a: str, b: str, doctor_ids: list[str] | None = None,
             "daily": daily, "weekly": weekly, "periods": periods, "payments": rows, "given": given,
         })
     doctors.sort(key=lambda d: -d["tushum"])
+    extra = pending_extra(late_payments(conn, links=links), done)
+    for d in doctors:
+        d["keyingi_oylikka"] = (extra.get(d["id"]) or {}).get("summa", 0.0)
     un = by_doc.get("", [])
-    return {"dan": a, "gacha": b, "doctors": doctors, "payments": pays,
+    return {"dan": a, "gacha": b, "doctors": doctors, "payments": pays, "keyingi_oylikka": extra,
             "asoslar": {k: sum(1 for x in pays if x["asos"] == k) for k in ASOS_UZ},
             "unassigned": {"tolovlar": len(un), "tushum": sum(r["amount"] for r in un), "rows": un}}
 
@@ -331,3 +335,83 @@ def find_doctors(conn, text: str) -> list[str]:
     nm = names(conn)
     words = norm(text).split()
     return [i for i in nm if i == text.strip()] or [i for i, n in nm.items() if all(w in norm(n) for w in words)]
+
+
+# --- orqa sana bilan kiritilgan to'lovlar ---------------------------------------------------------
+ORQA_BOSHI = "2026-07-31"   # shu sanadan beri tekshiriladi
+ORQA_KUN = 2                # kiritilgan sana to'lov sanasidan shundan ko'p kun keyin bo'lsa — «orqa sana»
+
+
+def late_payments(conn, since: str = ORQA_BOSHI, links: dict[str, list[str]] | None = None,
+                  late_days: int = ORQA_KUN) -> list[dict]:
+    """Orqa sana bilan kiritilgan to'lovlar (to'lov sanasi since dan beri). Shart — biri yetarli:
+    • kiritilgan sana (date_created) to'lov sanasidan late_days kundan ko'p keyin;
+    • to'lov sanasi shifokorga oylik berib bo'lingan davr (schyot period_from–period_to) ichida va
+      o'sha oylik to'lov kiritilishidan oldin berilgan.
+    Har biri: shifokor (oylik qoidasi bo'yicha), ulush (foiz), davr, oylik berilgan sana va qo'shimcha
+    (davr oyligi berilgan bo'lsa — ulush, aks holda 0: ulush oddiy oylikka tushadi). Hech narsani o'zgartirmaydi."""
+    if not _has_col(conn, "payments", "date_created"):
+        return []
+    pays = attribute(conn, since, "9999-12-31")
+    made = {r["id"]: r["date_created"] for r in _rows(
+        conn, "SELECT id, date_created FROM payments WHERE substr(date,1,10) >= ?", (since,))}
+    nm = names(conn)
+    pct, default = percent_of(conn)
+    sal = salary_links(conn, nm, links)
+    given_cache: dict[str, list[dict]] = {}
+
+    def periods(did) -> list[dict]:
+        if did not in given_cache:
+            name = nm.get(did, did[4:] if did.startswith("ism:") else did)
+            given_cache[did] = [g for g in salary_given(conn, did, name, (sal.get(did) or {}).get("names", []))
+                                if g.get("davr_dan")] if did else []
+        return given_cache[did]
+
+    out = []
+    for p in pays:
+        mk = (made.get(p["id"]) or "")[:10]
+        if not mk:
+            continue
+        try:
+            late = (date.fromisoformat(mk) - date.fromisoformat(p["day"])).days
+        except ValueError:
+            continue
+        if late <= 0:
+            continue
+        did = p["doctor_id"] or ""
+        paid = None
+        for g in periods(did):
+            if g["summa"] > 0.5 and g["davr_dan"] <= p["day"] <= (g["davr_gacha"] or g["davr_dan"]):
+                when = min(g.get("tolov_sanalari") or [g["date"]])
+                if when < mk:
+                    paid = {**g, "berilgan_sana": when}
+                    break
+        if late <= late_days and not paid:
+            continue
+        cover = paid or next((g for g in periods(did) if g["davr_dan"] <= p["day"] <= (g["davr_gacha"] or g["davr_dan"])), None)
+        pr = pct.get(did, default) if did else 0.0
+        ulush = round((p["amount"] or 0) * pr / 100, 2)
+        out.append({"id": p["id"], "patient_id": p["patient_id"], "patient": p["patient"], "day": p["day"], "made": mk,
+                    "late": late, "amount": p["amount"], "created_by": p.get("created_by"), "cash_desk": p.get("cash_desk"),
+                    "doctor_id": did or None, "doctor": p["doctor"], "pay_doctor": p.get("pay_doctor"), "asos": p["asos"],
+                    "percent": pr, "ulush": ulush,
+                    "davr_dan": cover["davr_dan"] if cover else None,
+                    "davr_gacha": (cover.get("davr_gacha") or cover["davr_dan"]) if cover else None,
+                    "oylik_berilgan": paid["berilgan_sana"] if paid else None,
+                    "qoshimcha": ulush if paid else 0.0})
+    return out
+
+
+def pending_extra(late: list[dict], done: set[str] | None = None) -> dict[str, dict]:
+    """Keyingi oylikka qo'shiladigan summa: berilgan davrlarga keyin kiritilgan to'lovlar ulushi,
+    «oylikka qo'shildi» deb belgilanganlari (done — to'lov id lari) chiqarib tashlanadi. {doctor_id: {...}}."""
+    done = done or set()
+    out: dict[str, dict] = {}
+    for x in late:
+        if x["qoshimcha"] <= 0 or not x["doctor_id"] or str(x["id"]) in done:
+            continue
+        v = out.setdefault(x["doctor_id"], {"doctor": x["doctor"], "summa": 0.0, "tolovlar": 0, "rows": []})
+        v["summa"] = round(v["summa"] + x["qoshimcha"], 2)
+        v["tolovlar"] += 1
+        v["rows"].append(x)
+    return out

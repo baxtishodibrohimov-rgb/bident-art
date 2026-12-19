@@ -7,7 +7,13 @@ Har safar Cliniccards nusxasi (mirror.db) yangilanganda (har soatda) tekshiradi:
 3. ish_kamaydi    — bajarilgan ish o'chirildi, «bajarildi» belgisi olib tashlandi yoki narxi kamaydi.
 4. akt_kamaydi    — akt summasi kamaydi yoki akt o'chirildi (masalan 10 000 000 → 6 000 000).
 5. tolov_ozgardi  — kassaga tushgan to'lov o'chirildi yoki summasi kamaydi.
-6. eski_sana      — to'lov kiritilgan kundan oldingi sana bilan kiritildi.
+6. orqa_sana      — to'lov orqa sana bilan kiritildi: kiritilgan sana to'lov sanasidan 2 kundan ko'p keyin, yoki to'lov
+                    sanasi shifokorga oylik berib bo'lingan davr ichida. Shifokor ulushi va qaysi oylik davriga tegishli
+                    ekani yoziladi; dasturda «oylikka qo'shildi» deb belgilanadi (oldingi «eski_sana» o'rniga).
+7. takror_xarajat — bir kunda bir kontragentga bir xil summali ikki (va ko'p) xarajat yozildi.
+
+6–7: 31.07.2026 dan beri. Birinchi tekshiruvda topilgan eski holatlar faqat dasturda ko'rsatiladi (tarixiy),
+Telegram'ga yuborilmaydi. Hech narsa o'zi o'zgartirilmaydi — faqat ogohlantiriladi.
 
 Birinchi ishga tushganda faqat hozirgi holatni eslab qoladi (eski tarix bo'yicha signal bermaydi).
 Har bir signal bir marta yuboriladi (signallar jadvali, UNIQUE(tur, kalit)).
@@ -15,18 +21,19 @@ Har bir signal bir marta yuboriladi (signallar jadvali, UNIQUE(tur, kalit)).
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from collections import defaultdict
-from datetime import date
 
 from db import DB, now
+from mcp_server.oylik import ASOS_UZ as ASOS
 
 DONE = ("DONE", "INVOICED")
 TUR_UZ = {"akt_shifokor": "Akt boshqa shifokor nomida", "tolov_shifokor": "To'lov boshqa shifokor aktiga",
           "ish_kamaydi": "Bajarilgan ish kamaydi", "akt_kamaydi": "Akt summasi kamaydi",
           "tolov_ozgardi": "To'lov o'chirildi / kamaydi", "eski_sana": "To'lov eski sana bilan",
+          "orqa_sana": "Orqa sana bilan to'lov", "takror_xarajat": "Takror xarajat",
           "kop_ozgarish": "Ko'p o'zgarish"}
+EXTRA = ("shifokor_id", "shifokor", "ulush", "davr", "qoshimcha")
 MAX_LOST = 25          # bir yo'la shundan ko'p yozuv yo'qolsa — bitta umumiy signal (ko'chirish o'zgargan bo'lishi mumkin)
 
 
@@ -55,9 +62,9 @@ class Finder:
             return f"bemor #{pid}"
         return p["full_name"] + (f" (karta {p['card']})" if p.get("card") else "")
 
-    def add(self, tur, kalit, pid, sana, summa, xabar):
+    def add(self, tur, kalit, pid, sana, summa, xabar, **extra):
         self.found.append({"tur": tur, "kalit": str(kalit), "bemor_id": pid, "bemor": self.who(pid) if pid else "",
-                           "sana": sana, "summa": summa, "xabar": xabar})
+                           "sana": sana, "summa": summa, "xabar": xabar, **{k: extra.get(k) for k in EXTRA}})
 
     # --- holatni eslash ----------------------------------------------------------------
     def snapshot(self, tur: str) -> dict[str, tuple[float, dict]]:
@@ -123,7 +130,7 @@ class Finder:
                     f"{name(m)}: {pul(a)} → {pul(b)} so'm (−{pul(a - b)})")
         self.compare("akt", cur, first, lost, less, "akt_kamaydi")
 
-    def payments(self, first: bool, since: str, old_days: int) -> None:
+    def payments(self, first: bool) -> None:
         pays = _rows(self.conn, "SELECT id, patient_id, date, amount, date_created, cash_desk, created_by FROM payments")
         cur = {r["id"]: (r["amount"] or 0, {"patient_id": r["patient_id"], "date": (r["date"] or "")[:10],
                                             "desk": r["cash_desk"]}) for r in pays}
@@ -136,19 +143,50 @@ class Finder:
             return (f"⚠️ To'lov summasi kamaydi\nBemor: {self.who(m.get('patient_id'))}\n"
                     f"{dmy(m.get('date'))}: {pul(a)} → {pul(b)} so'm")
         self.compare("tolov", cur, first, lost, less, "tolov_ozgardi")
-        for r in pays:
-            made, paid = (r["date_created"] or "")[:10], (r["date"] or "")[:10]
-            if not made or not paid or (r["date_created"] or "") < since:
+
+    def late(self) -> None:
+        """Orqa sana bilan kiritilgan to'lovlar (mcp_server.oylik.late_payments — «Shifokor oyligi» bilan bir xil hisob)."""
+        from mcp_server.oylik import late_payments
+        for x in late_payments(self.conn):
+            doc = x["doctor"] or "shifokor aniqlanmagan"
+            lines = [f"🕓 Orqa sana bilan to'lov: {self.who(x['patient_id'])}, {pul(x['amount'])} so'm, "
+                     f"sana {dmy(x['day'])}, kiritildi {dmy(x['made'])} ({x['late']} kun keyin"
+                     f"{', kiritdi: ' + x['created_by'] if x.get('created_by') else ''})."]
+            lines.append(f"«Платёж принял»: {x['pay_doctor'] or '— (bo‘sh)'}"
+                         + ("" if x["asos"] == "tolov" else f"; to'lov {doc} hisobiga ({ASOS.get(x['asos'], x['asos'])})")
+                         + (f" · ulush {x['percent']:g}% = {pul(x['ulush'])} so'm." if x["doctor_id"] else "."))
+            davr = f"{dmy(x['davr_dan'])[:5]}–{dmy(x['davr_gacha'])[:5]}" if x["davr_dan"] else ""
+            if x["oylik_berilgan"]:
+                lines.append(f"{davr} oyligi {dmy(x['oylik_berilgan'])[:5]} da berilgan. "
+                             f"{doc}ga qo'shimcha {pul(x['qoshimcha'])} so'm berish kerak (keyingi oylikka).")
+            elif davr:
+                lines.append(f"Oylik davri {davr} — hali berilmagan, ulush shu davr oyligida hisoblanadi.")
+            else:
+                lines.append("Bu sana uchun berilgan oylik davri yo'q — ulush oddiy oylikda hisoblanadi.")
+            self.add("orqa_sana", x["id"], x["patient_id"], x["day"], x["amount"], "\n".join(lines),
+                     shifokor_id=x["doctor_id"], shifokor=x["doctor"], ulush=x["ulush"],
+                     davr=f"{x['davr_dan']}|{x['davr_gacha']}" if x["davr_dan"] else None, qoshimcha=x["qoshimcha"])
+
+    def duplicates(self, since_day: str) -> None:
+        """Takror xarajat: bir kunda bir kontragentga bir xil summa ikki va ko'p marta (kassa harakati)."""
+        groups = defaultdict(list)
+        for r in _rows(self.conn, """SELECT * FROM cash_flow WHERE type='SPENDING' AND substr(date,1,10) >= ?
+                                     ORDER BY date, id""", (since_day,)):
+            who = (r.get("supplier") or r.get("member") or "").strip()
+            if not who or not r.get("amount"):
                 continue
-            try:
-                late = (date.fromisoformat(made) - date.fromisoformat(paid)).days
-            except ValueError:
+            groups[(r["date"][:10], who.lower(), round(abs(r["amount"]), 2), r.get("currency") or "")].append(r)
+        for (day, _, amt, cur), rows in groups.items():
+            if len(rows) < 2:
                 continue
-            if late >= old_days:
-                self.add("eski_sana", r["id"], r["patient_id"], paid, r["amount"],
-                         f"⚠️ To'lov eski sana bilan kiritildi\nBemor: {self.who(r['patient_id'])}\n"
-                         f"Summa: {pul(r['amount'])} so'm · to'lov sanasi {dmy(paid)}, kiritilgan {dmy(made)} "
-                         f"({late} kun keyin){(' · kiritdi: ' + r['created_by']) if r.get('created_by') else ''}")
+            who = (rows[0].get("supplier") or rows[0].get("member")).strip()
+            val = f"{pul(amt)} {'so‘m' if cur in ('', 'UZS', 'SUM') else cur}"
+            det = "; ".join(f"{r.get('cash_desk') or 'kassa ?'}"
+                            f"{' · ' + (r.get('category') or '') if r.get('category') else ''}"
+                            f"{' · ' + r['comment'] if r.get('comment') else ''}" for r in rows[:5])
+            self.add("takror_xarajat", f"{day}|{who.lower()}|{amt}|{cur}|{len(rows)}", None, day, amt * len(rows),
+                     f"⚠️ Takror xarajat: {dmy(day)}, {who} — {val} × {len(rows)} marta.\n{det}\n"
+                     "Cliniccards'da tekshiring: ikkalasi ham to'g'rimi?")
 
     def doctors(self, since_day: str) -> None:
         from mcp_server.oylik import SKIP_VISITS
@@ -190,25 +228,32 @@ class Finder:
 
 
 def check(db: DB, conn: sqlite3.Connection) -> list[dict]:
-    """Bitta tekshiruv: yangi signallarni bazaga yozadi va ularni qaytaradi (hali yuborilmagan)."""
+    """Bitta tekshiruv: yangi signallarni bazaga yozadi va Telegram'ga yuboriladiganlarini qaytaradi."""
+    from mcp_server.oylik import ORQA_BOSHI
     first = db.meta("datchik_boshi") is None
     if first:
         db.set_meta("datchik_boshi", now())
     since = db.meta("datchik_boshi")
-    old_days = int(os.environ.get("DATCHIK_ESKI_SANA_KUN", "1") or 1)
+    history = db.meta("orqa_sana_boshi") is None   # orqa sana / takror xarajat: birinchi marta — eski holatlar ro'yxati
     f = Finder(db, conn)
     f.work(first)
     f.acts(first)
-    f.payments(first, since, old_days)
+    f.payments(first)
+    f.late()
+    f.duplicates(ORQA_BOSHI)
     f.doctors(since[:10])
     new = []
     for s in f.found:
+        old = history and s["tur"] in ("orqa_sana", "takror_xarajat")
         with db.lock:
-            c = db.conn.execute("""INSERT OR IGNORE INTO signallar(vaqt, tur, kalit, bemor_id, bemor, sana, summa, xabar)
-                                   VALUES(?,?,?,?,?,?,?,?)""",
-                                (now(), s["tur"], s["kalit"], s["bemor_id"], s["bemor"], s["sana"], s["summa"], s["xabar"]))
-            if c.rowcount == 1:          # yangi (avval yuborilmagan) signal
+            c = db.conn.execute("""INSERT OR IGNORE INTO signallar(vaqt, tur, kalit, bemor_id, bemor, sana, summa, xabar,
+                                   shifokor_id, shifokor, ulush, davr, qoshimcha, tarixiy) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                (now(), s["tur"], s["kalit"], s["bemor_id"], s["bemor"], s["sana"], s["summa"], s["xabar"],
+                                 s["shifokor_id"], s["shifokor"], s["ulush"], s["davr"], s["qoshimcha"], int(old)))
+            if c.rowcount == 1 and not old:   # yangi signal — Telegram'ga (eski holatlar faqat dasturda)
                 new.append({**s, "id": c.lastrowid})
+    if history:
+        db.set_meta("orqa_sana_boshi", now())
     return new
 
 

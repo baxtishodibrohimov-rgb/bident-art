@@ -33,17 +33,37 @@
 <section class="panel">
   <div class="panel-h"><h2>Shifokorlar</h2></div>
   <div class="scroll"><table>
-    <thead><tr><th>Shifokor</th><th class="r">To'lovlar</th><th class="r">«Платёж принял»</th><th class="r">Qabul bo'yicha</th><th class="r">Kurator bo'yicha</th><th class="r">Tushum</th><th class="r">Foiz</th><th class="r">Ulush</th><th class="r">Berilgan</th><th class="r">Qoldiq</th></tr></thead>
+    <thead><tr><th>Shifokor</th><th class="r">To'lovlar</th><th class="r">«Платёж принял»</th><th class="r">Qabul bo'yicha</th><th class="r">Kurator bo'yicha</th><th class="r">Tushum</th><th class="r">Foiz</th><th class="r">Ulush</th><th class="r">Berilgan</th><th class="r">Qoldiq</th><th class="r" title="Berilgan davrlarga keyin (orqa sana bilan) kiritilgan to'lovlar ulushi">Keyingi oylikka</th></tr></thead>
     <tbody>
     {% for d in res.doctors %}
       <tr><td style="font-weight:600"><a href="#doc-{{ d.id }}">{{ d.name }}</a></td>
         <td class="r">{{ d.tolovlar }}</td><td class="r">{{ d.tolov_boyicha|pul }}</td><td class="r">{{ d.qabul_boyicha|pul }}</td><td class="r">{{ d.kurator_boyicha|pul }}</td>
         <td class="r">{{ d.tushum|pul }}</td><td class="r">{{ d.percent|pul }}%</td><td class="r">{{ d.ulush|pul }}</td>
-        <td class="r">{{ d.berilgan|pul }}</td><td class="r" style="font-weight:600">{{ d.qoldiq|pul }}</td></tr>
-    {% else %}<tr><td colspan="10" class="muted">Bu davrda to'lov yo'q.</td></tr>{% endfor %}
+        <td class="r">{{ d.berilgan|pul }}</td><td class="r" style="font-weight:600">{{ d.qoldiq|pul }}</td>
+        <td class="r" style="{{ 'font-weight:600;color:var(--warn,#b45309)' if d.keyingi_oylikka }}">{{ d.keyingi_oylikka|pul if d.keyingi_oylikka else '—' }}</td></tr>
+    {% else %}<tr><td colspan="11" class="muted">Bu davrda to'lov yo'q.</td></tr>{% endfor %}
     </tbody>
   </table></div>
 </section>
+{% if res.keyingi_oylikka %}
+<section class="panel">
+  <div class="panel-h"><h2>🕓 Keyingi oylikka qo'shiladigan summa</h2></div>
+  <p class="muted" style="margin:0 0 6px;font-size:13px">Oyligi berib bo'lingan davrga keyin (orqa sana bilan) kiritilgan to'lovlar ulushi, 31.07.2026 dan beri.
+    Berilgach <a class="rowlink" href="/signallar?tur=orqa_sana&hammasi=1">Signallar</a>da «oylikka qo'shildi» deb belgilang — bu yerdan chiqadi.</p>
+  {% for did, v in res.keyingi_oylikka.items() %}
+  <h3 style="margin:8px 0 4px">{{ v.doctor }} — {{ v.summa|pul }} so'm ({{ v.tolovlar }} ta to'lov)</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Bemor</th><th>To'lov sanasi</th><th>Kiritildi</th><th class="r">Summa</th><th>Oylik davri</th><th>Oylik berilgan</th><th class="r">Ulush</th></tr></thead>
+    <tbody>{% for x in v.rows %}
+      <tr><td>{{ x.patient or '—' }}</td><td class="num">{{ x.day[8:10] }}.{{ x.day[5:7] }}.{{ x.day[:4] }}</td>
+        <td class="num">{{ x.made[8:10] }}.{{ x.made[5:7] }}.{{ x.made[:4] }}</td><td class="r">{{ x.amount|pul }}</td>
+        <td class="num">{{ x.davr_dan[8:10] }}.{{ x.davr_dan[5:7] }} – {{ x.davr_gacha[8:10] }}.{{ x.davr_gacha[5:7] }}</td>
+        <td class="num">{{ x.oylik_berilgan[8:10] }}.{{ x.oylik_berilgan[5:7] }}</td><td class="r" style="font-weight:600">{{ x.qoshimcha|pul }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% endfor %}
+</section>
+{% endif %}
 {% for d in res.doctors %}
 <section class="panel" id="doc-{{ d.id }}">
   <div class="panel-h"><h2>{{ d.name }} · {{ d.percent|pul }}%</h2></div>

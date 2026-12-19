@@ -182,12 +182,17 @@ CREATE TABLE IF NOT EXISTS tg_users (          -- botga yozgan / ulangan har bir
 CREATE TABLE IF NOT EXISTS signallar (          -- datchik: Cliniccards'dagi shubhali o'zgarishlar (super adminga boradi)
     id INTEGER PRIMARY KEY,
     vaqt TEXT NOT NULL,
-    tur TEXT NOT NULL,                  -- akt_shifokor | tolov_shifokor | ish_kamaydi | akt_kamaydi | tolov_ozgardi | eski_sana | kop_ozgarish
+    tur TEXT NOT NULL,                  -- akt_shifokor | tolov_shifokor | ish_kamaydi | akt_kamaydi | tolov_ozgardi | orqa_sana | takror_xarajat | kop_ozgarish
     kalit TEXT NOT NULL,
     bemor_id TEXT, bemor TEXT, sana TEXT, summa REAL,
     xabar TEXT NOT NULL,
     yuborildi INTEGER NOT NULL DEFAULT 0,   -- nechta super adminga yuborildi
     korildi INTEGER NOT NULL DEFAULT 0,     -- veb-sahifada «ko'rildi» bosilgan
+    shifokor_id TEXT, shifokor TEXT,        -- orqa_sana: to'lov kimning hisobiga
+    ulush REAL, davr TEXT,                  -- orqa_sana: shifokor ulushi, oylik davri «dan|gacha»
+    qoshimcha REAL,                         -- orqa_sana: davr oyligi berilgan — keyingi oylikka qo'shiladigan summa
+    oylikka INTEGER NOT NULL DEFAULT 0,     -- «oylikka qo'shildi» bosilgan
+    tarixiy INTEGER NOT NULL DEFAULT 0,     -- birinchi tekshiruvdagi eski holat (Telegram'ga yuborilmagan)
     UNIQUE (tur, kalit)
 );
 CREATE TABLE IF NOT EXISTS datchik_kuzatuv (    -- datchik: oxirgi ko'rgan holat (ish, akt, to'lov summalari)
@@ -280,6 +285,10 @@ class DB:
                 ("suppliers", "linked_at", "TEXT"),
                 ("people", "created_at", "TEXT"),
                 ("people", "is_super", "INTEGER NOT NULL DEFAULT 0"),   # super admin: datchik signallari, davomatni tahrirlash
+                ("signallar", "shifokor_id", "TEXT"), ("signallar", "shifokor", "TEXT"),
+                ("signallar", "ulush", "REAL"), ("signallar", "davr", "TEXT"), ("signallar", "qoshimcha", "REAL"),
+                ("signallar", "oylikka", "INTEGER NOT NULL DEFAULT 0"),
+                ("signallar", "tarixiy", "INTEGER NOT NULL DEFAULT 0"),
             ):  # eski bazaga yangi ustunlar
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:

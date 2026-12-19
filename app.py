@@ -238,11 +238,19 @@ def signals_page(request: Request, tur: str = "", hammasi: int = 0, _=Depends(au
         args.append(tur)
     if not hammasi:
         sql += " AND korildi=0"
-    rows = db.q(sql + " ORDER BY id DESC LIMIT 300", tuple(args))
+    rows = db.q(sql + " ORDER BY id DESC LIMIT 500", tuple(args))
     counts = {r["tur"]: r["n"] for r in db.q("SELECT tur, COUNT(*) AS n FROM signallar WHERE korildi=0 GROUP BY tur")}
     supers = db.q("SELECT name, chat_id FROM people WHERE is_super=1")
+    # orqa sana bilan to'lovlar — har shifokor bo'yicha (31.07.2026 dan beri, eski holatlar ham)
+    late = db.q("""SELECT COALESCE(shifokor, 'Aniqlanmagan') AS shifokor, COUNT(*) AS n, SUM(summa) AS summa,
+                          SUM(CASE WHEN qoshimcha > 0 THEN 1 ELSE 0 END) AS berilgan_davr,
+                          SUM(CASE WHEN qoshimcha > 0 AND oylikka = 0 THEN qoshimcha ELSE 0 END) AS kutilmoqda,
+                          SUM(CASE WHEN oylikka = 1 THEN qoshimcha ELSE 0 END) AS qoshildi,
+                          SUM(tarixiy) AS tarixiy
+                   FROM signallar WHERE tur='orqa_sana' GROUP BY 1 ORDER BY kutilmoqda DESC, n DESC""")
     return templates.TemplateResponse(request, "signals.html", {
         "rows": rows, "counts": counts, "turlar": datchik.TUR_UZ, "tur": tur, "hammasi": hammasi, "supers": supers,
+        "late": late,
         "since": db.meta("datchik_boshi"), "checked": db.meta("datchik_synced"), **nav("signallar")})
 
 
@@ -251,11 +259,21 @@ async def signals_seen(request: Request, _=Depends(auth)):
     form = await request.form()
     db = sklad_routes.get_db()
     ids = [int(x) for x in form.getlist("id") if str(x).isdigit()]
+    back = "/signallar?" + (f"tur={quote(form.get('tur'))}&" if form.get("tur") else "")
+    if form.get("oylikka"):   # «oylikka qo'shildi»: shifokorning keyingi oylikka qo'shiladigan summasidan chiqadi
+        for i in ids:
+            db.run("UPDATE signallar SET oylikka=1, korildi=1 WHERE id=? AND tur='orqa_sana'", (i,))
+        return RedirectResponse(back + "xabar=" + quote("Oylikka qo'shildi deb belgilandi"), status_code=303)
+    if form.get("qaytar"):    # xato bosilgan bo'lsa — «oylikka qo'shildi» belgisini olib tashlash
+        for i in ids:
+            db.run("UPDATE signallar SET oylikka=0 WHERE id=?", (i,))
+        return RedirectResponse(back + "hammasi=1&xabar=" + quote("Belgi olib tashlandi"), status_code=303)
     if form.get("hammasi"):
-        db.run("UPDATE signallar SET korildi=1 WHERE korildi=0")
+        db.run("UPDATE signallar SET korildi=1 WHERE korildi=0" + (" AND tur=?" if form.get("tur") else ""),
+               (form.get("tur"),) if form.get("tur") else ())
     for i in ids:
         db.run("UPDATE signallar SET korildi=1 WHERE id=?", (i,))
-    return RedirectResponse("/signallar?xabar=Belgilandi", status_code=303)
+    return RedirectResponse(back + "xabar=Belgilandi", status_code=303)
 
 
 @app.post("/signallar/tekshir")
@@ -666,6 +684,15 @@ def _salary_links() -> dict[str, list[str]] | None:
         return None
 
 
+def _added_to_salary() -> set[str]:
+    """«Oylikka qo'shildi» deb belgilangan orqa sanali to'lovlar (to'lov id lari)."""
+    try:
+        return {r["kalit"] for r in sklad_routes.get_db().q(
+            "SELECT kalit FROM signallar WHERE tur='orqa_sana' AND oylikka=1")}
+    except Exception:
+        return set()
+
+
 def _doctor_pay(dan, gacha):
     from mcp_server import oylik
     a, b = _pay_period(dan, gacha)
@@ -673,7 +700,7 @@ def _doctor_pay(dan, gacha):
     if conn is None:
         return a, b, None
     try:
-        return a, b, oylik.compute(conn, a, b, links=_salary_links())
+        return a, b, oylik.compute(conn, a, b, links=_salary_links(), done=_added_to_salary())
     finally:
         conn.close()
 

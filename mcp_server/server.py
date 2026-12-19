@@ -810,6 +810,7 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         docs = []
         for d in res["doctors"]:
             v = {"shifokor": d["name"], "id": d["id"], "foiz": f"{d['percent']:g}%", "tolovlar_soni": d["tolovlar"],
+                 "keyingi_oylikka": som(d.get("keyingi_oylikka", 0)),
                  "platyozh_prinyal_boyicha": som(d["tolov_boyicha"]),
                  "qabul_boyicha": som(d["qabul_boyicha"]), "kurator_boyicha": som(d["kurator_boyicha"]),
                  "oylik_kontragenti": (", ".join(d["oylik_kontragenti"]) + (" (avto)" if d["kontragent_avto"] else ""))
@@ -844,6 +845,14 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
                           "bog'lanmay berilgan pul shu schyotga) va avanslar, schyot sanasi davr ichida."),
                 "asoslar": {oylik.ASOS_UZ[k]: n for k, n in res.get("asoslar", {}).items()},
                 "shifokorlar": docs,
+                "keyingi_oylikka": [{"shifokor": v["doctor"], "summa": som(v["summa"]), "tolovlar_soni": v["tolovlar"],
+                                     "izoh": "oyligi berib bo'lingan davrga keyin (orqa sana bilan) kiritilgan to'lovlar ulushi",
+                                     "tolovlar": [{"bemor": x["patient"], "tolov_sanasi": dmy(x["day"]),
+                                                   "kiritildi": dmy(x["made"]), "summa": som(x["amount"]),
+                                                   "oylik_davri": f"{dmy(x['davr_dan'])} – {dmy(x['davr_gacha'])}",
+                                                   "oylik_berilgan": dmy(x["oylik_berilgan"]),
+                                                   "ulush": som(x["qoshimcha"])} for x in v["rows"]]}
+                                    for v in res.get("keyingi_oylikka", {}).values()],
                 "jami": {"tushum": som(sum(d["tushum"] for d in res["doctors"])),
                          "ulush": som(sum(d["ulush"] for d in res["doctors"])),
                          "berilgan": som(sum(d["berilgan"] for d in res["doctors"])),
@@ -863,7 +872,9 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         «Abdulatif»; «Abdulatif labaratoriya» kabi boshqa kontragent emas); schyotga bog'lanmay berilgan pul shu shifokorning
         to'lanmagan schyotiga yoziladi. Oylik davrlari — schyotdagi period_from–period_to bo'yicha tushum, ulush, berilgan, farq.
         Har shifokor uchun: tushum, ulush, berilgan, qoldiq, oylik davrlari, haftama-hafta; shifokor berilsa — kunma-kun,
-        to'lovlar va berilganlar ro'yxati ham. dan/gacha — YYYY-MM-DD (standart: shu oy boshidan bugungacha).
+        to'lovlar va berilganlar ro'yxati ham. keyingi_oylikka — oyligi berib bo'lingan davrga keyin (orqa sana bilan)
+        kiritilgan to'lovlar ulushi (31.07.2026 dan beri; dasturda «oylikka qo'shildi» belgilanganlari chiqariladi).
+        dan/gacha — YYYY-MM-DD (standart: shu oy boshidan bugungacha).
         Qachon: "Abdulatifga shu oy qancha berish kerak", "shifokorlar oyligi haftalar bo'yicha"."""
         today = date.today()
         a, b = _period(dan or today.replace(day=1).isoformat(), gacha or today.isoformat())
@@ -874,10 +885,20 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
                 ids = oylik.find_doctors(conn, shifokor)
                 if not ids:
                     raise ValueError(f"Shifokor topilmadi: {shifokor!r}. Ro'yxat: klinika_royxatlari")
-            res = oylik.compute(conn, a, b, ids)
+            res = oylik.compute(conn, a, b, ids, done=_added_to_salary())
         finally:
             conn.close()
         return _pay_view(res, detail=bool(shifokor))
+
+    def _added_to_salary() -> set[str]:
+        """Dasturda «oylikka qo'shildi» deb belgilangan orqa sanali to'lovlar (o'qish; dastur ishlamasa — bo'sh)."""
+        try:
+            d = ichki("POST", "/ichki/sorov", json={"sql": "SELECT group_concat(kalit) FROM signallar "
+                                                           "WHERE tur='orqa_sana' AND oylikka=1"})
+            v = (d.get("qatorlar") or [[None]])[0][0]
+            return set(str(v).split(",")) if v else set()
+        except Exception:
+            return set()
 
     @mcp.tool()
     def bot_xabarlari(dan: str | None = None, gacha: str | None = None, xodim: str | None = None,
