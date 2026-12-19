@@ -249,7 +249,7 @@ def test_payment_control_signals(tmp_path, monkeypatch):
                      "VALUES(?,?,?,?,?,?,?)", [("i1", "1", "Plomba", "INVOICED", "87070", "Собиров Ахрорхон", "a1")])
     _pay(conn,
          ("b1", "3", "2026-12-21 06:00:00", "2026-12-21 06:00:00", 800_000, "Rasuljonov Abdulatif", None),   # 1
-         ("b2", "3", "2026-12-21 07:00:00", "2026-12-21 07:00:00", 400_000, "Rasuljonov Abdulatif", None),   # kichik
+         ("b2", "3", "2026-12-21 07:00:00", "2026-12-21 07:00:00", 400_000, "Rasuljonov Abdulatif", None),   # kichik ham
          ("d1", "1", "2026-12-21 06:30:00", "2026-12-21 06:30:00", 300_000, "Rasuljonov Abdulatif", "a1"),   # 2 + 7
          ("d2", "1", "2026-12-21 08:00:00", "2026-12-21 08:00:00", 300_000, "Rasuljonov Abdulatif", None),
          ("q1", "2", "2026-12-22 06:00:00", "2026-12-22 06:00:00", 200_000, "Rasuljonov Abdulatif", None),   # 3
@@ -267,7 +267,7 @@ def test_payment_control_signals(tmp_path, monkeypatch):
     sig = defaultdict(list)
     for r in db.q("SELECT * FROM signallar"):
         sig[r["tur"]].append(r)
-    assert [r["kalit"] for r in sig["boshqa_bemor"]] == ["b1"]
+    assert sorted(r["kalit"] for r in sig["boshqa_bemor"]) == ["b1", "b2"]     # summa chegarasi yo'q
     b1 = sig["boshqa_bemor"][0]["xabar"]
     assert "Sana: 21.12.2026 11:00" in b1 and "Kurator: Собиров Ахрорхон" in b1 and "«Платёж принял»: Rasuljonov Abdulatif" in b1
     assert sorted(r["kalit"].split("|")[0] for r in sig["ikki_marta"]) == ["akt", "tolov"]

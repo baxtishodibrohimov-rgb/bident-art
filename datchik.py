@@ -4,7 +4,7 @@ Har soatlik sinxronizatsiyadan keyin (mirror.db yangilanganda) ishlaydi. Hech na
 Vaqtlar Toshkent vaqtida: payments.date va date_created UTC'da (+5 soat qo'shiladi), visits.start — mahalliy.
 
 To'lov nazorati (faqat 20.12.2026 dan keyin kiritilgan yoki o'zgargan yozuvlar — DATCHIK_BOSHI):
-1. boshqa_bemor    — to'lov ≥ 500 000 so'm, «Платёж принял» shifokori bemorning kuratoridan farq qiladi.
+1. boshqa_bemor    — har qanday summadagi to'lov, «Платёж принял» shifokori bemorning kuratoridan farq qiladi.
 2. ikki_marta      — bitta bemorga bitta kunda bir xil summali ikki to'lov, yoki bir xil xizmat nomi bilan ikki akt.
 3. qabulsiz        — to'lov kuni bemorning hech qaysi shifokorda qabuli yo'q.
 4. tolov_ozgardi   — oldingi sinxronizatsiyada bor to'lov yo'qoldi, yoki summasi, sanasi yoki shifokori o'zgardi (eski → yangi).
@@ -41,7 +41,6 @@ TOLOV_NAZORATI = ("boshqa_bemor", "ikki_marta", "qabulsiz", "tolov_ozgardi", "oy
 HISTORY = ("oylik_haftasi", "orqa_sana", "takror_xarajat")   # eski holatlar dasturda ro'yxat bo'lib turadi
 EXTRA = ("shifokor_id", "shifokor", "ulush", "davr", "qoshimcha")
 MAX_LOST = 25          # bir yo'la shundan ko'p yozuv yo'qolsa — bitta umumiy signal (ko'chirish o'zgargan bo'lishi mumkin)
-KATTA_TOLOV = 500_000  # 1-signal: shundan katta to'lov
 
 
 def cutoff() -> str:
@@ -232,7 +231,7 @@ class Finder:
     def other_patient(self) -> None:
         for p in self.pays:
             st = self.status(p["day"], p["made"])
-            if st != "new" or (p["amount"] or 0) < KATTA_TOLOV or not p.get("doctor"):
+            if st != "new" or not p["amount"] or not p.get("doctor"):
                 continue
             pt = self.patients.get(p["patient_id"]) or {}
             if not pt.get("curator"):
