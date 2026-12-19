@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Signallar sinovi{% endblock %}
+{% block content %}
+<div class="titlerow"><h1>🧪 Signallar sinovi</h1><a class="btn" href="/signallar">← Signallar</a></div>
+<form class="controls" method="get" action="/signallar/sinov" style="flex-wrap:wrap;gap:8px">
+  <label>dan <input type="date" name="dan" value="{{ res.dan }}"></label>
+  <label>gacha <input type="date" name="gacha" value="{{ res.gacha }}"></label>
+  <button class="btn primary">Sinash</button>
+</form>
+<p class="muted" style="font-size:13px">Tanlangan davr (to'lov kuni) bo'yicha signallar qancha bo'lardi. Hech narsa yozilmaydi,
+  Telegram'ga yuborilmaydi, 20.12.2026 chegarasi qo'llanmaydi. «To'lov o'chirildi / o'zgardi» signali sinxronizatsiyalarni
+  solishtiradi — uni tarix bo'yicha sinab bo'lmaydi.</p>
+<section class="panel">
+  <div class="scroll"><table>
+    <thead><tr><th>Signal</th><th class="r">Holatlar</th></tr></thead>
+    <tbody>{% for k, n in res.counts.items() %}
+      <tr><td>{% if k in nazorat %}<b>{{ turlar.get(k, k) }}</b>{% else %}{{ turlar.get(k, k) }}{% endif %}</td>
+        <td class="r"><a class="rowlink" href="#t-{{ k }}">{{ n }}</a></td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% for k, n in res.counts.items() %}{% if n %}
+<section class="panel" id="t-{{ k }}">
+  <details><summary><b>{{ turlar.get(k, k) }}</b> — {{ n }} ta</summary>
+  {% for r in res.rows if r.tur == k %}
+  <div style="border-bottom:1px solid var(--line);padding:8px 0;white-space:pre-line">{{ r.xabar }}</div>
+  {% endfor %}</details>
+</section>
+{% endif %}{% endfor %}
+{% endblock %}

@@ -182,7 +182,7 @@ CREATE TABLE IF NOT EXISTS tg_users (          -- botga yozgan / ulangan har bir
 CREATE TABLE IF NOT EXISTS signallar (          -- datchik: Cliniccards'dagi shubhali o'zgarishlar (super adminga boradi)
     id INTEGER PRIMARY KEY,
     vaqt TEXT NOT NULL,
-    tur TEXT NOT NULL,                  -- akt_shifokor | tolov_shifokor | ish_kamaydi | akt_kamaydi | tolov_ozgardi | orqa_sana | takror_xarajat | kop_ozgarish
+    tur TEXT NOT NULL,                  -- datchik.TUR_UZ: boshqa_bemor | ikki_marta | qabulsiz | tolov_ozgardi | oylik_haftasi | orqa_sana | tolov_shifokor | ...
     kalit TEXT NOT NULL,
     bemor_id TEXT, bemor TEXT, sana TEXT, summa REAL,
     xabar TEXT NOT NULL,

@@ -48,8 +48,8 @@
 {% if res.keyingi_oylikka %}
 <section class="panel">
   <div class="panel-h"><h2>🕓 Keyingi oylikka qo'shiladigan summa</h2></div>
-  <p class="muted" style="margin:0 0 6px;font-size:13px">Oyligi berib bo'lingan davrga keyin (orqa sana bilan) kiritilgan to'lovlar ulushi, 31.07.2026 dan beri.
-    Berilgach <a class="rowlink" href="/signallar?tur=orqa_sana&hammasi=1">Signallar</a>da «oylikka qo'shildi» deb belgilang — bu yerdan chiqadi.</p>
+  <p class="muted" style="margin:0 0 6px;font-size:13px">Oylik yozilgan haftaga keyin kiritilgan to'lovlar ulushi, 31.07.2026 dan beri.
+    Berilgach <a class="rowlink" href="/signallar?tur=oylik_haftasi&hammasi=1">Signallar</a>da «oylikka qo'shildi» deb belgilang — bu yerdan chiqadi.</p>
   {% for did, v in res.keyingi_oylikka.items() %}
   <h3 style="margin:8px 0 4px">{{ v.doctor }} — {{ v.summa|pul }} so'm ({{ v.tolovlar }} ta to'lov)</h3>
   <div class="scroll"><table>

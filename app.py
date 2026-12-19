@@ -247,7 +247,7 @@ def signals_page(request: Request, tur: str = "", hammasi: int = 0, _=Depends(au
                           SUM(CASE WHEN qoshimcha > 0 AND oylikka = 0 THEN qoshimcha ELSE 0 END) AS kutilmoqda,
                           SUM(CASE WHEN oylikka = 1 THEN qoshimcha ELSE 0 END) AS qoshildi,
                           SUM(tarixiy) AS tarixiy
-                   FROM signallar WHERE tur='orqa_sana' GROUP BY 1 ORDER BY kutilmoqda DESC, n DESC""")
+                   FROM signallar WHERE tur IN ('orqa_sana','oylik_haftasi') GROUP BY 1 ORDER BY kutilmoqda DESC, n DESC""")
     return templates.TemplateResponse(request, "signals.html", {
         "rows": rows, "counts": counts, "turlar": datchik.TUR_UZ, "tur": tur, "hammasi": hammasi, "supers": supers,
         "late": late,
@@ -262,7 +262,7 @@ async def signals_seen(request: Request, _=Depends(auth)):
     back = "/signallar?" + (f"tur={quote(form.get('tur'))}&" if form.get("tur") else "")
     if form.get("oylikka"):   # «oylikka qo'shildi»: shifokorning keyingi oylikka qo'shiladigan summasidan chiqadi
         for i in ids:
-            db.run("UPDATE signallar SET oylikka=1, korildi=1 WHERE id=? AND tur='orqa_sana'", (i,))
+            db.run("UPDATE signallar SET oylikka=1, korildi=1 WHERE id=? AND tur IN ('orqa_sana','oylik_haftasi')", (i,))
         return RedirectResponse(back + "xabar=" + quote("Oylikka qo'shildi deb belgilandi"), status_code=303)
     if form.get("qaytar"):    # xato bosilgan bo'lsa — «oylikka qo'shildi» belgisini olib tashlash
         for i in ids:
@@ -274,6 +274,21 @@ async def signals_seen(request: Request, _=Depends(auth)):
     for i in ids:
         db.run("UPDATE signallar SET korildi=1 WHERE id=?", (i,))
     return RedirectResponse(back + "xabar=Belgilandi", status_code=303)
+
+
+@app.get("/signallar/sinov")
+def signals_dry_run(request: Request, dan: str = "2026-07-31", gacha: str = "2026-12-17", _=Depends(auth)):
+    """Sinov: tanlangan davr bo'yicha signallar qancha bo'lardi. Hech narsa yozmaydi, Telegram'ga yubormaydi."""
+    import datchik
+    conn = ichki.mirror()
+    if conn is None:
+        raise HTTPException(503, "Cliniccards ma'lumoti hali yuklanmagan (Sozlamalar → Yangilash)")
+    try:
+        res = datchik.dry_run(conn, dan, gacha)
+    finally:
+        conn.close()
+    return templates.TemplateResponse(request, "signals_test.html", {
+        "res": res, "turlar": datchik.TUR_UZ, "nazorat": datchik.TOLOV_NAZORATI, **nav("signallar")})
 
 
 @app.post("/signallar/tekshir")
@@ -688,7 +703,7 @@ def _added_to_salary() -> set[str]:
     """«Oylikka qo'shildi» deb belgilangan orqa sanali to'lovlar (to'lov id lari)."""
     try:
         return {r["kalit"] for r in sklad_routes.get_db().q(
-            "SELECT kalit FROM signallar WHERE tur='orqa_sana' AND oylikka=1")}
+            "SELECT kalit FROM signallar WHERE tur IN ('orqa_sana','oylik_haftasi') AND oylikka=1")}
     except Exception:
         return set()
 

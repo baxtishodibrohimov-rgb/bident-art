@@ -23,6 +23,14 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 SKIP_VISITS = ("CANCELLED", "MOVED", "DID_NOT_COME")
+# Cliniccards to'lov vaqtlari (payments.date, date_created) UTC'da, qabullar (visits.start) — mahalliy vaqtda.
+# To'lov vaqti Toshkent vaqtiga o'tkaziladi (+5 soat), shunda kun va «qabuldan oldinmi» to'g'ri chiqadi.
+PAY_TZ = "+5 hours"
+
+
+def local_sql(col: str) -> str:
+    """SQL ifodasi: UTC vaqt ustuni → Toshkent vaqti ('YYYY-MM-DD HH:MM:SS'); bo'sh bo'lsa — o'zi."""
+    return f"coalesce(datetime({col}, '{PAY_TZ}'), {col})"
 
 _CYR = dict(zip("абвгдезийклмнопрстуфхцчшщъыьэюяёўқғҳ",
                 ["a", "b", "v", "g", "d", "e", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u", "f",
@@ -101,10 +109,11 @@ def attribute(conn, a: str, b: str) -> list[dict]:
     """Davrdagi to'lovlar, har biri kimning hisobiga yozilgani va nima asosda
     ('tolov' — «Платёж принял», 'qabul', 'kurator', 'aniqlanmagan')."""
     who = ", x.doctor_id AS pay_doctor_id, x.doctor AS pay_doctor" if _has_col(conn, "payments", "doctor") else ""
-    pays = _rows(conn, f"""SELECT x.id, x.patient_id, x.date, x.amount, x.cash_desk, x.created_by,
+    ld = local_sql("x.date")
+    pays = _rows(conn, f"""SELECT x.id, x.patient_id, {ld} AS date, x.amount, x.cash_desk, x.created_by,
                                   p.full_name AS patient, p.curator_id, p.curator{who}
                            FROM payments x LEFT JOIN patients p ON p.id = x.patient_id
-                           WHERE substr(x.date,1,10) BETWEEN ? AND ? ORDER BY x.date""", (a, b))
+                           WHERE substr({ld},1,10) BETWEEN ? AND ? ORDER BY x.date""", (a, b))
     marks = ",".join("?" * len(SKIP_VISITS))
     visits = defaultdict(list)
     for v in _rows(conn, f"""SELECT patient_id, substr(start,1,10) AS day, start, doctor_id, doctor FROM visits
@@ -348,17 +357,18 @@ ORQA_KUN = 2                # kiritilgan sana to'lov sanasidan shundan ko'p kun 
 
 def late_payments(conn, since: str = ORQA_BOSHI, links: dict[str, list[str]] | None = None,
                   late_days: int = ORQA_KUN) -> list[dict]:
-    """Orqa sana bilan kiritilgan to'lovlar (to'lov sanasi since dan beri). Shart — biri yetarli:
-    • kiritilgan sana (date_created) to'lov sanasidan late_days kundan ko'p keyin;
-    • to'lov sanasi shifokorga oylik berib bo'lingan davr (schyot period_from–period_to) ichida va
-      o'sha oylik to'lov kiritilishidan oldin berilgan.
+    """Orqa sana bilan kiritilgan to'lovlar (to'lov sanasi since dan beri; vaqtlar Toshkent vaqtida). Ikki tur:
+    • oylik_haftasi — to'lov sanasi shu shifokorga «Shifokor oyligi» schyoti (period_from–period_to) yozilgan haftaga
+      tushadi, lekin to'lov schyot yozilgandan keyin kiritilgan;
+    • orqa_sana — boshqa holda: kiritilgan sana (date_created) to'lov sanasidan late_days kundan ko'p keyin.
     Har biri: shifokor (oylik qoidasi bo'yicha), ulush (foiz), davr, oylik berilgan sana va qo'shimcha
     (davr oyligi berilgan bo'lsa — ulush, aks holda 0: ulush oddiy oylikka tushadi). Hech narsani o'zgartirmaydi."""
     if not _has_col(conn, "payments", "date_created"):
         return []
     pays = attribute(conn, since, "9999-12-31")
-    made = {r["id"]: r["date_created"] for r in _rows(
-        conn, "SELECT id, date_created FROM payments WHERE substr(date,1,10) >= ?", (since,))}
+    made = {r["id"]: r["made"] for r in _rows(
+        conn, f"SELECT id, {local_sql('date_created')} AS made FROM payments WHERE substr({local_sql('date')},1,10) >= ?",
+        (since,))}
     nm = names(conn)
     pct, default = percent_of(conn)
     sal = salary_links(conn, nm, links)
@@ -373,7 +383,8 @@ def late_payments(conn, since: str = ORQA_BOSHI, links: dict[str, list[str]] | N
 
     out = []
     for p in pays:
-        mk = (made.get(p["id"]) or "")[:10]
+        made_at = made.get(p["id"]) or ""
+        mk = made_at[:10]
         if not mk:
             continue
         try:
@@ -384,18 +395,18 @@ def late_payments(conn, since: str = ORQA_BOSHI, links: dict[str, list[str]] | N
             continue
         did = p["doctor_id"] or ""
         paid = None
-        for g in periods(did):
-            if g["summa"] > 0.5 and g["davr_dan"] <= p["day"] <= (g["davr_gacha"] or g["davr_dan"]):
-                when = min(g.get("tolov_sanalari") or [g["date"]])
-                if when < mk:
-                    paid = {**g, "berilgan_sana": when}
-                    break
+        for g in periods(did):   # «Shifokor oyligi» schyoti shu haftaga yozilgan va to'lov undan keyin kiritilgan
+            if g.get("turi") == "schyot" and g["davr_dan"] <= p["day"] <= (g["davr_gacha"] or g["davr_dan"]) \
+                    and g["date"] < mk:
+                paid = {**g, "berilgan_sana": g["date"]}
+                break
         if late <= late_days and not paid:
             continue
         cover = paid or next((g for g in periods(did) if g["davr_dan"] <= p["day"] <= (g["davr_gacha"] or g["davr_dan"])), None)
         pr = pct.get(did, default) if did else 0.0
         ulush = round((p["amount"] or 0) * pr / 100, 2)
         out.append({"id": p["id"], "patient_id": p["patient_id"], "patient": p["patient"], "day": p["day"], "made": mk,
+                    "tur": "oylik_haftasi" if paid else "orqa_sana", "date": p["date"], "made_at": made_at,
                     "late": late, "amount": p["amount"], "created_by": p.get("created_by"), "cash_desk": p.get("cash_desk"),
                     "doctor_id": did or None, "doctor": p["doctor"], "pay_doctor": p.get("pay_doctor"), "asos": p["asos"],
                     "percent": pr, "ulush": ulush,

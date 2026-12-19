@@ -894,7 +894,7 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         """Dasturda «oylikka qo'shildi» deb belgilangan orqa sanali to'lovlar (o'qish; dastur ishlamasa — bo'sh)."""
         try:
             d = ichki("POST", "/ichki/sorov", json={"sql": "SELECT group_concat(kalit) FROM signallar "
-                                                           "WHERE tur='orqa_sana' AND oylikka=1"})
+                                                           "WHERE tur IN ('orqa_sana','oylik_haftasi') AND oylikka=1"})
             v = (d.get("qatorlar") or [[None]])[0][0]
             return set(str(v).split(",")) if v else set()
         except Exception:

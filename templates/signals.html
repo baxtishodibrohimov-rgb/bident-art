@@ -2,7 +2,8 @@
 {% block title %}Signallar{% endblock %}
 {% block content %}
 <div class="titlerow"><h1>🚨 Signallar (datchik)</h1>
-  <form method="post" action="/signallar/tekshir" class="inline"><button class="btn" type="submit">Hozir tekshirish</button></form></div>
+  <span><a class="btn" href="/signallar/sinov">Sinov (31.07–17.12)</a>
+  <form method="post" action="/signallar/tekshir" class="inline"><button class="btn" type="submit">Hozir tekshirish</button></form></span></div>
 <p class="muted" style="margin:0 0 10px">Dastur Cliniccards ma'lumoti har yangilanganda (har soatda) o'zi tekshiradi va yangi signalni
   <b>super admin</b>larga Telegram'da yuboradi{% if supers %} ({{ supers|map(attribute='name')|join(', ') }}{% if not supers|selectattr('chat_id')|list %} — <b>hali botga ulanmagan</b>{% endif %}){% else %} — <b>super admin belgilanmagan</b>: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a> da «Super admin» ni belgilang{% endif %}.
   {% if since %}Kuzatuv {{ since[:16] }} dan boshlangan (undan oldingi tarix bo'yicha signal berilmaydi).{% endif %}
@@ -13,11 +14,11 @@
   <a class="btn{{ ' primary' if tur == k }}" href="/signallar?tur={{ k }}{{ '&hammasi=1' if hammasi }}">{{ name }} ({{ counts.get(k, 0) }})</a>{% endif %}{% endfor %}
   <a class="btn" href="/signallar?{{ 'tur=' ~ tur ~ '&' if tur }}hammasi={{ 0 if hammasi else 1 }}">{{ "Faqat yangilari" if hammasi else "Ko'rilganlarni ham ko'rsatish" }}</a>
 </div>
-{% if late and (not tur or tur == 'orqa_sana') %}
+{% if late and (not tur or tur in ('orqa_sana', 'oylik_haftasi')) %}
 <section class="panel">
   <div class="panel-h"><h2>🕓 Orqa sana bilan kiritilgan to'lovlar — shifokorlar bo'yicha</h2></div>
-  <p class="muted" style="margin:0 0 6px;font-size:13px">31.07.2026 dan beri: kiritilgan sana to'lov sanasidan 2 kundan ko'p keyin
-    yoki to'lov sanasi oylik berib bo'lingan davr ichida. «Keyingi oylikka» — berilgan davrlarga keyin kiritilgan to'lovlar ulushi
+  <p class="muted" style="margin:0 0 6px;font-size:13px">31.07.2026 dan beri: to'lov oylik yozilgan haftaga keyin kiritilgan,
+    yoki kiritilgan sana to'lov sanasidan 2 kundan ko'p keyin. 20.12.2026 dan oldingilari — eski holat (Telegram'ga yuborilmagan). «Keyingi oylikka» — berilgan davrlarga keyin kiritilgan to'lovlar ulushi
     («oylikka qo'shildi» belgilanmaganlari). Dastur hech narsani o'zi o'zgartirmaydi.</p>
   <div class="scroll"><table>
     <thead><tr><th>Shifokor</th><th class="r">To'lovlar</th><th class="r">Summa</th><th class="r">Berilgan davrga</th>
@@ -28,7 +29,8 @@
         <td class="r">{{ r.qoshildi|pul }}</td><td class="r">{{ r.tarixiy }}</td></tr>
     {% endfor %}</tbody>
   </table></div>
-  {% if tur != 'orqa_sana' %}<p style="margin:6px 0 0"><a class="rowlink" href="/signallar?tur=orqa_sana&hammasi=1">Hammasini ko'rish →</a></p>{% endif %}
+  <p style="margin:6px 0 0"><a class="rowlink" href="/signallar?tur=oylik_haftasi&hammasi=1">Oylik berilgan haftaga →</a>
+    · <a class="rowlink" href="/signallar?tur=orqa_sana&hammasi=1">Orqa sana bilan →</a></p>
 </section>
 {% endif %}
 <form method="post" action="/signallar/korildi">
@@ -37,7 +39,7 @@
   {% for r in rows %}
   <div style="border-bottom:1px solid var(--line);padding:10px 0;{{ 'opacity:.55' if r.korildi }}">
     <label style="display:flex;gap:10px;align-items:flex-start">
-      {% if not r.korildi or (r.tur == 'orqa_sana' and r.qoshimcha and not r.oylikka) or r.oylikka %}<input type="checkbox" name="id" value="{{ r.id }}" style="margin-top:4px">{% endif %}
+      {% if not r.korildi or (r.qoshimcha and not r.oylikka) or r.oylikka %}<input type="checkbox" name="id" value="{{ r.id }}" style="margin-top:4px">{% endif %}
       <span><span class="pill warn">{{ turlar.get(r.tur, r.tur) }}</span>
         {% if r.oylikka %}<span class="pill good">oylikka qo'shildi</span>{% elif r.qoshimcha %}<span class="pill">keyingi oylikka {{ r.qoshimcha|pul }}</span>{% endif %}
         <span class="muted" style="font-size:13px">{{ r.vaqt[:16] }}{% if r.yuborildi %} · Telegram'ga yuborildi{% elif r.tarixiy %} · eski holat (Telegram'ga yuborilmagan){% endif %}{% if r.korildi %} · ko'rildi{% endif %}</span>
@@ -47,7 +49,7 @@
   {% else %}<p class="muted">Signal yo'q. ✅</p>{% endfor %}
 </section>
 {% if rows %}<div class="savebar"><button class="btn" type="submit">Belgilanganlarni «ko'rildi»</button>
-  {% if not tur or tur == 'orqa_sana' %}<button class="btn primary" type="submit" name="oylikka" value="1">Belgilanganlarni «oylikka qo'shildi»</button>
+  {% if not tur or tur in ('orqa_sana', 'oylik_haftasi') %}<button class="btn primary" type="submit" name="oylikka" value="1">Belgilanganlarni «oylikka qo'shildi»</button>
   <button class="btn" type="submit" name="qaytar" value="1">«Oylikka qo'shildi» belgisini olib tashlash</button>{% endif %}
   {% if not hammasi %}<button class="btn" type="submit" name="hammasi" value="1">Hammasini «ko'rildi»</button>{% endif %}</div>{% endif %}
 </form>
