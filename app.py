@@ -306,7 +306,7 @@ def _money_split(p: Period, total: Decimal) -> dict:
     else:
         from mcp_server import oylik
         try:
-            res = oylik.compute(conn, p.start.isoformat(), p.end.isoformat())
+            res = oylik.compute(conn, p.start.isoformat(), p.end.isoformat(), links=svc.percents.salary_links())
             doctors = [(d["name"], Decimal(str(d["percent"])), q2(Decimal(str(d["ulush"]))), q2(Decimal(str(d["tushum"]))))
                        for d in res["doctors"]]
             unassigned = q2(Decimal(str(res["unassigned"]["tushum"])))
@@ -503,6 +503,11 @@ def settings_page(request: Request, _=Depends(auth)):
     doctors_pct, _d = svc.percents.load()
     default = svc.percents.doctor_default()
     doctors = [{"id": i, "name": n, "pct": doctors_pct.get(i, default)} for i, n in _settings_doctors(svc).items()]
+    sal_sups, sal_auto = _salary_counterparties(svc, doctors)
+    manual = svc.percents.salary_links()
+    for d in doctors:
+        d["link"], d["auto"] = sal_auto.get(d["id"], ([], False))
+        d["none"] = d["id"] in manual and not manual[d["id"]]
     db = sklad_routes.get_db()
     workers = db.q("SELECT * FROM workers WHERE active=1 ORDER BY full_name")
     people = db.q("SELECT * FROM people WHERE is_taker+is_checker+is_admin+is_attendance+is_super > 0 OR chat_id IS NOT NULL "
@@ -516,9 +521,28 @@ def settings_page(request: Request, _=Depends(auth)):
         "jurnal": db.q("SELECT * FROM yozuv_jurnali ORDER BY id DESC LIMIT 30"),
         "cc_staff": ichki.staff_list(),
         "tg_accounts": _tg_accounts(db), "tg_conflicts": tgusers.conflicts(db),
-        "bot_people": db.q("SELECT id, name FROM people ORDER BY name"),
+        "bot_people": db.q("SELECT id, name FROM people ORDER BY name"), "sal_sups": sal_sups,
         "att_time": db.meta("davomat_vaqti") or "12:00",
         "ask_time": db.meta("sklad_vaqti") or os.environ.get("SKLAD_SOROV_VAQTI", "19:00"), **nav("sozlamalar")})
+
+
+def _salary_counterparties(svc, doctors) -> tuple[list[str], dict[str, tuple[list[str], bool]]]:
+    """Sozlamalar: kontragentlar ro'yxati (nusxadan) va har shifokorning hozirgi oylik kontragenti (qo'lda yoki avto)."""
+    conn = ichki.mirror()
+    if conn is None:
+        return [], {}
+    from mcp_server import oylik
+    try:
+        sups = [r[0] for r in conn.execute("SELECT DISTINCT supplier FROM spendings WHERE coalesce(supplier,'')<>'' "
+                                           "ORDER BY supplier").fetchall()]
+        nm = oylik.names(conn)
+        nm.update({d["id"]: d["name"] for d in doctors})
+        links = oylik.salary_links(conn, nm, svc.percents.salary_links())
+    except Exception:
+        return [], {}
+    finally:
+        conn.close()
+    return sups, {d: (v["names"], v["avto"]) for d, v in links.items()}
 
 
 def _tg_accounts(db) -> list[dict]:
@@ -634,6 +658,14 @@ def _pay_period(dan: str | None, gacha: str | None) -> tuple[str, str]:
     return (min(a, b).isoformat(), max(a, b).isoformat())
 
 
+def _salary_links() -> dict[str, list[str]] | None:
+    """Sozlamalardagi shifokor ↔ oylik kontragenti (dastur sozlanmagan bo'lsa — nusxadagi nusxasi)."""
+    try:
+        return service().percents.salary_links()
+    except Exception:
+        return None
+
+
 def _doctor_pay(dan, gacha):
     from mcp_server import oylik
     a, b = _pay_period(dan, gacha)
@@ -641,7 +673,7 @@ def _doctor_pay(dan, gacha):
     if conn is None:
         return a, b, None
     try:
-        return a, b, oylik.compute(conn, a, b)
+        return a, b, oylik.compute(conn, a, b, links=_salary_links())
     finally:
         conn.close()
 
@@ -691,6 +723,18 @@ async def settings_save(request: Request, _=Depends(auth)):
         raise HTTPException(400, "Klinika, investor va shifokor foizi birga 100% dan oshmasin")
     svc.percents.save(doctors_pct, svc.percents.doctor_default(), clinic=clinic)
     svc.percents.save_investor(str(form.get("investor_name", "")), inv_pct)
+    if any(k.startswith("oylik_") for k in form.keys()):
+        links = svc.percents.salary_links()
+        for key in form.keys():
+            if key.startswith("oylik_"):
+                did, val = key[6:], str(form.get(key, "")).strip()
+                if val == "avto":
+                    links.pop(did, None)               # avtomatik aniqlansin
+                elif val == "-":
+                    links[did] = []                    # oylik kontragenti yo'q (faqat xodim sifatida)
+                elif val:
+                    links[did] = [val]
+        svc.percents.save_salary_links(links)
     db = sklad_routes.get_db()
     from db import now
     times = {}

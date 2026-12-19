@@ -251,7 +251,7 @@ def test_doctor_pay_rules(mirror_db):
     from openpyxl import load_workbook
     data = doctor_pay_xlsx(res, "01.12.2026 – 14.12.2026")
     wb = load_workbook(io.BytesIO(data))
-    assert wb.sheetnames[:2] == ["Jami", "Haftalar"] and len(wb.sheetnames) == 4
+    assert wb.sheetnames[:3] == ["Jami", "Haftalar", "Oylik davrlari"] and len(wb.sheetnames) == 5
 
 
 def test_doctor_pay_page(mirror_db, monkeypatch):
@@ -424,4 +424,67 @@ def test_settings_tg_accounts(mirror_db, monkeypatch, svc):
     c.post("/sozlamalar", data={**form, "davomat_vaqti": "12:30", "sklad_vaqti": "18:45"})
     assert db.meta("davomat_vaqti") == "12:30" and db.meta("sklad_vaqti") == "18:45"
     assert c.post("/sozlamalar", data={**form, "davomat_vaqti": "25:00"}).status_code == 400
+    # shifokor ↔ oylik kontragenti
+    c.post("/sozlamalar", data={**form, "oylik_87756": "Abdulatif", "oylik_87070": "-"})
+    assert svc.percents.salary_links() == {"87756": ["Abdulatif"], "87070": []}
+    c.post("/sozlamalar", data={**form, "investor_name": "X", "oylik_87756": "avto"})
+    assert svc.percents.salary_links() == {"87070": []}
+    assert "Oylik kontragenti" in c.get("/sozlamalar").text
     assert db.meta("davomat_vaqti") == "12:30"
+
+
+def test_doctor_pay_accepted_by_salary_counterparty_and_periods(tmp_path, monkeypatch):
+    """«Платёж принял» (created_by) bo'yicha; oylik kontragenti «Abdulatif» (laboratoriya emas); oylik davrlari;
+    schyotga bog'lanmay berilgan pul to'lanmagan schyotga."""
+    monkeypatch.setenv("FOIZLAR_FAYL", str(tmp_path / "f.json"))
+    path = tmp_path / "m.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(mirror.SCHEMA)
+    conn.executemany("INSERT INTO staff(id, full_name, role) VALUES(?,?,?)", [
+        ("87756", "Rasuljonov Abdulatif", "DOCTOR"), ("87070", "Собиров Ахрорхон", "MANAGER")])
+    conn.executemany("INSERT INTO patients(id, full_name, curator_id, curator) VALUES(?,?,?,?)", [
+        ("1", "Bemor Bir", "87070", "Собиров Ахрорхон"), ("2", "Bemor Ikki", "87070", "Собиров Ахрорхон")])
+    conn.execute("INSERT INTO visits(id, patient_id, doctor_id, doctor, status, start) VALUES"
+                 "('v1','2','87070','Собиров Ахрорхон','PLANNED','2026-09-26 09:00:00')")
+    conn.executemany("INSERT INTO payments(id, patient_id, date, amount, created_by) VALUES(?,?,?,?,?)", [
+        ("p1", "1", "2026-09-25 10:00:00", 2_000_000, "Rasuljonov Abdulatif"),   # kurator Ahror, lekin Abdulatif qabul qildi
+        ("p2", "2", "2026-09-26 10:00:00", 3_000_000, "Rasuljonov Abdulatif"),   # qabul Ahrorda — baribir Abdulatif
+        ("p3", "1", "2026-09-30 10:00:00", 1_000_000, "Собиров Ахрорхон"),
+        ("p4", "2", "2026-09-26 11:00:00", 500_000, None)])                       # bo'sh → o'sha kuni qabul (Ahror)
+    conn.executemany("INSERT INTO spendings(id, date, amount, paid, supplier, category, subcategory, period_from, period_to) "
+                     "VALUES(?,?,?,?,?,?,?,?,?)", [
+        ("s1", "2026-09-24", 2_175_000, 2_175_000, "Abdulatif", "Oyliklar", "Shifokor oyligi", "2026-09-18", "2026-09-24"),
+        ("s2", "2026-10-02", 1_255_000, 0, "Abdulatif", "Oyliklar", "Shifokor oyligi", "2026-09-25", "2026-10-01"),
+        ("s3", "2026-09-28", 900_000, 900_000, "Abdulatif labaratoriya", "Material", "Laboratoriya", None, None)])
+    conn.executemany("INSERT INTO spending_payments(spending_id, amount, cash_desk) VALUES(?,?,?)",
+                     [("s1", -2_175_000, "Naqd"), ("s3", -900_000, "Naqd")])
+    conn.executemany("INSERT INTO cash_flow(id, date, type, amount, supplier, cash_desk) VALUES(?,?,?,?,?,?)", [
+        ("c1", "2026-09-24", "SPENDING", 2_175_000, "Abdulatif", "Naqd"),
+        ("c2", "2026-10-02", "SPENDING", 1_105_000, "Abdulatif", "Naqd"),      # schyotsiz
+        ("c3", "2026-10-09", "SPENDING", 150_000, "Abdulatif", "Naqd"),        # schyotsiz
+        ("c4", "2026-09-28", "SPENDING", 900_000, "Abdulatif labaratoriya", "Naqd")])
+    conn.execute("INSERT INTO doctor_percents VALUES('87756', 25)")
+    mirror.derive(conn)
+    conn.commit()
+    assert conn.execute("SELECT doctor_id, doctor FROM payments WHERE id='p3'").fetchone() == ("87070", "Собиров Ахрорхон")
+    assert conn.execute("SELECT doctor_id FROM payments WHERE id='p4'").fetchone() == (None,)
+    conn.row_factory = sqlite3.Row
+    res = oylik.compute(conn, "2026-09-18", "2026-10-09")
+    by = {d["id"]: d for d in res["doctors"]}
+    ab = by["87756"]
+    assert ab["tushum"] == 5_000_000 and ab["tolov_boyicha"] == 5_000_000 and ab["qabul_boyicha"] == 0
+    assert {p["asos"] for p in ab["payments"]} == {"tolov"}
+    assert by["87070"]["qabul_boyicha"] == 500_000 and by["87070"]["tolov_boyicha"] == 1_000_000
+    assert res["asoslar"] == {"tolov": 3, "qabul": 1, "kurator": 0, "aniqlanmagan": 0}
+    assert ab["oylik_kontragenti"] == ["Abdulatif"] and ab["kontragent_avto"]
+    assert ab["berilgan"] == 2_175_000 + 1_255_000                         # laboratoriya kirmaydi
+    s2 = next(g for g in ab["given"] if g.get("schyot_id") == "s2")
+    assert s2["summa"] == 1_255_000 and s2["tolov_sanalari"] == ["2026-10-02", "2026-10-09"]
+    per = {(v["dan"], v["gacha"]): v for v in ab["periods"]}
+    v = per[("2026-09-25", "2026-10-01")]
+    assert v["tushum"] == 5_000_000 and v["ulush"] == 1_250_000 and v["berilgan"] == 1_255_000 and v["farq"] == -5_000
+    assert per[("2026-09-18", "2026-09-24")]["tushum"] == 0
+    # Sozlamalarda qo'lda «yo'q» — kontragent bo'yicha berilgan hisoblanmaydi
+    none = oylik.compute(conn, "2026-09-18", "2026-10-09", ["87756"], links={"87756": []})
+    assert none["doctors"][0]["berilgan"] == 0 and none["doctors"][0]["oylik_kontragenti"] == []
+    conn.close()

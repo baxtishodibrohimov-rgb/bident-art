@@ -272,6 +272,7 @@ def receivers_xlsx(groups, period_label: str, who: str = "") -> bytes:
 
 
 def doctor_pay_xlsx(res: dict, period_label: str) -> bytes:
+    from mcp_server.oylik import ASOS_UZ
     """Shifokor oyligi (to'lov kuni qabul qilgan shifokor, bo'lmasa kurator bo'yicha): jami, haftalar, har shifokor kunma-kun."""
     def dm(d: str) -> str:
         return f"{d[8:10]}.{d[5:7]}.{d[:4]}"
@@ -291,14 +292,15 @@ def doctor_pay_xlsx(res: dict, period_label: str) -> bytes:
     ws.title = "Jami"
     ws.append([f"Shifokor oyligi · {period_label}"])
     ws["A1"].font = Font(bold=True, size=14)
-    _header(ws, ["Shifokor", "Foiz", "To'lovlar", "Tushum", "shundan: qabul bo'yicha", "kurator bo'yicha",
-                 "Ulush", "Berilgan", "Qoldiq"])
+    _header(ws, ["Shifokor", "Foiz", "To'lovlar", "Tushum", "shundan: «Платёж принял»", "qabul bo'yicha",
+                 "kurator bo'yicha", "Ulush", "Berilgan", "Qoldiq"])
     for d in res["doctors"]:
-        ws.append([d["name"], f"{d['percent']:g}%", d["tolovlar"], d["tushum"], d["qabul_boyicha"], d["kurator_boyicha"],
-                   d["ulush"], d["berilgan"], d["qoldiq"]])
+        ws.append([d["name"], f"{d['percent']:g}%", d["tolovlar"], d["tushum"], d.get("tolov_boyicha", 0), d["qabul_boyicha"],
+                   d["kurator_boyicha"], d["ulush"], d["berilgan"], d["qoldiq"]])
     docs = res["doctors"]
     ws.append(["JAMI", "", sum(d["tolovlar"] for d in docs), sum(d["tushum"] for d in docs),
-               sum(d["qabul_boyicha"] for d in docs), sum(d["kurator_boyicha"] for d in docs),
+               sum(d.get("tolov_boyicha", 0) for d in docs), sum(d["qabul_boyicha"] for d in docs),
+               sum(d["kurator_boyicha"] for d in docs),
                sum(d["ulush"] for d in docs), sum(d["berilgan"] for d in docs), sum(d["qoldiq"] for d in docs)])
     bold_last(ws)
     un = res["unassigned"]
@@ -307,12 +309,25 @@ def doctor_pay_xlsx(res: dict, period_label: str) -> bytes:
         ws.append([f"Shifokori aniqlanmagan to'lovlar (o'sha kuni qabul ham, kurator ham yo'q): {un['tolovlar']} ta",
                    "", "", un["tushum"]])
     ws.append([])
-    ws.append(["Qoida: to'lov o'sha kuni bemorni qabul qilgan shifokorga, qabul bo'lmasa — kartadagi kuratorga yoziladi. "
-               "Berilgan — kassadan shifokorga chiqqan pul."])
-    money_cols(ws, [3, 4, 5, 6, 7, 8])
-    _widths(ws, [30, 8, 10, 16, 18, 16, 16, 16, 16])
+    ws.append(["Qoida: to'lov «Платёж принял» (to'lovni qabul qilgan shifokor) hisobiga; bu bo'sh bo'lsa — o'sha kuni "
+               "qabul qilgan shifokorga, qabul ham bo'lmasa — kartadagi kuratorga. Berilgan — shifokorning oylik schyotlari "
+               "(schyotga bog'lanmay berilgan pul ham shu schyotga) va avanslar."])
+    money_cols(ws, [3, 4, 5, 6, 7, 8, 9])
+    _widths(ws, [30, 8, 10, 16, 20, 16, 16, 16, 16, 16])
+
+    dv = wb.create_sheet("Oylik davrlari")
+    dv.append([f"Oylik davrlari (schyotdagi davr bo'yicha) · {period_label}"])
+    dv["A1"].font = Font(bold=True, size=14)
+    _header(dv, ["Shifokor", "Davr", "To'lovlar", "Tushum", "Ulush", "Berilgan", "Farq (ulush − berilgan)"])
+    for d in res["doctors"]:
+        for v in d.get("periods") or []:
+            dv.append([d["name"], f"{dm(v['dan'])} – {dm(v['gacha'])}", v["tolovlar"], v["tushum"], v["ulush"],
+                       v["berilgan"], v["farq"]])
+    money_cols(dv, [3, 4, 5, 6])
+    _widths(dv, [30, 26, 10, 16, 16, 16, 20])
 
     wk = wb.create_sheet("Haftalar")
+    wb.move_sheet(wk, offset=-1)          # Jami, Haftalar, Oylik davrlari, keyin shifokorlar
     wk.append([f"Haftama-hafta · {period_label}"])
     wk["A1"].font = Font(bold=True, size=14)
     _header(wk, ["Shifokor", "Hafta", "To'lovlar", "Tushum", "Ulush", "Berilgan", "Qoldiq"])
@@ -350,18 +365,21 @@ def doctor_pay_xlsx(res: dict, period_label: str) -> bytes:
         sh.append([])
         sh.append(["To'lovlar"])
         sh[sh.max_row][0].font = Font(bold=True, size=12)
-        _header(sh, ["Vaqt", "Bemor", "Summa", "Ulush", "Kimga yozildi", "Kassa"])
+        _header(sh, ["Vaqt", "Bemor", "Summa", "Ulush", "Asos", "Kassa"])
         for p in d["payments"]:
             sh.append([dm(p["date"]) + p["date"][10:16], p["patient"] or p["patient_id"], p["amount"],
                        round(p["amount"] * d["percent"] / 100, 2),
-                       "o'sha kuni qabul qilgan" if p["asos"] == "qabul" else "kurator", p["cash_desk"] or ""])
+                       ASOS_UZ.get(p["asos"], p["asos"]), p["cash_desk"] or ""])
         if d["given"]:
             sh.append([])
-            sh.append(["Berilgan (kassadan)"])
+            sh.append(["Berilgan oylik"])
             sh[sh.max_row][0].font = Font(bold=True, size=12)
-            _header(sh, ["Sana", "Kassa", "Summa", "Turi", "Izoh", "Kiritdi"])
+            _header(sh, ["Sana", "Kassa", "Berilgan", "Schyot", "Davr", "To'langan kunlar", "Izoh"])
             for g in d["given"]:
-                sh.append([dm(g["date"]), g["cash_desk"] or "", g["summa"], g["type"], g["comment"] or "", g["created_by"] or ""])
+                davr = f"{dm(g['davr_dan'])} – {dm(g['davr_gacha'])}" if g.get("davr_dan") and g.get("davr_gacha") else ""
+                sh.append([dm(g["date"]), g["cash_desk"] or "", g["summa"],
+                           g["schyot"] if g.get("schyot") is not None else "avans (schyotsiz)", davr,
+                           ", ".join(dm(x) for x in g.get("tolov_sanalari") or []), g["comment"] or ""])
         money_cols(sh, [2, 3, 4, 5, 6])
         _widths(sh, [24, 28, 16, 16, 18, 16, 16])
     return _save(wb)

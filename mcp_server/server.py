@@ -176,8 +176,8 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
                       "moliya_hisoboti, xarajatlar, kontragentlar, kassa_harakati, ombor, shifokor_oyligi, bot_xabarlari, sklad_holati, xodimlar, "
                       "narxlar, klinika_royxatlari); ular yetmasa — baza_sxemasi, keyin sql_sorov (Cliniccards nusxasi) yoki "
                       "dastur_sxemasi, keyin dastur_sorov (hisobot dasturining o'z bazasi: sklad, hamshiralar, bot, maoshlar). "
-                      "Shifokor oyligi: to'lov o'sha kuni bemorni QABUL QILGAN shifokor hisobiga, o'sha kuni qabul bo'lmasa — "
-                      "bemor kartasidagi kurator bo'yicha (shifokor_oyligi tooli). "
+                      "Shifokor oyligi: to'lov «Платёж принял» (to'lovni qabul qilgan shifokor) hisobiga; bu bo'sh bo'lsa — o'sha "
+                      "kuni bemorni qabul qilgan shifokor, keyin kurator (shifokor_oyligi tooli). "
                       "Faqat ikkita yozish amali bor: kunlik_tushumni_tasdiqlash va qabul_holatini_belgilash — ularni faqat "
                       "foydalanuvchi aniq so'raganda chaqiring; har yozuv jurnalga tushadi va dasturda bekor qilinadi. "
                       "Bemorlarning shaxsiy ma'lumotlarini faqat so'ralganda ko'rsating. Ma'lumot har soatda yangilanadi."),
@@ -810,7 +810,14 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         docs = []
         for d in res["doctors"]:
             v = {"shifokor": d["name"], "id": d["id"], "foiz": f"{d['percent']:g}%", "tolovlar_soni": d["tolovlar"],
+                 "platyozh_prinyal_boyicha": som(d["tolov_boyicha"]),
                  "qabul_boyicha": som(d["qabul_boyicha"]), "kurator_boyicha": som(d["kurator_boyicha"]),
+                 "oylik_kontragenti": (", ".join(d["oylik_kontragenti"]) + (" (avto)" if d["kontragent_avto"] else ""))
+                 if d["oylik_kontragenti"] else None,
+                 "oylik_davrlari": [{"davr": f"{dmy(x['dan'])} – {dmy(x['gacha'])}", "tolovlar": x["tolovlar"],
+                                     "tushum": som(x["tushum"]), "ulush": som(x["ulush"]), "berilgan": som(x["berilgan"]),
+                                     "farq": som(x["farq"]), "berilgan_kunlar": [dmy(y) for y in x["berilgan_sanalar"]]}
+                                    for x in d["periods"]],
                  "tushum": som(d["tushum"]), "ulush": som(d["ulush"]), "berilgan": som(d["berilgan"]),
                  "qoldiq": som(d["qoldiq"]),
                  "haftalar": [{"hafta": f"{dmy(w['dan'])} – {dmy(w['gacha'])}", "tolovlar": w["tolovlar"],
@@ -820,15 +827,22 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
                 v["kunlar"] = [{"kun": dmy(r["kun"]), "tolovlar": r["tolovlar"], "tushum": som(r["tushum"]),
                                 "ulush": som(r["ulush"]), "berilgan": som(r["berilgan"]), "qoldiq": som(r["qoldiq"]),
                                 "jami_qoldiq": som(r["jami_qoldiq"])} for r in d["daily"]]
-                v["berilganlar"] = [{"sana": dmy(g["date"]), "summa": som(g["summa"]), "kassa": g["cash_desk"],
-                                     "izoh": g["comment"] or None} for g in d["given"]]
+                v["berilganlar"] = [{"sana": dmy(g["date"]), "berilgan": som(g["summa"]),
+                                     "schyot": som(g["schyot"]) if g.get("schyot") is not None else "avans (schyotsiz)",
+                                     "davr": f"{dmy(g['davr_dan'])} – {dmy(g['davr_gacha'])}" if g.get("davr_dan") else None,
+                                     "tolangan_kunlar": [dmy(x) for x in g.get("tolov_sanalari") or []],
+                                     "kassa": g["cash_desk"], "izoh": g["comment"] or None} for g in d["given"]]
                 v["tolovlar"] = [{"sana": dmy(p["date"]), "bemor": p["patient"], "summa": som(p["amount"]),
-                                  "asos": p["asos"]} for p in d["payments"]][:MAX_ROWS]
+                                  "asos": oylik.ASOS_UZ.get(p["asos"], p["asos"]),
+                                  "platyozh_prinyal": p.get("pay_doctor") or None} for p in d["payments"]][:MAX_ROWS]
             docs.append(v)
         un = res["unassigned"]
         return {"davr": f"{dmy(res['dan'])} – {dmy(res['gacha'])}",
-                "qoida": ("To'lov o'sha kuni bemorni qabul qilgan shifokor hisobiga; o'sha kuni qabul bo'lmasa — "
-                          "bemor kartasidagi kurator. Ulush = tushum × foiz. Berilgan = kassadan shifokorga chiqqan pul."),
+                "qoida": ("To'lov «Платёж принял» (to'lovni qabul qilgan shifokor) hisobiga; bu bo'sh bo'lsa — o'sha kuni "
+                          "bemorni qabul qilgan shifokor, qabul ham bo'lmasa — bemor kartasidagi kurator. Ulush = tushum × foiz. "
+                          "Berilgan = shifokorning oylik schyotlari (xodim yoki bog'langan oylik kontragenti; schyotga "
+                          "bog'lanmay berilgan pul shu schyotga) va avanslar, schyot sanasi davr ichida."),
+                "asoslar": {oylik.ASOS_UZ[k]: n for k, n in res.get("asoslar", {}).items()},
                 "shifokorlar": docs,
                 "jami": {"tushum": som(sum(d["tushum"] for d in res["doctors"])),
                          "ulush": som(sum(d["ulush"] for d in res["doctors"])),
@@ -842,11 +856,14 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
     @mcp.tool()
     def shifokor_oyligi(dan: str | None = None, gacha: str | None = None, shifokor: str | None = None) -> dict:
         """Shifokor oyligi (hisobot dasturidagi «Shifokor oyligi» bo'limi va Excel bilan bir xil hisob).
-        QOIDA: har bir to'lov o'sha kuni bemorni QABUL QILGAN shifokor hisobiga yoziladi (akt kimning nomiga ochilgani
-        muhim emas); o'sha kuni qabul bo'lmasa — bemor kartasidagi kurator bo'yicha. Ulush = shu to'lovlar × shifokor foizi
-        (Sozlamalardagi foiz, standart 25%). Berilgan = kassadan shifokorga (xodim/kontragent) chiqqan pul.
-        Har shifokor uchun: tushum, ulush, berilgan, qoldiq, haftama-hafta; shifokor berilsa — kunma-kun, to'lovlar va
-        berilganlar ro'yxati ham. dan/gacha — YYYY-MM-DD (standart: shu oy boshidan bugungacha).
+        QOIDA (klinikadagidek): har bir to'lov Cliniccards'dagi «Платёж принял» (to'lovni qabul qilgan shifokor) hisobiga;
+        bu bo'sh bo'lsa — o'sha kuni bemorni QABUL QILGAN shifokor, qabul ham bo'lmasa — bemor kartasidagi kurator.
+        Har to'lovda qaysi qoida ishlatilgani (asos) ko'rsatiladi. Ulush = shu to'lovlar × shifokor foizi (standart 25%).
+        Berilgan = shifokorning oylik schyotlari (xodim sifatida yoki Sozlamalarda bog'langan oylik kontragenti, masalan
+        «Abdulatif»; «Abdulatif labaratoriya» kabi boshqa kontragent emas); schyotga bog'lanmay berilgan pul shu shifokorning
+        to'lanmagan schyotiga yoziladi. Oylik davrlari — schyotdagi period_from–period_to bo'yicha tushum, ulush, berilgan, farq.
+        Har shifokor uchun: tushum, ulush, berilgan, qoldiq, oylik davrlari, haftama-hafta; shifokor berilsa — kunma-kun,
+        to'lovlar va berilganlar ro'yxati ham. dan/gacha — YYYY-MM-DD (standart: shu oy boshidan bugungacha).
         Qachon: "Abdulatifga shu oy qancha berish kerak", "shifokorlar oyligi haftalar bo'yicha"."""
         today = date.today()
         a, b = _period(dan or today.replace(day=1).isoformat(), gacha or today.isoformat())

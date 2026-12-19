@@ -92,8 +92,10 @@ CREATE TABLE invoice_items (invoice_id TEXT, plan_item_id TEXT, name TEXT, price
 CREATE TABLE payments (            -- bemorlardan kassaga tushgan to'lovlar
     id TEXT PRIMARY KEY, patient_id TEXT, date TEXT, amount REAL, type TEXT,
     cash_desk_id TEXT, cash_desk TEXT, currency TEXT, created_by TEXT, note TEXT, invoice_id TEXT,
-    date_created TEXT, insurance_company TEXT, subclinic_id TEXT
+    date_created TEXT, insurance_company TEXT, subclinic_id TEXT,
+    doctor_id TEXT, doctor TEXT       -- «Платёж принял»: to'lovni qabul qilgan shifokor (API: created_by → xodim id)
 );
+CREATE TABLE doctor_links (doctor_id TEXT, supplier TEXT);   -- shifokor ↔ oylik kontragenti (dastur Sozlamalaridan)
 CREATE TABLE receipts (            -- fiskal cheklar
     id TEXT PRIMARY KEY, invoice_id TEXT, patient_id TEXT, doctor_id TEXT, pay_method TEXT,
     cash_amount REAL, card_amount REAL, status TEXT, date_created TEXT, fiscal_code TEXT, items TEXT
@@ -151,7 +153,7 @@ CREATE INDEX ix_stock_items ON stock_invoice_items(invoice_id);
 CREATE INDEX ix_stock_prod ON stock_invoice_items(product_id);
 """
 
-SCHEMA_VERSION = "2"   # o'zgarsa — keyingi yangilash avtomatik to'liq (hammasi qaytadan) bo'ladi
+SCHEMA_VERSION = "3"   # o'zgarsa — keyingi yangilash avtomatik to'liq (hammasi qaytadan) bo'ladi
 PLAN_STATUSES = ("NEW", "DONE", "INVOICED")
 OUT_HINTS = ("OUT", "WRITE", "SPIS", "RETURN", "EXPENSE", "CONSUM", "USE")
 CHILDREN = {"invoices": ("invoice_items", "invoice_id"), "spendings": ("spending_payments", "spending_id"),
@@ -268,7 +270,8 @@ def payment_row(p: dict):
     return (str(key), _id(p.get("patient_id")), _s(p.get("date")), _num(p.get("amount")), _s(p.get("type")),
             _id(p.get("cash_desk_id") or desk.get("id")), _s(desk.get("name")), _s(desk.get("currency")),
             _s(p.get("created_by")), _s(p.get("note")), _id(p.get("invoice_id")),
-            _s(p.get("date_created")), _name(p.get("insurance_company")), _id(p.get("subclinics_id")))
+            _s(p.get("date_created")), _name(p.get("insurance_company")), _id(p.get("subclinics_id")),
+            _id(p.get("doctor_id")), _name(p.get("doctor")))
 
 
 def plan_row(p: dict):
@@ -582,6 +585,21 @@ def derive(conn) -> None:
         data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     except (OSError, ValueError):
         data = {}
+    # «Платёж принял»: API to'lovda shifokorni created_by (ism) bilan beradi → xodim id
+    staff = {r[0]: r[1] for r in conn.execute("SELECT id, full_name FROM staff")}
+    staff.update({r[0]: r[1] for r in conn.execute("SELECT DISTINCT doctor_id, doctor FROM visits WHERE doctor_id IS NOT NULL")
+                  if r[0] not in staff})
+    from mcp_server.oylik import match_staff
+    for (who,) in conn.execute("SELECT DISTINCT created_by FROM payments WHERE coalesce(doctor,'')='' "
+                               "AND coalesce(created_by,'')<>''").fetchall():
+        conn.execute("UPDATE payments SET doctor=?, doctor_id=? WHERE created_by=? AND coalesce(doctor,'')=''",
+                     (who, match_staff(who, staff), who))
+    conn.execute("""UPDATE payments SET doctor_id=(SELECT id FROM staff WHERE staff.full_name=payments.doctor)
+                    WHERE doctor_id IS NULL AND coalesce(doctor,'')<>''""")
+    conn.execute("DELETE FROM doctor_links")
+    links = data.get("oylik_kontragentlari") or {}
+    _insert(conn, "doctor_links", [(str(d), str(n)) for d, names in links.items()
+                                   for n in (names if isinstance(names, list) else [names])])
     conn.execute("DELETE FROM doctor_percents")
     _insert(conn, "doctor_percents", [(str(k), float(v)) for k, v in (data.get("doctors") or {}).items()])
     default = float(data.get("default") or 0) or 25.0

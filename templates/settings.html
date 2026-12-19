@@ -31,14 +31,21 @@
 
   <section class="panel">
     <h2>3. Shifokorlar</h2>
-    <p class="muted">Har bir shifokor o'ziga tushgan pulning necha foizini oladi.</p>
+    <p class="muted">Har bir shifokor o'ziga tushgan pulning necha foizini oladi. «Oylik kontragenti» — Cliniccards'da shifokorga
+      oylik xodim sifatida emas, kontragent nomi bilan yozilgan bo'lsa (masalan «Abdulatif»), shu nom bo'yicha «Berilgan» hisoblanadi.
+      «avto» — «Shifokor oyligi» schyoti yozilgan va nomi shifokor ismiga mos kontragent (laboratoriya kabilar emas).</p>
     <table>
-      <thead><tr><th>Shifokor</th><th class="r">Foizi</th></tr></thead>
+      <thead><tr><th>Shifokor</th><th class="r">Foizi</th><th>Oylik kontragenti</th></tr></thead>
       <tbody>
       {% for d in doctors %}
         <tr><td>{{ d.name }}</td>
-          <td class="r"><label class="pct"><input type="number" name="doc_{{ d.id }}" value="{{ d.pct|foiz }}" min="0" max="100" step="0.5" inputmode="decimal" required aria-label="{{ d.name }} foizi"> %</label></td></tr>
-      {% else %}<tr><td colspan="2" class="muted">Shifokorlar Cliniccards'dan yuklanmadi.</td></tr>{% endfor %}
+          <td class="r"><label class="pct"><input type="number" name="doc_{{ d.id }}" value="{{ d.pct|foiz }}" min="0" max="100" step="0.5" inputmode="decimal" required aria-label="{{ d.name }} foizi"> %</label></td>
+          <td><select name="oylik_{{ d.id }}" aria-label="{{ d.name }} oylik kontragenti">
+            <option value="avto" {{ 'selected' if d.auto or (not d.link and not d.none) }}>avto{% if d.auto and d.link %}: {{ d.link|join(', ') }}{% endif %}</option>
+            <option value="-" {{ 'selected' if d.none }}>— yo'q</option>
+            {% for s in sal_sups %}<option value="{{ s }}" {{ 'selected' if not d.auto and s in d.link }}>{{ s }}</option>{% endfor %}
+          </select></td></tr>
+      {% else %}<tr><td colspan="3" class="muted">Shifokorlar Cliniccards'dan yuklanmadi.</td></tr>{% endfor %}
       </tbody>
     </table>
   </section>

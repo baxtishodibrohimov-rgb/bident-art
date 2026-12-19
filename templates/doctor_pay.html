@@ -10,9 +10,12 @@
   {% if res %}<a class="btn" href="/oylik/excel?dan={{ dan }}&gacha={{ gacha }}">Excel</a>{% endif %}
 </form>
 <p class="muted" style="font-size:13px;margin:4px 0 12px">
-  Qoida: to'lov <b>o'sha kuni bemorni qabul qilgan shifokor</b> hisobiga yoziladi (akt kimning nomiga ochilgani muhim emas).
-  O'sha kuni qabul bo'lmasa — bemor kartasidagi <b>kurator</b> bo'yicha. Ulush = shu to'lovlarning foizi.
-  Berilgan = kassadan shifokorga chiqqan pul.
+  Qoida: to'lov Cliniccards'dagi <b>«Платёж принял»</b> (to'lovni qabul qilgan shifokor) hisobiga yoziladi.
+  Bu bo'sh bo'lsa — <b>o'sha kuni bemorni qabul qilgan shifokor</b>, qabul ham bo'lmasa — bemor kartasidagi <b>kurator</b>.
+  Ulush = shu to'lovlarning foizi. Berilgan = shifokorning oylik schyotlari (xodim sifatida yoki
+  <a class="rowlink" href="/sozlamalar">Sozlamalar</a>da bog'langan oylik kontragenti); schyotga bog'lanmay berilgan pul shu schyotga yoziladi.
+  {% if res and res.asoslar %}<br>Bu davrda: «Платёж принял» — {{ res.asoslar.tolov }} ta, qabul — {{ res.asoslar.qabul }} ta,
+  kurator — {{ res.asoslar.kurator }} ta, aniqlanmagan — {{ res.asoslar.aniqlanmagan }} ta to'lov.{% endif %}
   {% if upd.synced %}Cliniccards ma'lumoti: {{ upd.synced[:16]|replace('T', ' ') }}.{% endif %}
 </p>
 {% if not res %}
@@ -25,25 +28,39 @@
   <div class="tile {{ 'warn' if ns.u - ns.b > 0 else 'good' }}"><div class="k">Berilgan / qoldiq</div><div class="v num">{{ ns.b|pul }}<small>so'm</small></div><div class="hint" style="color:var(--muted)">qoldiq {{ (ns.u - ns.b)|pul }}</div></div>
 </div>
 {% if res.unassigned.tolovlar %}
-<p class="demo-note"><span><b>{{ res.unassigned.tolovlar }} ta to'lov ({{ res.unassigned.tushum|pul }} so'm) hech kimga yozilmadi</b> — o'sha kuni qabul ham, bemorda kurator ham yo'q.</span></p>
+<p class="demo-note"><span><b>{{ res.unassigned.tolovlar }} ta to'lov ({{ res.unassigned.tushum|pul }} so'm) hech kimga yozilmadi</b> — «Платёж принял» bo'sh, o'sha kuni qabul ham, bemorda kurator ham yo'q.</span></p>
 {% endif %}
 <section class="panel">
   <div class="panel-h"><h2>Shifokorlar</h2></div>
   <div class="scroll"><table>
-    <thead><tr><th>Shifokor</th><th class="r">To'lovlar</th><th class="r">Qabul bo'yicha</th><th class="r">Kurator bo'yicha</th><th class="r">Tushum</th><th class="r">Foiz</th><th class="r">Ulush</th><th class="r">Berilgan</th><th class="r">Qoldiq</th></tr></thead>
+    <thead><tr><th>Shifokor</th><th class="r">To'lovlar</th><th class="r">«Платёж принял»</th><th class="r">Qabul bo'yicha</th><th class="r">Kurator bo'yicha</th><th class="r">Tushum</th><th class="r">Foiz</th><th class="r">Ulush</th><th class="r">Berilgan</th><th class="r">Qoldiq</th></tr></thead>
     <tbody>
     {% for d in res.doctors %}
       <tr><td style="font-weight:600"><a href="#doc-{{ d.id }}">{{ d.name }}</a></td>
-        <td class="r">{{ d.tolovlar }}</td><td class="r">{{ d.qabul_boyicha|pul }}</td><td class="r">{{ d.kurator_boyicha|pul }}</td>
+        <td class="r">{{ d.tolovlar }}</td><td class="r">{{ d.tolov_boyicha|pul }}</td><td class="r">{{ d.qabul_boyicha|pul }}</td><td class="r">{{ d.kurator_boyicha|pul }}</td>
         <td class="r">{{ d.tushum|pul }}</td><td class="r">{{ d.percent|pul }}%</td><td class="r">{{ d.ulush|pul }}</td>
         <td class="r">{{ d.berilgan|pul }}</td><td class="r" style="font-weight:600">{{ d.qoldiq|pul }}</td></tr>
-    {% else %}<tr><td colspan="9" class="muted">Bu davrda to'lov yo'q.</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="10" class="muted">Bu davrda to'lov yo'q.</td></tr>{% endfor %}
     </tbody>
   </table></div>
 </section>
 {% for d in res.doctors %}
 <section class="panel" id="doc-{{ d.id }}">
   <div class="panel-h"><h2>{{ d.name }} · {{ d.percent|pul }}%</h2></div>
+  <p class="muted" style="margin:0 0 6px">Oylik kontragenti: {% if d.oylik_kontragenti %}<b>{{ d.oylik_kontragenti|join(', ') }}</b>{% if d.kontragent_avto %} (avto){% endif %}{% else %}yo'q — faqat xodim sifatida berilgan pul{% endif %}
+    · <a class="rowlink" href="/sozlamalar">o'zgartirish</a></p>
+  {% if d.periods %}
+  <h3 style="margin:6px 0">Oylik davrlari (schyotdagi davr bo'yicha)</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Davr</th><th class="r">To'lovlar</th><th class="r">Tushum</th><th class="r">Ulush</th><th class="r">Berilgan</th><th class="r">Farq</th><th>Berilgan kunlar</th></tr></thead>
+    <tbody>{% for v in d.periods %}
+      <tr><td class="num">{{ v.dan[8:10] }}.{{ v.dan[5:7] }} – {{ v.gacha[8:10] }}.{{ v.gacha[5:7] }}.{{ v.gacha[:4] }}</td><td class="r">{{ v.tolovlar }}</td>
+        <td class="r">{{ v.tushum|pul }}</td><td class="r">{{ v.ulush|pul }}</td><td class="r">{{ v.berilgan|pul }}</td>
+        <td class="r" style="font-weight:600">{{ v.farq|pul }}</td>
+        <td class="muted" style="font-size:12px">{% for x in v.berilgan_sanalar %}{{ x[8:10] }}.{{ x[5:7] }}{{ ', ' if not loop.last }}{% endfor %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% endif %}
   <h3 style="margin:6px 0">Haftalar</h3>
   <div class="scroll"><table>
     <thead><tr><th>Hafta</th><th class="r">To'lovlar</th><th class="r">Tushum</th><th class="r">Ulush</th><th class="r">Berilgan</th><th class="r">Qoldiq</th></tr></thead>

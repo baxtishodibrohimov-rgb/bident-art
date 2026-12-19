@@ -124,6 +124,21 @@ class Percents:
         inv = json.loads(self.path.read_text(encoding="utf-8")).get("investor") or {}
         return (inv.get("name") or "Investor"), float(inv.get("pct") or 0)
 
+    def salary_links(self) -> dict[str, list[str]]:
+        """Shifokor ↔ oylik kontragenti (Sozlamalarda qo'lda): {doctor_id: [kontragent nomi, ...]}."""
+        if not self.path.exists():
+            return {}
+        raw = json.loads(self.path.read_text(encoding="utf-8")).get("oylik_kontragentlari") or {}
+        return {str(k): (v if isinstance(v, list) else [v]) for k, v in raw.items()}
+
+    def save_salary_links(self, links: dict[str, list[str]]) -> None:
+        data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+        data["oylik_kontragentlari"] = {k: v for k, v in links.items() if v is not None}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.path)
+
     def save_investor(self, name: str, pct: float) -> None:
         data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
         data["investor"] = {"name": name.strip() or "Investor", "pct": pct}
@@ -140,8 +155,9 @@ class Percents:
         tmp = self.path.with_suffix(".tmp")
         old = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
         data = {"default": default, "klinika": clinic, "shifokorlar": doctors_share, "doctors": doctors}
-        if old.get("investor"):
-            data["investor"] = old["investor"]
+        for keep in ("investor", "oylik_kontragentlari"):
+            if old.get(keep):
+                data[keep] = old[keep]
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
                        encoding="utf-8")
         tmp.replace(self.path)
