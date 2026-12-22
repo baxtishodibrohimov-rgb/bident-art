@@ -84,6 +84,14 @@
       <label>«Katta qarz» signali: qarz <input class="sum" type="text" name="qarz_min" value="{{ qarz_min|int|pul }}" inputmode="numeric" style="width:120px"> so'mdan katta</label>
       <label>va <input type="number" name="qarz_kun" value="{{ qarz_kun }}" min="1" max="3650" style="width:80px"> kundan beri to'lov yo'q</label>
     </div>
+    <div class="row" style="gap:18px;flex-wrap:wrap;margin:0 0 12px">
+      <input type="hidden" name="sklad_tanish_f" value="1">
+      <label><input type="checkbox" name="sklad_tanish" value="1" {{ 'checked' if sk_on }}> Sklad: taxmin, tekshiruvchi va spisaniye nazorati</label>
+      <label>eslatma vaqtlari: <input type="text" name="sklad_eslatma" value="{{ sk_times }}" placeholder="12:00,18:00" style="width:120px"></label>
+      <a class="rowlink" href="/sklad/tanish">Sinov va holat →</a>
+    </div>
+    <p class="muted" style="margin-top:-6px">Yoqilsa: xodim yozgani taxmin bilan tekshiruvchiga («Sklad tekshiruvchisi» roli; bo'lmasa super adminga) boradi,
+      tasdiqlangani Cliniccards spisaniyesi bilan solishtiriladi{% if sk_from %} ({{ sk_from }} dan beri){% endif %}.</p>
     <p class="muted" style="margin-top:-6px">«Katta qarz» ro'yxati har dushanba ertalab super adminga bitta xabar bo'lib keladi.
       <a class="rowlink" href="/kontragent-guruhlar">Kontragent guruhlari →</a></p>
     <p class="muted" style="margin-top:-6px">Har kuni shu vaqtda (Toshkent vaqti) bot so'raydi. Sklad so'rovi klinika ishlagan kuni va ishga kelgan xodimga boradi.

@@ -82,6 +82,13 @@ CREATE TABLE IF NOT EXISTS report_lines (   -- xodim botga yozgan erkin matn qat
     qty REAL NOT NULL,
     product_id TEXT REFERENCES products(id)   -- skladdagi mahsulotga moslangan bo'lsa
 );
+CREATE TABLE IF NOT EXISTS sklad_alias (    -- tekshiruvchi tasdiqlagan yozuv → mahsulot (keyingi safar o'zi taniydi)
+    kalit TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL,
+    soni INTEGER NOT NULL DEFAULT 1,
+    kim TEXT DEFAULT '',
+    vaqt TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY,
     product_id TEXT NOT NULL REFERENCES products(id),
@@ -289,6 +296,14 @@ class DB:
                 ("signallar", "ulush", "REAL"), ("signallar", "davr", "TEXT"), ("signallar", "qoshimcha", "REAL"),
                 ("signallar", "oylikka", "INTEGER NOT NULL DEFAULT 0"),
                 ("signallar", "tarixiy", "INTEGER NOT NULL DEFAULT 0"),
+                # sklad tanish: taxmin, tekshiruvchi qarori, spisaniye nazorati
+                ("report_lines", "ishonch", "TEXT"), ("report_lines", "manba", "TEXT"),
+                ("report_lines", "taxmin_id", "TEXT"), ("report_lines", "taxmin_qty", "REAL"),
+                ("report_lines", "holat", "TEXT"),          # kutilmoqda | togri | tuzatildi | olinmagan | takror
+                ("report_lines", "takror_of", "INTEGER"),   # boshqa xodim shu kuni shu mahsulotni yozgan
+                ("report_lines", "tekshirdi", "INTEGER"), ("report_lines", "tekshirildi", "TEXT"),
+                ("report_lines", "spisat", "REAL NOT NULL DEFAULT 0"), ("report_lines", "spisat_at", "TEXT"),
+                ("report_lines", "ogoh24", "TEXT"),
             ):  # eski bazaga yangi ustunlar
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:

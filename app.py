@@ -346,6 +346,32 @@ def signals_dry_run(request: Request, dan: str = "", gacha: str = "", _=Depends(
         "res": res, "turlar": datchik.TUR_UZ, "nazorat": datchik.TOLOV_NAZORATI, **nav("signallar")})
 
 
+@app.get("/sklad/tanish")
+def sklad_tanish_page(request: Request, dan: str = "", gacha: str = "", _=Depends(auth)):
+    """Sklad taxmini: tanlangan davrdagi bot yozuvlari bo'yicha sinov (hech narsa yozmaydi) va hozirgi holat."""
+    import sklad_tanish
+    from datetime import date as _date, timedelta as _td
+    db = sklad_routes.get_db()
+    gacha = gacha or _date.today().isoformat()
+    dan = dan or (_date.fromisoformat(gacha) - _td(days=6)).isoformat()
+    kat, al = sklad_tanish.katalog(db), sklad_tanish.aliases(db)
+    test = []
+    for r in db.q("""SELECT r.id, r.day, pe.name, r.text FROM reports r JOIN people pe ON pe.id=r.person_id
+                     WHERE r.day BETWEEN ? AND ? AND COALESCE(r.text,'')<>'' ORDER BY r.day, r.id""", (dan, gacha)):
+        for x in sklad_tanish.analyse(db, r["text"], kat, al):
+            p = kat.by_id.get(x["product_id"]) if x["product_id"] else None
+            test.append({"day": r["day"], "who": r["name"], **x, "pname": p["name"] if p else "", "unit": p["unit"] if p else "",
+                         "alt": [kat.by_id[i]["name"] for i in x["nomzodlar"][1:4] if i in kat.by_id]})
+    lines = db.q("""SELECT l.*, r.day, pe.name AS person, p.name AS pname, p.unit FROM report_lines l
+                    JOIN reports r ON r.id=l.report_id JOIN people pe ON pe.id=r.person_id
+                    LEFT JOIN products p ON p.id=l.product_id
+                    WHERE l.holat IS NOT NULL ORDER BY r.day DESC, l.id DESC LIMIT 200""")
+    return templates.TemplateResponse(request, "sklad_tanish.html", {
+        "test": test, "lines": lines, "dan": dan, "gacha": gacha, "on": sklad_tanish.enabled(db),
+        "holat_uz": sklad_tanish.HOLAT_UZ, "boshi": db.meta("sklad_nazorat_boshi") or "",
+        "ai": bool(os.environ.get("ANTHROPIC_API_KEY")), "nalias": len(al), **nav("sozlamalar")})
+
+
 @app.post("/signallar/tekshir")
 def signals_check(_=Depends(auth)):
     import datchik
@@ -612,6 +638,8 @@ def settings_page(request: Request, _=Depends(auth)):
         "bot_people": db.q("SELECT id, name FROM people ORDER BY name"), "sal_sups": sal_sups,
         "att_time": db.meta("davomat_vaqti") or "12:00",
         "qarz_min": db.meta("qarz_min") or "1000000", "qarz_kun": db.meta("qarz_kun") or "30",
+        "sk_on": db.meta("sklad_tanish") == "1", "sk_times": db.meta("sklad_eslatma") or "12:00,18:00",
+        "sk_from": db.meta("sklad_nazorat_boshi") or "",
         "ask_time": db.meta("sklad_vaqti") or os.environ.get("SKLAD_SOROV_VAQTI", "19:00"), **nav("sozlamalar")})
 
 
@@ -858,6 +886,16 @@ async def settings_save(request: Request, _=Depends(auth)):
             raise HTTPException(400, "Katta qarz: summa 0 dan, kunlar 1 dan 3650 gacha bo'lsin")
         db.set_meta("qarz_min", str(int(qmin)))
         db.set_meta("qarz_kun", str(int(qkun)))
+    if "sklad_tanish_f" in form:  # sklad: taxmin va spisaniye nazorati
+        times_sk = [t.strip() for t in str(form.get("sklad_eslatma", "") or "12:00,18:00").split(",") if t.strip()]
+        if not times_sk or any(not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t) for t in times_sk):
+            raise HTTPException(400, "Sklad eslatma vaqtlari HH:MM, vergul bilan (masalan 12:00,18:00)")
+        db.set_meta("sklad_eslatma", ",".join(sorted(times_sk)))
+        on = str(form.get("sklad_tanish", "")) == "1"
+        if on and not db.meta("sklad_nazorat_boshi"):
+            from db import today as _today
+            db.set_meta("sklad_nazorat_boshi", _today())
+        db.set_meta("sklad_tanish", "1" if on else "0")
     with db.tx():
         for key, value in form.items():
             if key.startswith("w_daily_"):

@@ -28,6 +28,7 @@ import staff
 import botlog
 import tgusers
 import stock
+import sklad_tanish
 from db import DB, TZ, now, today
 
 fq = stock.fmt_qty
@@ -476,6 +477,8 @@ class Bot:
                 self.on_supplier_ack(chat_id, int(parts[1]))
             elif kind == "att" and p and (p["is_attendance"] or p["is_super"]):  # davomat
                 self.on_attendance(chat_id, p, parts[1:])
+            elif kind == "sk" and p and (p["is_checker"] or p["is_super"]):   # tekshiruvchi: sklad qatori
+                self.on_sklad_button(chat_id, p, parts)
             elif kind == "nm" and self.db.state(chat_id).get("step") == "ism":   # yangi odam o'zini tanladi
                 self.on_pick_name(chat_id, parts[1], parts[2])
         except Exception as e:
@@ -517,6 +520,8 @@ class Bot:
         step = st.get("step")
         if step == "list":
             self.save_list(chat_id, st["report"], text)
+        elif step in ("sk_fix", "sk_qty") and self.person(chat_id):
+            self.on_sklad_text(chat_id, self.person(chat_id), st, text)
         else:
             p = self.person(chat_id)
             tur, summa = (self._log[2], self._log[3]) if self._log else ("boshqa", None)
@@ -552,6 +557,9 @@ class Bot:
             self.db.set_state(chat_id, None)
             self.send(chat_id, "Bu hisobot allaqachon yuborilgan. Yana olgan bo'lsangiz, /oldim deb yozing.")
             return
+        if sklad_tanish.enabled(self.db):
+            self.save_list_guess(chat_id, rep, rid, text)
+            return
         lines = stock.parse_taken(text)
         if not lines:
             self.send(chat_id, "Tushunmadim. " + self.ASK_LIST)
@@ -568,6 +576,167 @@ class Bot:
         if not self.admins():
             self.last_error = "Super admin botga ulanmagan — sklad hisoboti hech kimga bormadi"
         self.to_admins(msg)
+
+    # ------------------------------------------------------------------ sklad: taxmin → tekshiruvchi
+    def sk_checkers(self):
+        """Tekshiruvchilar; hech kim belgilanmagan bo'lsa — super admin."""
+        return self.checkers() or self.supers()
+
+    def save_list_guess(self, chat_id, rep, rid, text):
+        ids = sklad_tanish.process_report(self.db, rid, text, sklad_tanish.claude_picker())
+        if not ids:
+            self.send(chat_id, "Tushunmadim. " + self.ASK_LIST)
+            return
+        self.db.set_state(chat_id, None)
+        self.send(chat_id, "Rahmat, sog' bo'ling! 🙏")
+        day = datetime.fromisoformat(rep["day"])
+        checkers = self.sk_checkers()
+        if not checkers:
+            self.last_error = "Tekshiruvchi ham, super admin ham botga ulanmagan — sklad ro'yxati hech kimga bormadi"
+        for c in checkers:
+            self.send(c["chat_id"], f"📦 Tekshiring: {rep['name']} {day:%d.%m.%Y} kuni skladdan oldi ({len(ids)} qator). "
+                                    "Har qatorni belgilang, keyin Cliniccards'da spisat qiling.")
+            for lid in ids:
+                self.send_line(c["chat_id"], lid)
+        if self.checkers():   # super admin o'z nusxasini oladi (tugmasiz)
+            for a in self.supers():
+                if all(a["chat_id"] != c["chat_id"] for c in checkers):
+                    self.send(a["chat_id"], f"📦 {rep['name']} {day:%d.%m.%Y} kuni skladdan oldi:\n"
+                              + "\n".join("• " + sklad_tanish.line_text(self.db, sklad_tanish.line(self.db, i)) for i in ids))
+
+    def send_line(self, chat_id, lid):
+        x = sklad_tanish.line(self.db, lid)
+        if not x:
+            return
+        rows = [[("✅ To'g'ri", f"sk:ok:{lid}"), ("✏️ Xato", f"sk:fix:{lid}"), ("🚫 Olinmagan", f"sk:no:{lid}")]]
+        if not x["product_id"]:
+            rows = [[("✏️ Mahsulotni tanlash", f"sk:fix:{lid}"), ("🚫 Olinmagan", f"sk:no:{lid}")]]
+        self.send(chat_id, sklad_tanish.line_text(self.db, x), kb(*rows))
+
+    def on_sklad_button(self, chat_id, p, parts):
+        act, lid = parts[1], int(parts[2])
+        x = sklad_tanish.line(self.db, lid)
+        if not x:
+            self.send(chat_id, "Bu qator topilmadi.")
+            return
+        if act in ("ok", "no", "fix") and x["holat"] not in ("kutilmoqda", None) and act != "fix":
+            self.send(chat_id, f"Bu qator allaqachon belgilangan: {sklad_tanish.HOLAT_UZ.get(x['holat'], x['holat'])}.")
+            return
+        if act == "ok":
+            if not x["product_id"]:
+                return self.ask_fix(chat_id, lid)
+            sklad_tanish.decide(self.db, lid, "togri", p)
+            self.send(chat_id, f"✅ Tasdiqlandi: {x['pname']}, {fq(x['qty'])} {x['unit'] or 'ta'}. Cliniccards'da spisat qiling.")
+        elif act == "no":
+            sklad_tanish.decide(self.db, lid, "olinmagan", p)
+            self.send(chat_id, f"🚫 Belgilandi: olinmagan («{x['raw']}»).")
+        elif act == "fix":
+            self.ask_fix(chat_id, lid)
+        elif act == "p":                        # mahsulot tanlandi → soni
+            pid = parts[3]
+            self.db.set_state(chat_id, {"step": "sk_qty", "line": lid, "pid": pid})
+            pr = self.db.one("SELECT name, unit FROM products WHERE id=?", (pid,))
+            nums = [1, 2, 3, 4, 5, 10]
+            self.send(chat_id, f"{pr['name'] if pr else pid}: nechta ({pr['unit'] if pr else ''})? Tugmani bosing yoki sonini yozing.",
+                      kb([(str(n), f"sk:q:{lid}:{n}") for n in nums[:3]], [(str(n), f"sk:q:{lid}:{n}") for n in nums[3:]],
+                         [(f"Yozilgani: {fq(x['qty'])}", f"sk:q:{lid}:{fq(x['qty'])}")]))
+        elif act == "q":
+            st = self.db.state(chat_id)
+            if st.get("step") != "sk_qty" or st.get("line") != lid:
+                self.send(chat_id, "Avval mahsulotni tanlang.")
+                return
+            self.finish_fix(chat_id, p, lid, st["pid"], float(parts[3]))
+
+    def ask_fix(self, chat_id, lid):
+        x = sklad_tanish.line(self.db, lid)
+        kat = sklad_tanish.katalog(self.db)
+        top = [pp for _, pp in kat.score(x["name"])[:6]]
+        self.db.set_state(chat_id, {"step": "sk_fix", "line": lid})
+        rows = [[(f"{pp['name']} ({pp.get('unit') or ''})"[:60], f"sk:p:{lid}:{pp['id']}")] for pp in top]
+        self.send(chat_id, f"«{x['raw']}» — to'g'ri mahsulotni tanlang yoki nomini yozib yuboring (masalan: orthosolo):",
+                  kb(*rows) if rows else None)
+
+    def on_sklad_text(self, chat_id, p, st, text):
+        lid = st["line"]
+        if st["step"] == "sk_qty":
+            n = self.parse_num(text)
+            if n is None or n <= 0:
+                self.send(chat_id, "Sonini yozing, masalan: 2")
+                return
+            self.finish_fix(chat_id, p, lid, st["pid"], n)
+            return
+        kat = sklad_tanish.katalog(self.db)
+        top = [pp for _, pp in kat.score(text)[:8]] or stock.search(self.db, text, 8)
+        if not top:
+            self.send(chat_id, "Topilmadi. Boshqacha yozib ko'ring yoki /bekor.")
+            return
+        self.send(chat_id, "Qaysi biri?", kb(*[[(f"{pp['name']} ({pp['unit'] or ''})"[:60], f"sk:p:{lid}:{pp['id']}")] for pp in top]))
+
+    def finish_fix(self, chat_id, p, lid, pid, qty):
+        sklad_tanish.decide(self.db, lid, "tuzatildi", p, pid, qty)
+        self.db.set_state(chat_id, None)
+        x = sklad_tanish.line(self.db, lid)
+        self.send(chat_id, f"✏️ Saqlandi: {x['pname']}, {fq(qty)} {x['unit'] or 'ta'}. Keyingi safar «{x['name']}» o'zi taniladi. "
+                           "Cliniccards'da spisat qiling.")
+
+    # ------------------------------------------------------------------ spisaniye nazorati
+    def sklad_compare(self):
+        import ichki
+        conn = ichki.mirror()
+        try:
+            res = sklad_tanish.compare(self.db, conn)
+        finally:
+            if conn:
+                conn.close()
+        for x in res["done_now"]:   # spisat bo'lganlarga bir marta «spisat qilindi»
+            msg = f"✅ Spisat qilindi: {x['pname']}, {fq(x['qty'])} {x['unit'] or ''} ({x['person']}, {datetime.fromisoformat(x['day']):%d.%m.%Y})."
+            for c in self._sk_targets():
+                self.send(c["chat_id"], msg)
+        return res
+
+    def sklad_after_sync(self) -> int:
+        """Har soatlik sinxronizatsiyadan keyin: tasdiqlangan ro'yxat ↔ Cliniccards spisaniyesi."""
+        if not sklad_tanish.enabled(self.db):
+            return 0
+        return len(self.sklad_compare()["done_now"])
+
+    def _sk_targets(self):
+        seen, out = set(), []
+        for c in self.checkers() + self.supers():
+            if c["chat_id"] not in seen:
+                seen.add(c["chat_id"])
+                out.append(c)
+        return out
+
+    def remind_spisat(self, reverse: bool = False) -> int:
+        """Kuniga 2 marta: spisat qilinmagan yoki soni farq qilganlar; 24 soatdan oshganlar — super adminga alohida."""
+        if not sklad_tanish.enabled(self.db):
+            return 0
+        res = self.sklad_compare()
+        if res["missing"]:
+            text = sklad_tanish.missing_text(res["missing"])
+            for c in self._sk_targets():
+                self.send(c["chat_id"], text)
+        late = [x for x in res["missing"] if not x["ogoh24"] and sklad_tanish._age_h(x) >= 24]
+        if late:
+            self.to_supers("🚨 24 soatdan oshdi, hali spisat qilinmagan:\n" + "\n".join(
+                f"• {x['pname']}: {fq(x['farq'])} {x['unit'] or ''} ({x['person']}, {datetime.fromisoformat(x['day']):%d.%m.%Y})"
+                for x in late[:40]))
+            self.db.conn.executemany("UPDATE report_lines SET ogoh24=? WHERE id=?", [(now(), x["id"]) for x in late])
+            self.db.conn.commit()
+        if reverse:
+            text = sklad_tanish.reverse_text(res["extra"], sklad_tanish.overdraw(self.db))
+            if text:
+                for c in self._sk_targets():
+                    self.send(c["chat_id"], text)
+        return len(res["missing"])
+
+    def sklad_week(self) -> None:
+        from datetime import timedelta
+        end = datetime.now(TZ).date() - timedelta(days=1)
+        start = end - timedelta(days=6)
+        st = sklad_tanish.week_stats(self.db, start.isoformat(), end.isoformat())
+        self.to_supers(sklad_tanish.week_text(st, start.isoformat(), end.isoformat()))
 
     def forward_to_checkers(self, chat_id, admin, rid):
         rep = self.db.one("SELECT r.*, pe.name FROM reports r JOIN people pe ON pe.id=r.person_id WHERE r.id=?", (rid,))
@@ -707,6 +876,12 @@ class Bot:
             t = datetime.now(TZ)
             jobs = (("last_att_day", self.db.meta("davomat_vaqti") or attendance_at, self.ask_attendance),
                     ("last_ask_day", self.db.meta("sklad_vaqti") or at, self.ask_takers))
+            if sklad_tanish.enabled(self.db):
+                times = sklad_tanish.eslatma_vaqtlari(self.db)
+                jobs = jobs + tuple((f"last_spis_{w}", w, (lambda first=(i == 0): self.remind_spisat(reverse=first)))
+                                    for i, w in enumerate(times))
+                if t.weekday() == 0:
+                    jobs = jobs + (("last_sklad_week", "09:00", self.sklad_week),)
             for key, when, fn in jobs:
                 try:
                     if t.strftime("%H:%M") >= when and self.db.meta(key) != t.strftime("%Y-%m-%d"):

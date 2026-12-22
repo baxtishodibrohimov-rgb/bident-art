@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Sklad taxmini{% endblock %}
+{% block content %}
+<div class="titlerow"><h1>📦 Sklad: taxmin va spisaniye</h1><a class="btn" href="/sozlamalar#tg">← Sozlamalar</a></div>
+<p class="muted" style="font-size:13px">Holat: <b>{{ 'yoqilgan' if on else "o'chiq" }}</b>{% if boshi %}, nazorat {{ boshi }} dan{% endif %}.
+  Lug'atda {{ nalias }} ta tasdiqlangan nom. Claude API (ishonch past qatorlar uchun): <b>{{ 'ulangan' if ai else "ulanmagan (ANTHROPIC_API_KEY yo'q)" }}</b>.
+  Dastur Cliniccards'ga hech narsa yozmaydi — spisatni tekshiruvchi o'zi qiladi.</p>
+<form class="controls" method="get" action="/sklad/tanish" style="flex-wrap:wrap;gap:8px">
+  <label>dan <input type="date" name="dan" value="{{ dan }}"></label>
+  <label>gacha <input type="date" name="gacha" value="{{ gacha }}"></label>
+  <button class="btn primary">Sinash</button>
+</form>
+<section class="panel">
+  <h2>Sinov: botga yozilganlar → taxmin</h2>
+  <p class="muted" style="font-size:13px">Hech narsa yozilmaydi, hech kimga yuborilmaydi.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Sana</th><th>Kim</th><th>Asl matn</th><th>Taxmin</th><th class="r">Soni</th><th>Ishonch</th><th>Boshqa nomzodlar</th></tr></thead>
+    <tbody>{% for x in test %}
+      <tr><td>{{ x.day }}</td><td>{{ x.who }}</td><td>«{{ x.raw }}»</td>
+        <td>{{ x.pname or '— topilmadi' }}</td><td class="r">{{ x.qty|round(2) }} {{ x.unit }}</td>
+        <td>{{ x.ishonch }}{% if x.manba != 'fuzzy' %} ({{ x.manba }}){% endif %}</td>
+        <td class="muted" style="font-size:12px">{{ x.alt|join('; ') }}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">Bu davrda botga yozilgan ro'yxat yo'q.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+<section class="panel">
+  <h2>Tekshiruvchiga yuborilganlar</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Sana</th><th>Kim</th><th>Asl matn</th><th>Mahsulot</th><th class="r">Soni</th><th>Ishonch</th><th>Holat</th><th class="r">Cliniccards'da spisat</th></tr></thead>
+    <tbody>{% for x in lines %}
+      <tr><td>{{ x.day }}</td><td>{{ x.person }}</td><td>«{{ x.raw }}»</td><td>{{ x.pname or '—' }}</td>
+        <td class="r">{{ x.qty|round(2) }} {{ x.unit or '' }}</td><td>{{ x.ishonch or '' }}</td>
+        <td>{{ holat_uz.get(x.holat, x.holat) }}</td>
+        <td class="r">{% if x.holat in ('togri','tuzatildi') and not x.takror_of %}{{ x.spisat|round(2) }}{% if x.spisat_at %} ✅{% elif x.spisat < x.qty %} ⏳{% endif %}{% endif %}</td></tr>
+    {% else %}<tr><td colspan="8" class="muted">Hali yo'q.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endblock %}

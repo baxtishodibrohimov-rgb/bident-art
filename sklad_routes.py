@@ -443,6 +443,19 @@ def setup(app, templates, auth, service):
                     datchik.run_if_synced(db, get_bot())     # Cliniccards nusxasi yangilangan bo'lsa — datchiklar
                 except Exception as e:
                     print("datchik:", e)
+                try:   # sklad: tasdiqlangan ro'yxat ↔ Cliniccards spisaniyesi (yangi sinxronizatsiyadan keyin)
+                    import ichki
+                    conn = ichki.mirror()
+                    stamp = ""
+                    if conn:
+                        row = conn.execute("SELECT value FROM meta WHERE key='synced_at'").fetchone()
+                        stamp = row[0] if row else ""
+                        conn.close()
+                    if get_bot() and stamp and stamp != db.meta("sklad_nazorat_synced"):
+                        db.set_meta("sklad_nazorat_synced", stamp)
+                        get_bot().sklad_after_sync()
+                except Exception as e:
+                    print("sklad nazorati:", e)
                 t = _dt.now(TZ)
                 if get_bot() and t.strftime("%H:%M") >= at and db.meta("last_unwritten_day") != t.strftime("%Y-%m-%d"):
                     db.set_meta("last_unwritten_day", t.strftime("%Y-%m-%d"))
