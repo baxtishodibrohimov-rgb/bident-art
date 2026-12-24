@@ -107,6 +107,19 @@ CREATE TABLE IF NOT EXISTS qurilma_loglari (  -- barmoq izi yozuvlari: kim, qach
     keldi_at TEXT NOT NULL,                 -- serverga kelgan vaqt
     UNIQUE (serial, user_id, vaqt)
 );
+CREATE TABLE IF NOT EXISTS davomat_shtraf (   -- kechikish shtraflari (barmoq izi bo'yicha, kuniga bittadan)
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    serial TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    kun TEXT NOT NULL,
+    kerak TEXT NOT NULL,          -- belgilangan kelish vaqti (HH:MM)
+    keldi TEXT NOT NULL,          -- haqiqiy kelgan vaqti
+    daqiqa INTEGER NOT NULL,
+    summa INTEGER NOT NULL,
+    tolandi INTEGER NOT NULL DEFAULT 0,
+    tolandi_at TEXT,
+    UNIQUE(serial, user_id, kun)
+);
 CREATE TABLE IF NOT EXISTS maxfiy (        -- maxfiy kalitlar (Claude so'rovlari bu jadvalni umuman o'qiy olmaydi)
     kalit TEXT PRIMARY KEY,
     qiymat TEXT NOT NULL
@@ -328,6 +341,11 @@ class DB:
                 ("report_lines", "ogoh24", "TEXT"),
                 # barmoq izi: qurilma soati noto'g'ri bo'lsa — to'g'rilangan vaqt; guruhga xabar yuborildimi
                 ("qurilma_loglari", "real_vaqt", "TEXT"), ("qurilma_loglari", "xabar", "INTEGER NOT NULL DEFAULT 0"),
+                ("qurilma_loglari", "tur", "TEXT"),
+                # barmoq izi xodimlari: guruh, ish vaqti, kechikish shtrafi
+                ("qurilma_users", "guruh", "TEXT"), ("qurilma_users", "kelish", "TEXT"), ("qurilma_users", "ketish", "TEXT"),
+                ("qurilma_users", "shtraf_summa", "INTEGER NOT NULL DEFAULT 0"),
+                ("qurilma_users", "shtraf_birlik", "TEXT NOT NULL DEFAULT 'daqiqa'"),
             ):  # eski bazaga yangi ustunlar
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:

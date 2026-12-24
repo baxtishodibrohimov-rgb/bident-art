@@ -122,7 +122,7 @@ def test_page_link_and_days(web):
     c.post("/login", data={"login": "admin", "parol": "maxfiy"})
     page = c.get("/barmoq-izi?dan=2026-12-20&gacha=2026-12-23")
     assert page.status_code == 200 and "bog&#39;lanmagan" in page.text and "Agent fayli hali tayyor emas" in page.text or "agent.zip" in page.text
-    c.post("/barmoq-izi/bogla", data={"u::S::1": str(w), "u::S::2": str(w2)})
+    c.post("/barmoq-izi/bogla", data={"u::S::1::worker": str(w), "u::S::2::worker": str(w2)})
     d = barmoq.days(db, "2026-12-20", "2026-12-23")
     sev = next(x for x in d if x["wid"] == w)
     assert sev["kirdi"] == "2026-12-22 08:55:10" and sev["soat"] == 9.1 and sev["botda"] is True
@@ -209,3 +209,56 @@ def test_clock_offset_group_and_ketdi(monkeypatch):
     assert barmoq.notify(db, bot.to_group) == 1
     assert tg.last(-100)[1] == "🚪 Sobirov Ahrorxon ketdi — 13:42"
     assert barmoq.notify(db, bot.to_group) == 0
+
+
+def test_keldi_ketdi_fine_early_report(monkeypatch, web):
+    db, c = web
+    clock = {"t": "2026-12-25 08:00:00"}
+    monkeypatch.setattr("barmoq.now", lambda: clock["t"])
+    sent = []
+    send = lambda t: sent.append(t)
+    db.set_meta("davomat_boshi", "2026-12-25 00:00:00")
+    db.set_meta("davomat_farq", "0")
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    barmoq.receive(db, {"serial": "S", "qurilma": {"soat": "2026-12-25 08:00:00"},
+                        "users": [{"user_id": "4", "name": "Baxtishod Ibrohimov"}, {"user_id": "12", "name": "Sobirov Ahrorxon"}]})
+    r = c.post("/barmoq-izi/bogla", data={"u::S::4::guruh": "Shifokor", "u::S::4::kelish": "08:00", "u::S::4::ketish": "17:00",
+                                          "u::S::4::summa": "1 000", "u::S::4::birlik": "daqiqa",
+                                          "u::S::12::guruh": "Shifokor", "u::S::12::kelish": "09:00",
+                                          "u::S::12::summa": "6000", "u::S::12::birlik": "soat", "hisobot_vaqti": "20:30"})
+    assert r.status_code == 200 and db.meta("davomat_hisobot_vaqti") == "20:30"
+    u = db.one("SELECT * FROM qurilma_users WHERE user_id='4'")
+    assert (u["guruh"], u["kelish"], u["shtraf_summa"], u["shtraf_birlik"]) == ("Shifokor", "08:00", 1000, "daqiqa")
+
+    def punch(uid, t):
+        clock["t"] = t
+        barmoq.receive(db, {"serial": "S", "qurilma": {"soat": t}, "logs": [{"user_id": uid, "vaqt": t}]})
+        return barmoq.notify(db, send)
+
+    punch("4", "2026-12-25 08:10:20")
+    assert sent[-1] == ("⏰ Baxtishod Ibrohimov 10 daqiqa kech qoldi: 08:00 da kelish kerak edi, 08:10 da keldi. "
+                        "Shtraf 10 000 so'm. Jami qarzi: 10 000 so'm.")
+    assert punch("4", "2026-12-25 08:11:00") == 0                      # takror bosish
+    punch("4", "2026-12-25 13:00:00")
+    assert sent[-1] == "⚠️ Baxtishod Ibrohimov chiqib ketdi — 13:00. Ish vaqti 17:00 gacha edi."
+    punch("4", "2026-12-25 14:00:00")
+    assert sent[-1] == "✅ Baxtishod Ibrohimov keldi — 14:00"         # tushlikdan qaytish — shtraf yo'q
+    punch("4", "2026-12-25 17:05:00")
+    assert sent[-1] == "🚪 Baxtishod Ibrohimov ketdi — 17:05"
+    punch("12", "2026-12-25 09:30:00")                                 # soatiga 6000 → 30 daq = 3000
+    assert "Shtraf 3 000 so'm" in sent[-1]
+    rep = barmoq.day_report(db, "2026-12-25")
+    assert "Baxtishod Ibrohimov: 08:10–17:05, 7.9 soat (4 ta iz) — ⏰ 10 daq kech, 10 000 so'm; jami qarzi 10 000 so'm" in rep
+    assert "Sobirov Ahrorxon: 09:30 — ⚠️ ketdi belgilanmagan" in rep
+    # to'landi
+    f = db.one("SELECT id FROM davomat_shtraf WHERE user_id='4'")["id"]
+    c.post(f"/barmoq-izi/shtraf/{f}", data={"tolandi": "1"})
+    assert barmoq.qarz(db, "S", "4") == 0
+    page = c.get("/barmoq-izi").text
+    assert "Qarzlar" in page and "to'landi" in page
+    # soat noto'g'ri bo'lsa — shtraf yo'q, faqat «ketdi»
+    db.set_meta("davomat_farq", "3600")
+    clock["t"] = "2026-12-26 09:00:00"
+    db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at) VALUES('S','4','x','2026-12-26 08:50:00','x')")
+    barmoq.notify(db, send)
+    assert sent[-1] == "🚪 Baxtishod Ibrohimov ketdi — 08:50" and barmoq.qarz(db, "S", "4") == 0

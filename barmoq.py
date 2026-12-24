@@ -114,27 +114,166 @@ def clock_offset(server_now: str, device_now) -> int | None:
     return 0 if abs(d) < 120 else int(round(d / 60) * 60)
 
 
+GURUHLAR = ("Shifokor", "Hamshira", "Shogird", "Texnik")
+TAKROR_DAQ = 2          # shu daqiqa ichidagi qayta bosish — bitta
+
+
+def _hm(v: str | None) -> str | None:
+    v = (v or "").strip()
+    return v if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v) else None
+
+
+def fine_amount(minutes: int, summa: int, birlik: str) -> int:
+    """Kechikish shtrafi: daqiqasiga yoki soatiga (soat bo'lsa — kechikkan daqiqalarga mutanosib)."""
+    if minutes <= 0 or summa <= 0:
+        return 0
+    return int(minutes * summa) if birlik != "soat" else int(round(minutes * summa / 60))
+
+
+def qarz(db: DB, serial: str, user_id: str) -> int:
+    return db.one("SELECT COALESCE(sum(summa),0) s FROM davomat_shtraf WHERE serial=? AND user_id=? AND tolandi=0",
+                  (serial, user_id))["s"]
+
+
+def som(n) -> str:
+    return f"{int(n or 0):,}".replace(",", " ") + " so'm"
+
+
 def notify(db: DB, send) -> int:
-    """Hozircha: har bir barmoq izi → guruhga «ketdi» (foydalanuvchi aytgandek). Eski yozuvlar va 2 daqiqa ichidagi
-    takror bosish yuborilmaydi. send(text) — guruhga yuborish (guruh ulanmagan bo'lsa False)."""
+    """Yangi barmoq izlarini ishlaydi. Bir kundagi izlar navbatma-navbat: 1-keldi, 2-ketdi, 3-keldi, ...
+    (2 daqiqa ichidagi takror bosish — bitta). Kunning birinchi kelishi belgilangan vaqtdan kech bo'lsa — shtraf.
+    Belgilangan ketish vaqtidan oldin «ketdi» bo'lsa — xabar. Qurilma soati noto'g'ri (farq bor) bo'lsa — shtraf
+    hisoblanmaydi, faqat «ketdi» deb yuboriladi. Eski (3 soatdan oldingi) izlar hisobga olinadi, lekin guruhga
+    yuborilmaydi. send(text) — guruhga yuborish."""
     boshi = db.meta("davomat_boshi") or now()
     cutoff = (datetime.fromisoformat(now()) - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
-    rows = db.q("""SELECT l.*, COALESCE(w.full_name, NULLIF(u.name,''), '№' || l.user_id) AS kim
+    toza = int(db.meta("davomat_farq") or 0) == 0
+    rows = db.q("""SELECT l.*, COALESCE(NULLIF(u.name,''), w.full_name, '№' || l.user_id) AS kim, u.kelish, u.ketish,
+                          u.shtraf_summa, u.shtraf_birlik
                    FROM qurilma_loglari l LEFT JOIN qurilma_users u ON u.serial=l.serial AND u.user_id=l.user_id
-                   LEFT JOIN workers w ON w.id=u.worker_id WHERE l.xabar=0 ORDER BY l.real_vaqt""")
+                   LEFT JOIN workers w ON w.id=u.worker_id WHERE l.xabar=0 ORDER BY l.real_vaqt, l.id""")
     sent = 0
     for r in rows:
-        rv = r["real_vaqt"] or r["vaqt"]
-        prev = db.one("""SELECT 1 FROM qurilma_loglari WHERE serial=? AND user_id=? AND id<>? AND xabar=1
-                         AND real_vaqt BETWEEN datetime(?, '-2 minutes') AND ?""", (r["serial"], r["user_id"], r["id"], rv, rv))
-        if not r["real_vaqt"] or rv < boshi or rv < cutoff or prev:
+        rv = r["real_vaqt"]
+        if not rv or rv < boshi:
             db.run("UPDATE qurilma_loglari SET xabar=2 WHERE id=?", (r["id"],))
             continue
-        if send(f"🚪 {r['kim']} ketdi — {rv[11:16]}") is False:
-            return sent                      # guruh ulanmagan: keyin yuboriladi
-        db.run("UPDATE qurilma_loglari SET xabar=1 WHERE id=?", (r["id"],))
-        sent += 1
+        prev = db.one(f"""SELECT 1 FROM qurilma_loglari WHERE serial=? AND user_id=? AND id<>? AND tur IS NOT NULL
+                          AND real_vaqt BETWEEN datetime(?, '-{TAKROR_DAQ} minutes') AND ?""",
+                      (r["serial"], r["user_id"], r["id"], rv, rv))
+        if prev:
+            db.run("UPDATE qurilma_loglari SET xabar=2 WHERE id=?", (r["id"],))
+            continue
+        kun, hm = rv[:10], rv[11:16]
+        n = db.one("""SELECT count(*) n FROM qurilma_loglari WHERE serial=? AND user_id=? AND tur IS NOT NULL
+                      AND substr(real_vaqt,1,10)=?""", (r["serial"], r["user_id"], kun))["n"]
+        tur = "ketdi" if (not toza or n % 2 == 1) else "keldi"
+        db.run("UPDATE qurilma_loglari SET tur=?, xabar=1 WHERE id=?", (tur, r["id"]))
+        text = None
+        if not toza:
+            text = f"🚪 {r['kim']} ketdi — {hm}"
+        elif tur == "keldi":
+            text = f"✅ {r['kim']} keldi — {hm}"
+            kerak = _hm(r["kelish"])
+            if n == 0 and kerak and hm > kerak:
+                daq = int((datetime.fromisoformat(rv) - datetime.fromisoformat(f"{kun} {kerak}:00")).total_seconds() // 60)
+                summa = fine_amount(daq, r["shtraf_summa"] or 0, r["shtraf_birlik"] or "daqiqa")
+                if daq > 0:
+                    db.run("""INSERT OR IGNORE INTO davomat_shtraf(serial, user_id, kun, kerak, keldi, daqiqa, summa)
+                              VALUES(?,?,?,?,?,?,?)""", (r["serial"], r["user_id"], kun, kerak, hm, daq, summa))
+                    text = f"⏰ {r['kim']} {daq} daqiqa kech qoldi: {kerak} da kelish kerak edi, {hm} da keldi."
+                    if summa:
+                        text += f" Shtraf {som(summa)}. Jami qarzi: {som(qarz(db, r['serial'], r['user_id']))}."
+        else:
+            text = f"🚪 {r['kim']} ketdi — {hm}"
+            kerak = _hm(r["ketish"])
+            if kerak and hm < kerak:
+                text = f"⚠️ {r['kim']} chiqib ketdi — {hm}. Ish vaqti {kerak} gacha edi."
+        if text and rv >= cutoff and send(text) is not False:
+            sent += 1
     return sent
+
+
+def pairs(punches: list[str]) -> tuple[float, bool]:
+    """Navbatma-navbat juftlar bo'yicha ishlangan soat; toq qolsa — oxirgi «ketdi» yo'q."""
+    sec = 0.0
+    for i in range(0, len(punches) - 1, 2):
+        sec += (datetime.fromisoformat(punches[i + 1]) - datetime.fromisoformat(punches[i])).total_seconds()
+    return round(sec / 3600, 1), len(punches) % 2 == 1
+
+
+def day_report(db: DB, kun: str) -> str:
+    """Kun oxiri hisoboti: har xodim — kelgan/ketgan vaqti, ishlagan soati, kechikish, qarzi."""
+    rows = db.q("""SELECT l.serial, l.user_id, COALESCE(NULLIF(u.name,''), '№' || l.user_id) kim, u.guruh,
+                          group_concat(l.real_vaqt, '|') izlar
+                   FROM (SELECT * FROM qurilma_loglari WHERE tur IS NOT NULL AND substr(real_vaqt,1,10)=? ORDER BY real_vaqt) l
+                   LEFT JOIN qurilma_users u ON u.serial=l.serial AND u.user_id=l.user_id
+                   GROUP BY l.serial, l.user_id ORDER BY u.guruh, kim""", (kun,))
+    if not rows:
+        return f"📋 Davomat {kun}: barmoq izi yozuvi yo'q."
+    lines = [f"📋 Davomat — {kun}"]
+    for r in rows:
+        iz = sorted(r["izlar"].split("|"))
+        soat, toq = pairs(iz)
+        t = f"• {r['kim']}: {iz[0][11:16]}"
+        t += f"–{iz[-1][11:16]}, {soat} soat" if not toq or len(iz) > 1 else ""
+        if len(iz) > 2:
+            t += f" ({len(iz)} ta iz)"
+        if toq:
+            t += " — ⚠️ ketdi belgilanmagan"
+        f = db.one("SELECT daqiqa, summa FROM davomat_shtraf WHERE serial=? AND user_id=? AND kun=?",
+                   (r["serial"], r["user_id"], kun))
+        if f:
+            t += f" — ⏰ {f['daqiqa']} daq kech" + (f", {som(f['summa'])}" if f["summa"] else "")
+        q = qarz(db, r["serial"], r["user_id"])
+        if q:
+            t += f"; jami qarzi {som(q)}"
+        lines.append(t)
+    keldi = {(r["serial"], r["user_id"]) for r in rows}
+    yoq = [u["name"] or "№" + u["user_id"] for u in db.q("SELECT * FROM qurilma_users WHERE kelish IS NOT NULL AND kelish<>''")
+           if (u["serial"], u["user_id"]) not in keldi]
+    if yoq:
+        lines.append("❌ Kelmadi: " + ", ".join(yoq))
+    return "\n".join(lines)
+
+
+def save_staff(db: DB, form: dict) -> int:
+    """Sahifadagi jadval: u::serial::user_id::maydon → qiymat."""
+    n = 0
+    data: dict = {}
+    for k, v in form.items():
+        parts = str(k).split("::")
+        if len(parts) == 4 and parts[0] == "u":
+            data.setdefault((parts[1], parts[2]), {})[parts[3]] = str(v).strip()
+    for (serial, uid), d in data.items():
+        try:
+            summa = max(0, int(re.sub(r"\D", "", d.get("summa", "")) or 0))
+        except ValueError:
+            summa = 0
+        wid = d.get("worker", "")
+        db.run("""UPDATE qurilma_users SET guruh=?, kelish=?, ketish=?, shtraf_summa=?, shtraf_birlik=?, worker_id=?
+                  WHERE serial=? AND user_id=?""",
+               (d.get("guruh") if d.get("guruh") in GURUHLAR else None, _hm(d.get("kelish")), _hm(d.get("ketish")),
+                summa, "soat" if d.get("birlik") == "soat" else "daqiqa", int(wid) if wid.isdigit() else None, serial, uid))
+        n += 1
+    return n
+
+
+def fines(db: DB) -> list:
+    return db.q("""SELECT f.*, COALESCE(NULLIF(u.name,''), '№' || f.user_id) kim FROM davomat_shtraf f
+                   LEFT JOIN qurilma_users u ON u.serial=f.serial AND u.user_id=f.user_id ORDER BY f.kun DESC, kim""")
+
+
+def debts(db: DB) -> list:
+    return db.q("""SELECT f.serial, f.user_id, COALESCE(NULLIF(u.name,''), '№' || f.user_id) kim, u.guruh,
+                          sum(CASE WHEN tolandi=0 THEN summa ELSE 0 END) qarz,
+                          sum(CASE WHEN tolandi=1 THEN summa ELSE 0 END) tolangan, count(*) n
+                   FROM davomat_shtraf f LEFT JOIN qurilma_users u ON u.serial=f.serial AND u.user_id=f.user_id
+                   GROUP BY f.serial, f.user_id ORDER BY qarz DESC""")
+
+
+def set_paid(db: DB, fid: int, paid: bool) -> None:
+    db.run("UPDATE davomat_shtraf SET tolandi=?, tolandi_at=? WHERE id=?", (1 if paid else 0, now() if paid else None, fid))
 
 
 def _int(v):
@@ -149,7 +288,7 @@ def link(db: DB, serial: str, user_id: str, worker_id: int | None) -> None:
 
 
 def users(db: DB) -> list:
-    return db.q("""SELECT u.*, w.full_name, (SELECT max(vaqt) FROM qurilma_loglari l WHERE l.serial=u.serial
+    return db.q("""SELECT u.*, w.full_name, (SELECT max(COALESCE(real_vaqt, vaqt)) FROM qurilma_loglari l WHERE l.serial=u.serial
                    AND l.user_id=u.user_id) AS oxirgi FROM qurilma_users u LEFT JOIN workers w ON w.id=u.worker_id
                    ORDER BY CAST(u.user_id AS INTEGER), u.user_id""")
 

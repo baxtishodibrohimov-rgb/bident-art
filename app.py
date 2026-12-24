@@ -392,6 +392,8 @@ def device_page(request: Request, dan: str = "", gacha: str = "", _=Depends(auth
     agent = Path(__file__).parent / "davomat_agent" / "dist" / "BidentDavomat.exe"
     return templates.TemplateResponse(request, "barmoq.html", {
         "st": barmoq.status(db), "users": barmoq.users(db), "days": barmoq.days(db, dan, gacha), "dan": dan, "gacha": gacha,
+        "guruhlar": barmoq.GURUHLAR, "fines": barmoq.fines(db), "debts": barmoq.debts(db),
+        "hisobot_vaqti": db.meta("davomat_hisobot_vaqti") or "21:00",
         "workers": db.q("SELECT id, full_name FROM workers WHERE active=1 ORDER BY full_name"), "exe": agent.exists(),
         "url": _public_url(request), "section": "xodimlar"})
 
@@ -401,11 +403,19 @@ async def device_link(request: Request, _=Depends(auth)):
     import barmoq
     db = sklad_routes.get_db()
     form = await request.form()
-    for key, val in form.items():
-        if key.startswith("u::"):
-            _, serial, uid = key.split("::", 2)
-            barmoq.link(db, serial, uid, int(val) if str(val).isdigit() else None)
+    barmoq.save_staff(db, dict(form))
+    t = str(form.get("hisobot_vaqti") or "").strip()
+    if barmoq._hm(t):
+        db.set_meta("davomat_hisobot_vaqti", t)
     return RedirectResponse("/barmoq-izi?xabar=" + quote("Saqlandi"), status_code=303)
+
+
+@app.post("/barmoq-izi/shtraf/{fid}")
+async def device_fine_paid(fid: int, request: Request, _=Depends(auth)):
+    import barmoq
+    form = await request.form()
+    barmoq.set_paid(sklad_routes.get_db(), fid, form.get("tolandi") == "1")
+    return RedirectResponse("/barmoq-izi#shtraflar", status_code=303)
 
 
 @app.post("/barmoq-izi/yangi-kalit")

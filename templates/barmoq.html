@@ -10,7 +10,7 @@
       Qurilma: {{ st.qurilma or '—' }}. Jami yozuv: {{ st.jami }}.</p>
     {% if st.farq %}<div class="warnbox">Qurilma soati noto'g'ri: {{ (st.farq / 3600)|round(2) }} soat farq. Dastur vaqtni avtomatik to'g'rilab hisoblayapti;
       qurilmada soatni to'g'rilang (Menu → System → Date/Time).</div>{% endif %}
-    <p>Telegram guruh: {% if st.guruh is not none and st.guruh != '' %}<b>{{ st.guruh }}</b> — har barmoq izi «ketdi» deb yuboriladi.{% else %}
+    <p>Telegram guruh: {% if st.guruh is not none and st.guruh != '' %}<b>{{ st.guruh }}</b> — keldi/ketdi, kechikish va erta ketish shu yerga boradi; kun oxirida hisobot.{% else %}
       <span class="muted">ulanmagan. Botni guruhga qo'shib admin qiling, guruhda <b>/ulash</b> deb yozing (super admin).</span>{% endif %}</p>
     {% if st.xato %}<div class="warnbox">Agent xabari: {{ st.xato }}</div>{% endif %}
   {% else %}
@@ -26,19 +26,48 @@
     O'rnatish: zipni oching → <b>ornatish.bat</b> ni o'ng tugma → «Запуск от имени администратора». Sinov: <b>sinov.bat</b>. Server manzili: {{ url }}</p>
 </section>
 <section class="panel">
-  <h2>Qurilmadagi raqam → xodim</h2>
+  <h2>Xodimlar: guruh, ish vaqti, kechikish shtrafi</h2>
+  <p class="muted" style="font-size:13px">Ro'yxat barmoq izi qurilmasidan keladi. Kunning birinchi izi — «keldi», keyingilari navbatma-navbat
+    ketdi/keldi (2 daqiqa ichidagi takror bosish — bitta). Kelish vaqtidan kech kelsa — shtraf (daqiqasiga yoki soatiga);
+    ketish vaqtidan oldin chiqsa — guruhga xabar. {% if st.farq %}<b>Qurilma soati to'g'rilanmaguncha shtraf hisoblanmaydi.</b>{% endif %}</p>
   <form method="post" action="/barmoq-izi/bogla">
   <div class="scroll"><table>
-    <thead><tr><th>Raqam (User ID)</th><th>Qurilmadagi ism</th><th>Xodim</th><th>Oxirgi barmoq izi</th></tr></thead>
-    <tbody>{% for u in users %}
-      <tr><td>{{ u.user_id }}</td><td>{{ u.name or '—' }}{% if u.privilege %} <span class="muted">(admin)</span>{% endif %}</td>
-        <td><select name="u::{{ u.serial }}::{{ u.user_id }}"><option value="">— bog'lanmagan —</option>
+    <thead><tr><th>№</th><th>Ism (qurilmada)</th><th>Guruh</th><th>Kelish</th><th>Ketish</th><th>Shtraf, so'm</th><th>Birlik</th>
+      <th>Bot bilan solishtirish</th><th>Oxirgi iz</th></tr></thead>
+    <tbody>{% for u in users %}{% set k = 'u::' ~ u.serial ~ '::' ~ u.user_id ~ '::' %}
+      <tr><td>{{ u.user_id }}</td><td>{{ u.name or '—' }}</td>
+        <td><select name="{{ k }}guruh"><option value="">—</option>{% for g in guruhlar %}<option {{ 'selected' if u.guruh == g }}>{{ g }}</option>{% endfor %}</select></td>
+        <td><input type="time" name="{{ k }}kelish" value="{{ u.kelish or '' }}"></td>
+        <td><input type="time" name="{{ k }}ketish" value="{{ u.ketish or '' }}"></td>
+        <td><input type="number" min="0" step="100" style="width:90px" name="{{ k }}summa" value="{{ u.shtraf_summa or '' }}"></td>
+        <td><select name="{{ k }}birlik"><option value="daqiqa">daqiqasiga</option><option value="soat" {{ 'selected' if u.shtraf_birlik == 'soat' }}>soatiga</option></select></td>
+        <td><select name="{{ k }}worker"><option value="">—</option>
           {% for w in workers %}<option value="{{ w.id }}" {{ 'selected' if u.worker_id == w.id }}>{{ w.full_name }}</option>{% endfor %}</select></td>
-        <td class="muted">{{ u.oxirgi or '—' }}</td></tr>
-    {% else %}<tr><td colspan="4" class="muted">Agent hali foydalanuvchilarni yubormagan.</td></tr>{% endfor %}</tbody>
+        <td class="muted">{{ (u.oxirgi or '—')[:16] }}</td></tr>
+    {% else %}<tr><td colspan="9" class="muted">Agent hali foydalanuvchilarni yubormagan.</td></tr>{% endfor %}</tbody>
   </table></div>
-  {% if users %}<button class="primary" type="submit">Saqlash</button>{% endif %}
+  {% if users %}<p><label>Kunlik hisobot guruhga soat <input type="time" name="hisobot_vaqti" value="{{ hisobot_vaqti }}"></label> da</p>
+  <button class="primary" type="submit">Saqlash</button>{% endif %}
   </form>
+</section>
+<section class="panel" id="shtraflar">
+  <h2>Qarzlar (kechikish shtraflari)</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Xodim</th><th>Guruh</th><th class="r">Kechikishlar</th><th class="r">To'lanmagan (qarz)</th><th class="r">To'langan</th></tr></thead>
+    <tbody>{% for d in debts %}<tr><td>{{ d.kim }}</td><td>{{ d.guruh or '—' }}</td><td class="r">{{ d.n }}</td>
+      <td class="r {{ 'bad' if d.qarz }}">{{ '{:,}'.format(d.qarz).replace(',', ' ') }}</td><td class="r">{{ '{:,}'.format(d.tolangan).replace(',', ' ') }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">Hali shtraf yo'q.</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% if fines %}<details><summary>Har bir kechikish ({{ fines|length }})</summary>
+  <div class="scroll"><table>
+    <thead><tr><th>Kun</th><th>Xodim</th><th>Kerak edi</th><th>Keldi</th><th class="r">Daqiqa</th><th class="r">Summa</th><th>Holat</th></tr></thead>
+    <tbody>{% for f in fines %}<tr><td>{{ f.kun }}</td><td>{{ f.kim }}</td><td>{{ f.kerak }}</td><td>{{ f.keldi }}</td><td class="r">{{ f.daqiqa }}</td>
+      <td class="r">{{ '{:,}'.format(f.summa).replace(',', ' ') }}</td>
+      <td><form method="post" action="/barmoq-izi/shtraf/{{ f.id }}" style="display:inline">
+        {% if f.tolandi %}✅ to'landi <input type="hidden" name="tolandi" value="0"><button class="btn">bekor</button>
+        {% else %}<span class="bad">to'lanmadi</span> <input type="hidden" name="tolandi" value="1"><button class="btn">✔ to'landi</button>{% endif %}
+      </form></td></tr>{% endfor %}</tbody>
+  </table></div></details>{% endif %}
 </section>
 <section class="panel">
   <h2>Kunlar bo'yicha</h2>

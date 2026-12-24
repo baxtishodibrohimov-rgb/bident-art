@@ -28,6 +28,7 @@ import staff
 import botlog
 import tgusers
 import stock
+import barmoq
 import sklad_tanish
 from db import DB, TZ, now, today
 
@@ -911,6 +912,9 @@ class Bot:
                                     for i, w in enumerate(times))
                 if t.weekday() == 0:
                     jobs = jobs + (("last_sklad_week", "09:00", self.sklad_week),)
+            if self.db.meta("davomat_guruh"):
+                jobs = jobs + (("last_barmoq_day", self.db.meta("davomat_hisobot_vaqti") or "21:00",
+                                lambda: self.to_group(barmoq.day_report(self.db, t.strftime("%Y-%m-%d")))),)
             for key, when, fn in jobs:
                 try:
                     if t.strftime("%H:%M") >= when and self.db.meta(key) != t.strftime("%Y-%m-%d"):
