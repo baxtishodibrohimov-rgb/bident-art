@@ -1,0 +1,22 @@
+BIDENT DAVOMAT AGENTI
+=====================
+Nima qiladi: barmoq izi qurilmasidan (ZKTeco UI60) kim, qachon barmoq bosganini oladi va
+hisobot.tishduxtir.com ga yuboradi. Qurilmadagi hech narsani o'chirmaydi va o'zgartirmaydi.
+
+1. Qurilma va kompyuterni LAN kabel bilan ulang.
+2. Qurilmada: Menu -> COMM -> Ethernet: IP 192.168.2.201, Mask 255.255.255.0, DHCP: OFF. Saqlang.
+3. Kompyuterning Ethernet portiga IP bering (PowerShell administrator sifatida):
+     Get-NetAdapter
+     New-NetIPAddress -InterfaceAlias "Ethernet" -IPAddress 192.168.2.10 -PrefixLength 24
+   (Gateway BERMANG - internet Wi-Fi orqali qolsin.)
+4. Tekshirish:
+     ping 192.168.2.201
+     Test-NetConnection 192.168.2.201 -Port 4370
+5. Bu papkadagi ornatish.bat -> o'ng tugma -> "Запуск от имени администратора".
+6. C:\BidentDavomat\sinov.bat ni ikki marta bosing: "Hammasi joyida (OK)" chiqishi kerak.
+7. Saytda: Xodimlar -> Hamshiralar -> Barmoq izi: qurilmadagi raqamlarni xodimlarga bog'lang.
+
+Sozlamalar: C:\BidentDavomat\config.ini (IP, port, protokol avto/tcp/udp). O'zgartirgandan keyin
+kompyuterni qayta yoqing yoki ornatish.bat ni qayta ishga tushiring.
+Jurnal: C:\BidentDavomat\agent.log    O'chirish: ochirish.bat
+config.ini ichida maxfiy kalit bor - hech kimga yubormang.

@@ -89,6 +89,24 @@ CREATE TABLE IF NOT EXISTS sklad_alias (    -- tekshiruvchi tasdiqlagan yozuv â†
     kim TEXT DEFAULT '',
     vaqt TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS qurilma_users (  -- barmoq izi qurilmasidagi foydalanuvchilar (agent yuboradi)
+    serial TEXT NOT NULL,
+    user_id TEXT NOT NULL,                  -- qurilmadagi raqam (User ID)
+    name TEXT DEFAULT '',
+    privilege INTEGER DEFAULT 0,
+    worker_id INTEGER REFERENCES workers(id),  -- qaysi xodim (saytda bog'lanadi)
+    updated_at TEXT,
+    PRIMARY KEY (serial, user_id)
+);
+CREATE TABLE IF NOT EXISTS qurilma_loglari (  -- barmoq izi yozuvlari: kim, qachon (qurilma vaqti, Toshkent)
+    id INTEGER PRIMARY KEY,
+    serial TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    vaqt TEXT NOT NULL,                     -- YYYY-MM-DD HH:MM:SS
+    status INTEGER, punch INTEGER,
+    keldi_at TEXT NOT NULL,                 -- serverga kelgan vaqt
+    UNIQUE (serial, user_id, vaqt)
+);
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY,
     product_id TEXT NOT NULL REFERENCES products(id),

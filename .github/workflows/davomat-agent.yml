@@ -1,0 +1,33 @@
+name: Davomat agenti (Windows exe)
+on:
+  workflow_dispatch:
+  push:
+    paths: ["davomat_agent/agent.py", ".github/workflows/davomat-agent.yml"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Yig'ish
+        working-directory: davomat_agent
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyzk==0.9 pyinstaller==6.11.1
+          pyinstaller --onefile --name BidentDavomat --hidden-import zk agent.py
+          $out = & dist\BidentDavomat.exe --sinov 2>&1 | Out-String; Write-Host $out
+          if ($out -notmatch "config.ini topilmadi") { throw "exe ishga tushmadi" }
+          $global:LASTEXITCODE = 0
+          Get-FileHash dist\BidentDavomat.exe -Algorithm SHA256 | Format-List
+      - name: Release'ga yuklash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="davomat-agent-${GITHUB_SHA::7}"
+          gh release create "$tag" davomat_agent/dist/BidentDavomat.exe --prerelease --target "$GITHUB_SHA" \
+            --title "Davomat agenti ${GITHUB_SHA::7}" --notes "BidentDavomat.exe (pyzk 0.9, Python 3.12)"

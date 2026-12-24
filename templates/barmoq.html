@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Barmoq izi davomati{% endblock %}
+{% block content %}
+<h1 class="sr-only">Barmoq izi davomati</h1>
+{% include "_xodim_nav.html" %}
+<section class="panel">
+  <h2>🖐 Qurilma va agent</h2>
+  {% if st.oxirgi %}
+    <p>Oxirgi aloqa: <b>{{ st.oxirgi }}</b>{% if st.eski %} <span class="bad">— 30 daqiqadan ko'p aloqa yo'q (kompyuter o'chiq, internet yoki agent ishlamayapti)</span>{% else %} <span style="color:var(--good)">● ishlayapti</span>{% endif %}.
+      Qurilma: {{ st.qurilma or '—' }}. Jami yozuv: {{ st.jami }}.</p>
+    {% if st.xato %}<div class="warnbox">Agent xabari: {{ st.xato }}</div>{% endif %}
+  {% else %}
+    <p class="muted">Agent hali ulanmagan. Klinika kompyuteriga o'rnating (pastda).</p>
+  {% endif %}
+  <div class="row" style="gap:10px;flex-wrap:wrap">
+    {% if exe %}<a class="btn primary" href="/barmoq-izi/agent.zip">⬇️ Agentni yuklab olish (BidentDavomat.zip)</a>{% else %}<span class="muted">Agent fayli hali tayyor emas.</span>{% endif %}
+    <a class="btn" href="/barmoq-izi/config.ini">⬇️ faqat config.ini</a>
+    <form method="post" action="/barmoq-izi/yangi-kalit" onsubmit="return confirm('Yangi kalit yaratilsa, eski config.ini ishlamay qoladi. Davom etasizmi?')">
+      <button class="btn" type="submit">🔑 Yangi kalit</button></form>
+  </div>
+  <p class="muted" style="font-size:13px">To'plam ichida maxfiy kalit bor — faylni faqat klinika kompyuteriga qo'ying, hech kimga yubormang.
+    O'rnatish: zipni oching → <b>ornatish.bat</b> ni o'ng tugma → «Запуск от имени администратора». Sinov: <b>sinov.bat</b>. Server manzili: {{ url }}</p>
+</section>
+<section class="panel">
+  <h2>Qurilmadagi raqam → xodim</h2>
+  <form method="post" action="/barmoq-izi/bogla">
+  <div class="scroll"><table>
+    <thead><tr><th>Raqam (User ID)</th><th>Qurilmadagi ism</th><th>Xodim</th><th>Oxirgi barmoq izi</th></tr></thead>
+    <tbody>{% for u in users %}
+      <tr><td>{{ u.user_id }}</td><td>{{ u.name or '—' }}{% if u.privilege %} <span class="muted">(admin)</span>{% endif %}</td>
+        <td><select name="u::{{ u.serial }}::{{ u.user_id }}"><option value="">— bog'lanmagan —</option>
+          {% for w in workers %}<option value="{{ w.id }}" {{ 'selected' if u.worker_id == w.id }}>{{ w.full_name }}</option>{% endfor %}</select></td>
+        <td class="muted">{{ u.oxirgi or '—' }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted">Agent hali foydalanuvchilarni yubormagan.</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% if users %}<button class="primary" type="submit">Saqlash</button>{% endif %}
+  </form>
+</section>
+<section class="panel">
+  <h2>Kunlar bo'yicha</h2>
+  <form class="controls" method="get" action="/barmoq-izi" style="gap:8px;flex-wrap:wrap">
+    <label>dan <input type="date" name="dan" value="{{ dan }}"></label>
+    <label>gacha <input type="date" name="gacha" value="{{ gacha }}"></label>
+    <button class="btn">Ko'rsatish</button>
+  </form>
+  <p class="muted" style="font-size:13px">Bot davomati o'zgartirilmaydi — barmoq izi yonida solishtirish uchun ko'rsatiladi.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Kun</th><th>Xodim</th><th>Kirdi</th><th>Chiqdi</th><th class="r">Soat</th><th class="r">Izlar</th><th>Botda</th></tr></thead>
+    <tbody>{% for d in days %}
+      <tr><td>{{ d.kun }}</td><td>{{ d.full_name or ('№' ~ d.user_id ~ (' ' ~ d.name if d.name else '') ~ ' — bog\'lanmagan') }}</td>
+        <td>{{ (d.kirdi or '')[11:16] or '—' }}</td><td>{{ (d.chiqdi or '')[11:16] if d.n > 1 else '—' }}</td>
+        <td class="r">{{ d.soat if d.n > 1 else '' }}</td><td class="r">{{ d.n }}</td>
+        <td>{% if d.botda is none %}—{% elif d.botda and d.n %}✅ keldi{% elif d.botda %}<span class="bad">keldi, barmoq izi yo'q</span>{% else %}<span class="bad">botda yo'q</span>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">Bu davrda yozuv yo'q.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endblock %}

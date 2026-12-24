@@ -4,6 +4,7 @@ Ishga tushirish:  uvicorn app:app --host 0.0.0.0 --port 8090
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -344,6 +345,99 @@ def signals_dry_run(request: Request, dan: str = "", gacha: str = "", _=Depends(
         conn.close()
     return templates.TemplateResponse(request, "signals_test.html", {
         "res": res, "turlar": datchik.TUR_UZ, "nazorat": datchik.TOLOV_NAZORATI, **nav("signallar")})
+
+
+# --- Barmoq izi davomati: klinika kompyuteridagi agent ZKTeco qurilmasidan yuboradi -----------------
+@app.post("/davomat-qurilma/yuborish")
+async def device_push(request: Request):
+    """Agent uchun (saytga kirishsiz): X-Davomat-Kalit sarlavhasi bilan JSON."""
+    import barmoq
+    db = sklad_routes.get_db()
+    if not barmoq.check_token(db, request.headers.get("x-davomat-kalit", "")):
+        raise HTTPException(401, "Kalit noto'g'ri")
+    raw = await request.body()
+    if len(raw) > 8_000_000:
+        raise HTTPException(413, "Juda katta")
+    try:
+        data = json.loads(raw or b"{}")
+        return barmoq.receive(db, data if isinstance(data, dict) else {})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+def _public_url(request: Request) -> str:
+    if os.environ.get("HISOBOT_URL"):
+        return os.environ["HISOBOT_URL"]
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    local = host.startswith(("127.", "localhost", "testserver"))
+    proto = request.headers.get("x-forwarded-proto") or ("http" if local else "https")
+    return f"{proto}://{host}"
+
+
+@app.get("/barmoq-izi")
+def device_page(request: Request, dan: str = "", gacha: str = "", _=Depends(auth)):
+    import barmoq
+    from datetime import date as _date, timedelta as _td
+    db = sklad_routes.get_db()
+    barmoq.token(db)
+    gacha = gacha or _date.today().isoformat()
+    dan = dan or (_date.fromisoformat(gacha) - _td(days=13)).isoformat()
+    agent = Path(__file__).parent / "davomat_agent" / "dist" / "BidentDavomat.exe"
+    return templates.TemplateResponse(request, "barmoq.html", {
+        "st": barmoq.status(db), "users": barmoq.users(db), "days": barmoq.days(db, dan, gacha), "dan": dan, "gacha": gacha,
+        "workers": db.q("SELECT id, full_name FROM workers WHERE active=1 ORDER BY full_name"), "exe": agent.exists(),
+        "url": _public_url(request), "section": "xodimlar"})
+
+
+@app.post("/barmoq-izi/bogla")
+async def device_link(request: Request, _=Depends(auth)):
+    import barmoq
+    db = sklad_routes.get_db()
+    form = await request.form()
+    for key, val in form.items():
+        if key.startswith("u::"):
+            _, serial, uid = key.split("::", 2)
+            barmoq.link(db, serial, uid, int(val) if str(val).isdigit() else None)
+    return RedirectResponse("/barmoq-izi?xabar=" + quote("Saqlandi"), status_code=303)
+
+
+@app.post("/barmoq-izi/yangi-kalit")
+def device_new_key(_=Depends(auth)):
+    import barmoq
+    barmoq.new_token(sklad_routes.get_db())
+    return RedirectResponse("/barmoq-izi?xabar=" + quote("Yangi kalit yaratildi: agentning config.ini faylini almashtiring"),
+                            status_code=303)
+
+
+@app.get("/barmoq-izi/config.ini")
+def device_config(request: Request, _=Depends(auth)):
+    import barmoq
+    text = barmoq.config_ini(sklad_routes.get_db(), _public_url(request))
+    return Response(text.replace("\n", "\r\n"), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=config.ini"})
+
+
+@app.get("/barmoq-izi/agent.zip")
+def device_agent_zip(request: Request, _=Depends(auth)):
+    """O'rnatish to'plami: BidentDavomat.exe, config.ini (kalit bilan), ornatish.bat/ps1, o'chirish, qo'llanma."""
+    import io
+    import zipfile
+    import barmoq
+    base = Path(__file__).parent / "davomat_agent"
+    exe = base / "dist" / "BidentDavomat.exe"
+    if not exe.exists():
+        raise HTTPException(404, "Agent hali yig'ilmagan (davomat_agent/dist/BidentDavomat.exe yo'q)")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.write(exe, "BidentDavomat/BidentDavomat.exe")
+        for name in ("ornatish.bat", "ornatish.ps1", "ochirish.bat", "sinov.bat", "QOLLANMA.txt"):
+            if (base / name).exists():
+                z.writestr(f"BidentDavomat/{name}", (base / name).read_text(encoding="utf-8").replace("\r\n", "\n")
+                           .replace("\n", "\r\n").encode("utf-8-sig" if name.endswith(".ps1") else "utf-8"))
+        z.writestr("BidentDavomat/config.ini", barmoq.config_ini(sklad_routes.get_db(), _public_url(request))
+                   .replace("\n", "\r\n"))
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": "attachment; filename=BidentDavomat.zip"})
 
 
 @app.get("/sklad/tanish")

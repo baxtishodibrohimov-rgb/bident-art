@@ -1,0 +1,165 @@
+"""Barmoq izi: agent (soxta ZKTeco) → server endpointi → bog'lash → kunlar jadvali."""
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "davomat_agent"))
+
+import agent  # noqa: E402
+import barmoq  # noqa: E402
+from db import DB  # noqa: E402
+
+LOGS = [("1", "2026-12-22 08:55:10"), ("2", "2026-12-22 09:10:00"), ("1", "2026-12-22 18:02:00")]
+
+
+class FakeConn:
+    def __init__(self, logs):
+        self.logs = logs
+
+    def connect(self):
+        return self
+
+    def get_serialnumber(self):
+        return "UI60-TEST"
+
+    def get_device_name(self):
+        return "UI60"
+
+    def get_time(self):
+        return datetime(2026, 12, 22, 18, 30)
+
+    def get_users(self):
+        return [SimpleNamespace(user_id="1", name="Sevinch", privilege=0), SimpleNamespace(user_id="2", name="Havo", privilege=14)]
+
+    def get_attendance(self):
+        return [SimpleNamespace(user_id=u, timestamp=datetime.fromisoformat(t), status=1, punch=0) for u, t in self.logs]
+
+    def disconnect(self):
+        pass
+
+
+@pytest.fixture
+def web(monkeypatch, tmp_path):
+    db = DB(":memory:")
+    monkeypatch.setenv("HISOBOT_PAROL", "maxfiy")
+    import app as webapp
+    import sklad_routes
+    from fastapi.testclient import TestClient
+    monkeypatch.setitem(sklad_routes._state, "db", db)
+    monkeypatch.setattr(webapp, "attempts", __import__("auth").Attempts())
+    c = TestClient(webapp.app)
+    monkeypatch.setattr(agent, "BASE", str(tmp_path))
+    return db, c
+
+
+def opener_for(c, token):
+    def op(req):
+        r = c.post("/davomat-qurilma/yuborish", content=req.data, headers={"X-Davomat-Kalit": token,
+                                                                           "Content-Type": "application/json"})
+        if r.status_code != 200:
+            import urllib.error
+            raise urllib.error.HTTPError(req.full_url, r.status_code, r.text, {}, None)
+        return r.json()
+    return op
+
+
+def test_agent_to_server_chain(web, tmp_path):
+    db, c = web
+    tok = barmoq.token(db)
+    cfg = {"ip": "192.168.2.201", "port": 4370, "protokol": "avto", "parol": 0, "timeout": 5, "url": "http://t",
+           "kalit": tok, "har_daqiqa": 5}
+    calls = []
+
+    def factory(cfg_, udp):
+        calls.append(udp)
+        if not udp:
+            raise OSError("TCP refused")       # TCP ishlamasa — UDP
+        return FakeConn(LOGS)
+    # internet yo'q: navbatda qoladi
+    def offline(req):
+        raise OSError("no internet")
+    r = agent.cycle(cfg, factory, offline)
+    assert calls == [False, True] and r["olindi"] == 3 and r["navbatda"] == 3 and "yuborib bo'lmadi" in r["xato"]
+    # internet keldi: yuboriladi, takror olinmaydi
+    r = agent.cycle(cfg, factory, opener_for(c, tok))
+    assert r["olindi"] == 0 and r["yuborildi"] == 3 and r["navbatda"] == 0 and not r["xato"]
+    assert db.one("SELECT count(*) n FROM qurilma_loglari")["n"] == 3
+    st = json.loads((tmp_path / "holat.json").read_text())
+    assert st["UI60-TEST"] == "2026-12-22 18:02:00"
+    # yangi yozuv; oxirgi 3 kun qayta yuboriladi, server takrorni tashlaydi
+    LOGS2 = LOGS + [("2", "2026-12-23 09:00:00")]
+    r = agent.cycle(cfg, lambda cfg_, udp: FakeConn(LOGS2), opener_for(c, tok))
+    assert r["yuborildi"] == 4 and db.one("SELECT count(*) n FROM qurilma_loglari")["n"] == 4
+    # noto'g'ri kalit
+    r = agent.cycle({**cfg, "kalit": "xato"}, lambda cfg_, udp: FakeConn(LOGS2), opener_for(c, "xato"))
+    assert "Kalit noto'g'ri" in r["xato"] and r["navbatda"] == 4
+    # qurilma ulanmadi — server baribir xabar oladi
+    def dead(cfg_, udp):
+        raise OSError("timeout")
+    agent.write_json("navbat.json", [])
+    r = agent.cycle(cfg, dead, opener_for(c, tok))
+    assert "Qurilmaga ulanib bo'lmadi" in r["xato"]
+    assert "ulanib bo'lmadi" in barmoq.status(db)["xato"]
+
+
+def test_page_link_and_days(web):
+    db, c = web
+    tok = barmoq.token(db)
+    assert c.post("/davomat-qurilma/yuborish", json={"serial": "S"}, headers={"X-Davomat-Kalit": "x"}).status_code == 401
+    r = c.post("/davomat-qurilma/yuborish", headers={"X-Davomat-Kalit": tok}, json={
+        "serial": "S", "users": [{"user_id": "1", "name": "Sevinch"}, {"user_id": "2", "name": ""}],
+        "logs": [{"user_id": "1", "vaqt": "2026-12-22 08:55:10"}, {"user_id": "1", "vaqt": "2026-12-22 18:02:00"},
+                 {"user_id": "2", "vaqt": "bad"}]})
+    assert r.json()["yangi"] == 2 and r.json()["xato"] == 1
+    w = db.run("INSERT INTO workers(full_name, created_at) VALUES('Sevinch Aliyeva','2026-12-01')")
+    w2 = db.run("INSERT INTO workers(full_name, created_at) VALUES('Havoxon','2026-12-01')")
+    db.run("INSERT INTO attendance(day, worker_id, extra) VALUES('2026-12-22', ?, 0), ('2026-12-22', ?, 0)", (w, w2))
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    page = c.get("/barmoq-izi?dan=2026-12-20&gacha=2026-12-23")
+    assert page.status_code == 200 and "bog&#39;lanmagan" in page.text and "Agent fayli hali tayyor emas" in page.text or "agent.zip" in page.text
+    c.post("/barmoq-izi/bogla", data={"u::S::1": str(w), "u::S::2": str(w2)})
+    d = barmoq.days(db, "2026-12-20", "2026-12-23")
+    sev = next(x for x in d if x["wid"] == w)
+    assert sev["kirdi"] == "2026-12-22 08:55:10" and sev["soat"] == 9.1 and sev["botda"] is True
+    havo = next(x for x in d if x["wid"] == w2)
+    assert havo["n"] == 0 and havo["botda"]                 # botda keldi, barmoq izi yo'q
+    ini = c.get("/barmoq-izi/config.ini")
+    assert ini.status_code == 200 and f"kalit = {tok}" in ini.text and "ip = 192.168.2.201" in ini.text
+    import configparser
+    p = Path(agent.BASE) / "config.ini"
+    p.write_bytes(ini.content)
+    cfg = agent.load_config(str(p))
+    assert cfg["kalit"] == tok and cfg["port"] == 4370 and cfg["protokol"] == "avto"
+    old = tok
+    c.post("/barmoq-izi/yangi-kalit")
+    assert barmoq.token(db) != old
+
+
+def test_agent_zip(web):
+    import io
+    import zipfile
+    db, c = web
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    exe = Path(__file__).resolve().parents[1] / "davomat_agent" / "dist" / "BidentDavomat.exe"
+    made = not exe.exists()
+    if made:
+        exe.parent.mkdir(exist_ok=True)
+        exe.write_bytes(b"MZ fake")
+    try:
+        r = c.get("/barmoq-izi/agent.zip")
+        z = zipfile.ZipFile(io.BytesIO(r.content))
+        names = set(z.namelist())
+        assert {"BidentDavomat/BidentDavomat.exe", "BidentDavomat/config.ini", "BidentDavomat/ornatish.bat",
+                "BidentDavomat/ornatish.ps1", "BidentDavomat/sinov.bat"} <= names
+        assert z.read("BidentDavomat/ornatish.ps1").startswith(b"\xef\xbb\xbf")
+        assert b"\r\n" in z.read("BidentDavomat/ornatish.bat")
+        assert barmoq.token(db).encode() in z.read("BidentDavomat/config.ini")
+    finally:
+        if made:
+            exe.unlink()
+            exe.parent.rmdir()

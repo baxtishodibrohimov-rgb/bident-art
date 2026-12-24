@@ -1,0 +1,6 @@
+build/
+*.spec
+holat.json
+navbat.json
+config.ini
+agent.log*
