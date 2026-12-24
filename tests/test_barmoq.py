@@ -175,3 +175,37 @@ def test_key_hidden_from_claude_sql(web):
         assert "eski-kalit-123" not in str(ichki.app_select(db, sql))
     db.set_meta("boshqa_token", "abc-secret")
     assert "abc-secret" not in str(ichki.app_select(db, "SELECT key, value FROM meta"))
+
+
+def test_clock_offset_group_and_ketdi(monkeypatch):
+    from test_sklad import FakeTG, msg  # noqa
+    import httpx
+    from bot import Bot, TelegramAPI
+    db = DB(":memory:")
+    tg = FakeTG()
+    bot = Bot(db, TelegramAPI("x", transport=httpx.MockTransport(tg)), "Biodent")
+    monkeypatch.setattr("barmoq.now", lambda: "2026-12-24 13:48:00")
+    assert barmoq.clock_offset("2026-12-24 13:48:00", "2026-12-23 06:35:53") == 112320   # 1 kun 7 soat 12 daq
+    assert barmoq.clock_offset("2026-12-24 13:48:00", "2026-12-24 13:47:10") == 0
+    # guruh: faqat super admin ulaydi, boshqa yozuvlarga javob yo'q
+    g = {"update_id": 1, "message": {"chat": {"id": -100, "type": "supergroup", "title": "Ishxona"}, "text": "salom",
+                                     "from": {"id": 55}}}
+    bot.handle(g)
+    assert not tg.sent
+    g["message"]["text"] = "/ulash@biodent_test_bot"
+    bot.handle(g)
+    assert "faqat super admin" in tg.last(-100)[1] and not db.meta("davomat_guruh")
+    db.run("INSERT INTO people(name, is_super, chat_id, token) VALUES('Boss',1,55,'t')")
+    bot.handle(g)
+    assert db.meta("davomat_guruh") == "-100" and "ulandi" in tg.last(-100)[1]
+    # qurilma 1 kun 7 soat orqada; eski yozuv yuborilmaydi, takror bosish bitta
+    db.set_meta("davomat_boshi", "2026-12-24 13:00:00")
+    r = barmoq.receive(db, {"serial": "S", "qurilma": {"soat": "2026-12-23 06:36:00"},
+                            "users": [{"user_id": "12", "name": "Sobirov Ahrorxon"}],
+                            "logs": [{"user_id": "12", "vaqt": "2026-12-23 06:30:00"}, {"user_id": "12", "vaqt": "2026-12-23 06:31:00"},
+                                     {"user_id": "12", "vaqt": "2026-12-22 10:00:00"}]})
+    assert r["yangi"] == 3
+    assert db.one("SELECT real_vaqt FROM qurilma_loglari WHERE vaqt='2026-12-23 06:30:00'")["real_vaqt"] == "2026-12-24 13:42:00"
+    assert barmoq.notify(db, bot.to_group) == 1
+    assert tg.last(-100)[1] == "🚪 Sobirov Ahrorxon ketdi — 13:42"
+    assert barmoq.notify(db, bot.to_group) == 0

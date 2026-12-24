@@ -360,9 +360,16 @@ async def device_push(request: Request):
         raise HTTPException(413, "Juda katta")
     try:
         data = json.loads(raw or b"{}")
-        return barmoq.receive(db, data if isinstance(data, dict) else {})
+        res = barmoq.receive(db, data if isinstance(data, dict) else {})
     except ValueError as e:
         raise HTTPException(400, str(e))
+    bot = sklad_routes.get_bot()
+    if bot:
+        try:
+            res["guruhga"] = barmoq.notify(db, bot.to_group)
+        except Exception as e:
+            print("davomat guruhi:", e)
+    return res
 
 
 def _public_url(request: Request) -> str:

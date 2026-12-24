@@ -306,6 +306,9 @@ class Bot:
         elif "message" in upd:
             msg = upd["message"]
             chat_id = msg["chat"]["id"]
+            if msg["chat"].get("type") in ("group", "supergroup"):
+                self.on_group(msg)              # guruhda faqat /ulash va /uzish; boshqa yozuvlarga javob bermaydi
+                return
             try:
                 step = self.db.state(chat_id).get("step")
                 rid = botlog.log(self.db, msg, step)
@@ -319,6 +322,32 @@ class Bot:
                     self._handle_message(msg, chat_id)
             finally:
                 self._log = None
+
+    # ------------------------------------------------------------------ davomat guruhi
+    def on_group(self, msg: dict) -> None:
+        text = (msg.get("text") or "").strip().split("@")[0].lower()
+        if text not in ("/ulash", "/uzish"):
+            return
+        chat_id = msg["chat"]["id"]
+        who = (msg.get("from") or {}).get("id")
+        p = self.db.one("SELECT * FROM people WHERE chat_id=? AND is_super=1", (who,)) if who else None
+        if not p:
+            self.send(chat_id, "Guruhni faqat super admin ulaydi (bot bilan shaxsiy chatda ulangan bo'lishi kerak).")
+            return
+        if text == "/ulash":
+            self.db.set_meta("davomat_guruh", str(chat_id))
+            self.db.set_meta("davomat_guruh_nomi", str(msg["chat"].get("title") or ""))
+            self.send(chat_id, "✅ Bu guruh davomat guruhi sifatida ulandi. Barmoq izi xabarlari shu yerga keladi.")
+        else:
+            self.db.set_meta("davomat_guruh", "")
+            self.send(chat_id, "Guruh uzildi: davomat xabarlari endi bu yerga kelmaydi.")
+
+    def to_group(self, text) -> bool:
+        g = self.db.meta("davomat_guruh")
+        if not g:
+            return False
+        self.send(int(g), text)
+        return True
 
     # ------------------------------------------------------------------ yangi odam: ismini so'rash
     ASK_NAME = ("Assalomu alaykum! Siz kimsiz? Ro'yxatdan o'zingizni tanlang yoki ism-familiyangizni yozib yuboring.")

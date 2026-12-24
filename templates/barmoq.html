@@ -8,6 +8,10 @@
   {% if st.oxirgi %}
     <p>Oxirgi aloqa: <b>{{ st.oxirgi }}</b>{% if st.eski %} <span class="bad">— 30 daqiqadan ko'p aloqa yo'q (kompyuter o'chiq, internet yoki agent ishlamayapti)</span>{% else %} <span style="color:var(--good)">● ishlayapti</span>{% endif %}.
       Qurilma: {{ st.qurilma or '—' }}. Jami yozuv: {{ st.jami }}.</p>
+    {% if st.farq %}<div class="warnbox">Qurilma soati noto'g'ri: {{ (st.farq / 3600)|round(2) }} soat farq. Dastur vaqtni avtomatik to'g'rilab hisoblayapti;
+      qurilmada soatni to'g'rilang (Menu → System → Date/Time).</div>{% endif %}
+    <p>Telegram guruh: {% if st.guruh is not none and st.guruh != '' %}<b>{{ st.guruh }}</b> — har barmoq izi «ketdi» deb yuboriladi.{% else %}
+      <span class="muted">ulanmagan. Botni guruhga qo'shib admin qiling, guruhda <b>/ulash</b> deb yozing (super admin).</span>{% endif %}</p>
     {% if st.xato %}<div class="warnbox">Agent xabari: {{ st.xato }}</div>{% endif %}
   {% else %}
     <p class="muted">Agent hali ulanmagan. Klinika kompyuteriga o'rnating (pastda).</p>

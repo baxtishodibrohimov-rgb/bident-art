@@ -63,6 +63,12 @@ def receive(db: DB, data: dict) -> dict:
         raise ValueError("logs ro'yxati noto'g'ri")
     new = dup = bad = 0
     t = now()
+    off = clock_offset(t, (data.get("qurilma") or {}).get("soat"))
+    if off is not None:
+        db.set_meta("davomat_farq", str(off))
+    off = int(db.meta("davomat_farq") or 0)
+    if not db.meta("davomat_boshi"):           # xabarlar shu paytdan boshlanadi (eski yozuvlar hisoblanmaydi)
+        db.set_meta("davomat_boshi", t)
     with db.tx():
         if isinstance(users, list):
             for u in users[:5000]:
@@ -80,8 +86,10 @@ def receive(db: DB, data: dict) -> dict:
                 continue
             if len(vaqt) == 16:
                 vaqt += ":00"
-            cur = db.conn.execute("INSERT OR IGNORE INTO qurilma_loglari(serial, user_id, vaqt, status, punch, keldi_at) "
-                                  "VALUES(?,?,?,?,?,?)", (serial, uid, vaqt, _int(x.get("status")), _int(x.get("punch")), t))
+            real = (datetime.fromisoformat(vaqt) + timedelta(seconds=off)).strftime("%Y-%m-%d %H:%M:%S")
+            cur = db.conn.execute("INSERT OR IGNORE INTO qurilma_loglari(serial, user_id, vaqt, real_vaqt, status, punch, "
+                                  "keldi_at) VALUES(?,?,?,?,?,?,?)",
+                                  (serial, uid, vaqt, real, _int(x.get("status")), _int(x.get("punch")), t))
             if cur.rowcount:
                 new += 1
             else:
@@ -95,6 +103,38 @@ def receive(db: DB, data: dict) -> dict:
         db.set_meta("davomat_agent_xato", "")
     last = db.one("SELECT max(vaqt) v FROM qurilma_loglari WHERE serial=?", (serial,))["v"]
     return {"ok": True, "yangi": new, "takror": dup, "xato": bad, "oxirgi": last}
+
+
+def clock_offset(server_now: str, device_now) -> int | None:
+    """Qurilma soati noto'g'ri bo'lsa: haqiqiy vaqt − qurilma vaqti (soniya, daqiqaga yaxlitlangan). 2 daqiqagacha — 0."""
+    try:
+        d = (datetime.fromisoformat(server_now) - datetime.fromisoformat(str(device_now))).total_seconds()
+    except (TypeError, ValueError):
+        return None
+    return 0 if abs(d) < 120 else int(round(d / 60) * 60)
+
+
+def notify(db: DB, send) -> int:
+    """Hozircha: har bir barmoq izi → guruhga «ketdi» (foydalanuvchi aytgandek). Eski yozuvlar va 2 daqiqa ichidagi
+    takror bosish yuborilmaydi. send(text) — guruhga yuborish (guruh ulanmagan bo'lsa False)."""
+    boshi = db.meta("davomat_boshi") or now()
+    cutoff = (datetime.fromisoformat(now()) - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
+    rows = db.q("""SELECT l.*, COALESCE(w.full_name, NULLIF(u.name,''), '№' || l.user_id) AS kim
+                   FROM qurilma_loglari l LEFT JOIN qurilma_users u ON u.serial=l.serial AND u.user_id=l.user_id
+                   LEFT JOIN workers w ON w.id=u.worker_id WHERE l.xabar=0 ORDER BY l.real_vaqt""")
+    sent = 0
+    for r in rows:
+        rv = r["real_vaqt"] or r["vaqt"]
+        prev = db.one("""SELECT 1 FROM qurilma_loglari WHERE serial=? AND user_id=? AND id<>? AND xabar=1
+                         AND real_vaqt BETWEEN datetime(?, '-2 minutes') AND ?""", (r["serial"], r["user_id"], r["id"], rv, rv))
+        if not r["real_vaqt"] or rv < boshi or rv < cutoff or prev:
+            db.run("UPDATE qurilma_loglari SET xabar=2 WHERE id=?", (r["id"],))
+            continue
+        if send(f"🚪 {r['kim']} ketdi — {rv[11:16]}") is False:
+            return sent                      # guruh ulanmagan: keyin yuboriladi
+        db.run("UPDATE qurilma_loglari SET xabar=1 WHERE id=?", (r["id"],))
+        sent += 1
+    return sent
 
 
 def _int(v):
@@ -116,11 +156,12 @@ def users(db: DB) -> list:
 
 def days(db: DB, dan: str, gacha: str) -> list[dict]:
     """Har kun × xodim: birinchi va oxirgi barmoq izi, bot davomati bilan solishtirish."""
-    rows = db.q("""SELECT substr(l.vaqt,1,10) AS kun, COALESCE(u.worker_id, -1) AS wid, l.user_id, u.name,
-                          w.full_name, min(l.vaqt) AS kirdi, max(l.vaqt) AS chiqdi, count(*) AS n
+    v = "COALESCE(l.real_vaqt, l.vaqt)"
+    rows = db.q(f"""SELECT substr({v},1,10) AS kun, COALESCE(u.worker_id, -1) AS wid, l.user_id, u.name,
+                          w.full_name, min({v}) AS kirdi, max({v}) AS chiqdi, count(*) AS n
                    FROM qurilma_loglari l LEFT JOIN qurilma_users u ON u.serial=l.serial AND u.user_id=l.user_id
                    LEFT JOIN workers w ON w.id=u.worker_id
-                   WHERE substr(l.vaqt,1,10) BETWEEN ? AND ? GROUP BY kun, l.serial, l.user_id ORDER BY kun DESC, kirdi""",
+                   WHERE substr({v},1,10) BETWEEN ? AND ? GROUP BY kun, l.serial, l.user_id ORDER BY kun DESC, kirdi""",
                 (dan, gacha))
     bot = {(a["day"], a["worker_id"]) for a in db.q("SELECT day, worker_id FROM attendance WHERE day BETWEEN ? AND ?",
                                                      (dan, gacha))}
@@ -156,6 +197,7 @@ def status(db: DB) -> dict:
     except ValueError:
         pass
     return {"oxirgi": last, "eski": stale, "qurilma": db.meta("davomat_qurilma") or "",
+            "farq": int(db.meta("davomat_farq") or 0), "guruh": (db.meta("davomat_guruh_nomi") or "ulangan") if db.meta("davomat_guruh") else "",
             "xato": db.meta("davomat_agent_xato") or "",
             "jami": db.one("SELECT count(*) n FROM qurilma_loglari")["n"]}
 

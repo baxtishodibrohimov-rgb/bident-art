@@ -326,6 +326,8 @@ class DB:
                 ("report_lines", "tekshirdi", "INTEGER"), ("report_lines", "tekshirildi", "TEXT"),
                 ("report_lines", "spisat", "REAL NOT NULL DEFAULT 0"), ("report_lines", "spisat_at", "TEXT"),
                 ("report_lines", "ogoh24", "TEXT"),
+                # barmoq izi: qurilma soati noto'g'ri bo'lsa — to'g'rilangan vaqt; guruhga xabar yuborildimi
+                ("qurilma_loglari", "real_vaqt", "TEXT"), ("qurilma_loglari", "xabar", "INTEGER NOT NULL DEFAULT 0"),
             ):  # eski bazaga yangi ustunlar
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:
