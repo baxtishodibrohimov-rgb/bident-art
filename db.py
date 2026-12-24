@@ -107,6 +107,10 @@ CREATE TABLE IF NOT EXISTS qurilma_loglari (  -- barmoq izi yozuvlari: kim, qach
     keldi_at TEXT NOT NULL,                 -- serverga kelgan vaqt
     UNIQUE (serial, user_id, vaqt)
 );
+CREATE TABLE IF NOT EXISTS maxfiy (        -- maxfiy kalitlar (Claude so'rovlari bu jadvalni umuman o'qiy olmaydi)
+    kalit TEXT PRIMARY KEY,
+    qiymat TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY,
     product_id TEXT NOT NULL REFERENCES products(id),

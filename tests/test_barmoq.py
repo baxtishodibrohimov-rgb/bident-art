@@ -163,3 +163,15 @@ def test_agent_zip(web):
         if made:
             exe.unlink()
             exe.parent.rmdir()
+
+
+def test_key_hidden_from_claude_sql(web):
+    import ichki
+    db, c = web
+    db.set_meta("davomat_kalit", "eski-kalit-123")             # eski joyidan ko'chiriladi
+    assert barmoq.token(db) == "eski-kalit-123" and db.meta("davomat_kalit") is None
+    for sql in ("SELECT * FROM maxfiy", "SELECT qiymat FROM maxfiy", "SELECT * FROM meta",
+                "SELECT (SELECT group_concat(qiymat) FROM maxfiy) x"):
+        assert "eski-kalit-123" not in str(ichki.app_select(db, sql))
+    db.set_meta("boshqa_token", "abc-secret")
+    assert "abc-secret" not in str(ichki.app_select(db, "SELECT key, value FROM meta"))

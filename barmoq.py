@@ -18,22 +18,37 @@ KEY = "davomat_kalit"
 _TS = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$")
 
 
+def _get(db: DB) -> str:
+    row = db.one("SELECT qiymat FROM maxfiy WHERE kalit=?", (KEY,))
+    if row:
+        return row["qiymat"]
+    old = db.meta(KEY)                     # eski joyi (meta) — maxfiy jadvalga ko'chiriladi
+    if old:
+        _set(db, old)
+        db.run("DELETE FROM meta WHERE key=?", (KEY,))
+    return old or ""
+
+
+def _set(db: DB, t: str) -> None:
+    db.run("INSERT INTO maxfiy(kalit, qiymat) VALUES(?,?) ON CONFLICT(kalit) DO UPDATE SET qiymat=excluded.qiymat", (KEY, t))
+
+
 def token(db: DB) -> str:
-    t = db.meta(KEY)
+    t = _get(db)
     if not t:
         t = secrets.token_urlsafe(24)
-        db.set_meta(KEY, t)
+        _set(db, t)
     return t
 
 
 def new_token(db: DB) -> str:
     t = secrets.token_urlsafe(24)
-    db.set_meta(KEY, t)
+    _set(db, t)
     return t
 
 
 def check_token(db: DB, given: str) -> bool:
-    t = db.meta(KEY)
+    t = _get(db)
     return bool(t and given and hmac.compare_digest(t, given))
 
 

@@ -468,6 +468,15 @@ def app_schema(db: DB) -> dict:
             "izoh": "«yashirin» ustunlar (token, parol va h.k.) dastur_sorov natijasida doim bo'sh (NULL) qaytadi."}
 
 
+def _mask_row(row: list) -> list:
+    """meta kabi kalit-qiymat jadvallari: qatorda maxfiy nomli kalit bo'lsa (davomat_kalit, ..._token), qiymati yashiriladi."""
+    names = [v for v in row if isinstance(v, str) and _re.fullmatch(r"[A-Za-z0-9_.\-]{2,64}", v) and YASHIRIN.search(v)]
+    if not names:
+        return row
+    keep = row.index(names[0])
+    return [v if (i == keep or not isinstance(v, str)) else None for i, v in enumerate(row)]
+
+
 def app_select(db: DB, sql: str) -> dict:
     """Dastur bazasiga faqat SELECT: alohida faqat-o'qish ulanishi, authorizer, 5 soniya, 500 qator, maxfiy ustunlar NULL."""
     sql = str(sql or "").strip().rstrip(";").strip()
@@ -478,6 +487,8 @@ def app_select(db: DB, sql: str) -> dict:
         allowed.add(sqlite3.SQLITE_RECURSIVE)
 
     def authorizer(action, arg1, arg2, *_):
+        if action == sqlite3.SQLITE_READ and str(arg1 or "").lower() == "maxfiy":
+            return sqlite3.SQLITE_IGNORE      # maxfiy kalitlar jadvali — hech qachon
         if action == sqlite3.SQLITE_READ and arg2 and YASHIRIN.search(arg2):
             return sqlite3.SQLITE_IGNORE      # maxfiy ustun — qiymat o'rniga NULL
         if action == sqlite3.SQLITE_FUNCTION and str(arg2 or "").lower() in ("load_extension", "readfile", "writefile"):
@@ -503,7 +514,8 @@ def app_select(db: DB, sql: str) -> dict:
         except (sqlite3.DatabaseError, sqlite3.Warning, ValueError) as e:
             raise WriteError(f"SQL xato: {e}")
         cols = [d[0] for d in cur.description or []]
-        return {"ustunlar": cols, "qatorlar": [[f"<{len(v)} bayt>" if isinstance(v, bytes) else v for v in r] for r in rows[:MAX_ROWS]], "soni": min(len(rows), MAX_ROWS),
+        return {"ustunlar": cols, "qatorlar": [_mask_row([f"<{len(v)} bayt>" if isinstance(v, bytes) else v for v in r])
+                                                for r in rows[:MAX_ROWS]], "soni": min(len(rows), MAX_ROWS),
                 "kesildi": len(rows) > MAX_ROWS}
     finally:
         conn.set_authorizer(None)
