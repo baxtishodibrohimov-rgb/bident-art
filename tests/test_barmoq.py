@@ -347,3 +347,15 @@ def test_staff_settings_fixed_salary_and_signal(monkeypatch, web):
     f.fixed_salary()
     assert len(f.found) == 1 and f.found[0]["tur"] == "oylik_fiks" and f.found[0]["summa"] == 90000
     assert "Farq: 90 000 so'm — kam yozilgan." in f.found[0]["xabar"]
+
+
+def test_tortmalar_page(web):
+    db, c = web
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    db.run("INSERT INTO products(id, name, unit, qty) VALUES('p1','Kompozit A2','ta',5)")
+    r = c.post("/sklad/tortmalar", data={"p::p1": "2-tortma"})
+    assert r.status_code == 200 and db.one("SELECT tortma FROM products")["tortma"] == "2-tortma"
+    page = c.get("/sklad/tortmalar?t=2-tortma").text
+    assert "Kompozit A2" in page and "🗄 2-tortma" in page and "Tortmasiz" in page
+    c.post("/sklad/tortmalar", data={"royxat": "A tortma\nB tortma"})
+    assert "A tortma" in c.get("/sklad/tortmalar").text and "Kompozit A2" in c.get("/sklad/tortmalar?t=_").text

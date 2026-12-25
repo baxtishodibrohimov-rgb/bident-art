@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="uz"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Sklad</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root { --bg:var(--tg-theme-bg-color,#fff); --text:var(--tg-theme-text-color,#111); --hint:var(--tg-theme-hint-color,#888);
+  --card:var(--tg-theme-secondary-bg-color,#f2f3f5); --btn:var(--tg-theme-button-color,#2a7de1); --btnt:var(--tg-theme-button-text-color,#fff) }
+* { box-sizing:border-box } body { margin:0; font:15px/1.35 -apple-system,system-ui,sans-serif; background:var(--bg); color:var(--text) }
+header { position:sticky; top:0; z-index:5; background:var(--bg); padding:10px 12px 8px; border-bottom:1px solid color-mix(in srgb,var(--hint) 25%,transparent) }
+h1 { font-size:17px; margin:0 0 8px; display:flex; align-items:center; gap:8px }
+.back { border:0; background:var(--card); color:var(--text); border-radius:10px; padding:6px 10px; font-size:15px }
+input[type=search] { width:100%; padding:9px 12px; border-radius:10px; border:0; background:var(--card); color:var(--text); font-size:15px }
+main { padding:12px; padding-bottom:90px }
+.drawers { display:grid; grid-template-columns:1fr 1fr; gap:10px }
+.drawer { border:0; border-radius:14px; background:var(--card); color:var(--text); padding:18px 10px; text-align:center; font-size:16px; font-weight:600 }
+.drawer .ic { font-size:34px; display:block; margin-bottom:6px } .drawer small { display:block; color:var(--hint); font-weight:400; margin-top:2px }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:10px }
+.it { background:var(--card); border-radius:14px; overflow:hidden; display:flex; flex-direction:column; outline:2px solid transparent }
+.it.sel { outline-color:var(--btn) }
+.ph { aspect-ratio:1; background:color-mix(in srgb,var(--hint) 15%,var(--bg)); display:flex; align-items:center; justify-content:center; font-size:40px }
+.ph img { width:100%; height:100%; object-fit:cover }
+.nm { padding:6px 8px 2px; font-size:13px; font-weight:600; min-height:2.6em } .q { padding:0 8px; color:var(--hint); font-size:12px }
+.ctl { display:flex; align-items:center; justify-content:space-between; padding:6px 8px 8px; gap:6px }
+.ctl button { width:36px; height:36px; border-radius:10px; border:0; background:var(--btn); color:var(--btnt); font-size:20px; line-height:1 }
+.ctl button.m { background:color-mix(in srgb,var(--hint) 30%,var(--bg)); color:var(--text) }
+.ctl input { width:46px; text-align:center; border:0; background:transparent; color:var(--text); font-size:17px; font-weight:700 }
+.empty, .err { color:var(--hint); text-align:center; padding:30px 10px } .err { color:#d33 }
+footer { position:fixed; left:0; right:0; bottom:0; padding:10px 12px; background:var(--bg); border-top:1px solid color-mix(in srgb,var(--hint) 25%,transparent) }
+footer button { width:100%; padding:13px; border-radius:12px; border:0; background:var(--btn); color:var(--btnt); font-size:16px; font-weight:600 }
+footer button:disabled { opacity:.45 }
+.sumry { font-size:13px; color:var(--hint); margin-bottom:6px; max-height:3.2em; overflow:hidden }
+</style></head>
+<body>
+<header><h1><button class="back" id="back" hidden>←</button><span id="title">📦 Sklad</span></h1>
+  <input type="search" id="q" placeholder="🔍 Mahsulot qidirish..."></header>
+<main id="main"><div class="empty">Yuklanmoqda...</div></main>
+<footer><div class="sumry" id="sumry"></div><button id="send" disabled>Yuborish</button></footer>
+<script>
+const tg = window.Telegram && Telegram.WebApp; if (tg) { tg.ready(); tg.expand(); }
+const init = tg ? tg.initData : "";
+let data = null, cur = null, pick = {};
+const $ = id => document.getElementById(id), main = $("main");
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function api(path, body) {
+  const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({init, ...body})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || "Xato");
+  return j;
+}
+function drawers() {
+  cur = null; $("back").hidden = true; $("title").textContent = "📦 Qaysi tortmadan oldingiz?";
+  const n = t => data.items.filter(i => i.tortma === t).length;
+  let h = '<div class="drawers">' + data.tortmalar.map(t => `<button class="drawer" data-t="${esc(t)}"><span class="ic">🗄</span>${esc(t)}<small>${n(t)} ta mahsulot</small></button>`).join("");
+  if (n("")) h += `<button class="drawer" data-t=""><span class="ic">📦</span>Boshqalar<small>${n("")} ta</small></button>`;
+  main.innerHTML = h + "</div>";
+  main.querySelectorAll(".drawer").forEach(b => b.onclick = () => list(b.dataset.t));
+}
+function card(i) {
+  const v = pick[i.id] || 0;
+  return `<div class="it ${v ? "sel" : ""}" data-id="${esc(i.id)}"><div class="ph">${i.rasm ? `<img loading="lazy" src="${esc(i.rasm)}">` : "📦"}</div>
+    <div class="nm">${esc(i.name)}</div><div class="q">skladda ${+i.qty} ${esc(i.unit)}</div>
+    <div class="ctl"><button class="m">−</button><input inputmode="decimal" value="${v || ""}" placeholder="0"><button class="p">+</button></div></div>`;
+}
+function list(t, items) {
+  cur = t; $("back").hidden = false;
+  if (items === undefined) { $("title").textContent = "🗄 " + (t || "Boshqalar"); items = data.items.filter(i => i.tortma === t); }
+  main.innerHTML = items.length ? '<div class="grid">' + items.map(card).join("") + "</div>" : '<div class="empty">Hech narsa topilmadi</div>';
+  main.querySelectorAll(".it").forEach(el => {
+    const id = el.dataset.id, inp = el.querySelector("input");
+    const set = v => { v = Math.max(0, Math.round(v * 100) / 100); if (v) pick[id] = v; else delete pick[id];
+      inp.value = v || ""; el.classList.toggle("sel", !!v); summary(); if (tg && tg.HapticFeedback) tg.HapticFeedback.selectionChanged(); };
+    el.querySelector(".p").onclick = () => set((pick[id] || 0) + 1);
+    el.querySelector(".m").onclick = () => set((pick[id] || 0) - 1);
+    inp.onchange = () => set(parseFloat(inp.value.replace(",", ".")) || 0);
+  });
+}
+function summary() {
+  const ids = Object.keys(pick), byId = Object.fromEntries(data.items.map(i => [i.id, i]));
+  $("sumry").textContent = ids.map(id => `${byId[id].name} — ${pick[id]} ${byId[id].unit}`).join(" · ");
+  $("send").disabled = !ids.length; $("send").textContent = ids.length ? `Yuborish (${ids.length} ta)` : "Yuborish";
+}
+$("back").onclick = () => { $("q").value = ""; drawers(); };
+$("q").oninput = e => { const w = e.target.value.toLowerCase().trim();
+  if (!w) return cur === null ? drawers() : list(cur);
+  $("back").hidden = false; $("title").textContent = "🔍 Qidiruv";
+  list(cur ?? "", data.items.filter(i => w.split(/\s+/).every(x => i.name.toLowerCase().includes(x)))); };
+$("send").onclick = async () => {
+  const ids = Object.keys(pick); if (!ids.length) return;
+  $("send").disabled = true; $("send").textContent = "Yuborilmoqda...";
+  try { await api("/mini/sklad/yuborish", {items: ids.map(id => ({id, qty: pick[id]}))});
+    main.innerHTML = '<div class="empty">✅ Yuborildi. Rahmat!</div>'; pick = {}; summary();
+    setTimeout(() => tg && tg.close(), 900);
+  } catch (e) { alert(e.message); summary(); }
+};
+api("/mini/sklad/data", {}).then(d => { data = d; drawers(); })
+  .catch(e => { main.innerHTML = `<div class="err">${esc(e.message)}</div>`; $("q").hidden = true; });
+</script></body></html>

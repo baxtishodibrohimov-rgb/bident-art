@@ -58,7 +58,7 @@ class FakeTG:
             return httpx.Response(200, json={"ok": True, "result": {"username": "biodent_test_bot"}})
         if method == "sendMessage":
             self.n += 1
-            buttons = [b["callback_data"] for row in (body.get("reply_markup") or {}).get("inline_keyboard", []) for b in row]
+            buttons = [b["callback_data"] for row in (body.get("reply_markup") or {}).get("inline_keyboard", []) for b in row if "callback_data" in b]
             self.sent.append((body["chat_id"], body["text"], buttons))
             return httpx.Response(200, json={"ok": True, "result": {"message_id": self.n}})
         return httpx.Response(200, json={"ok": True, "result": True})
@@ -477,3 +477,87 @@ def test_owner_photos_cloud_and_excel(env, tmp_path, monkeypatch):
     from openpyxl import load_workbook
     ws = load_workbook(io.BytesIO(x.content)).active
     assert ws["B1"].value == "Mahsulot" and {ws["B2"].value, ws["B3"].value} == {"Kompozit plomba A2", "Anestetik Ubistezin"}
+
+
+def _init(user_id, token="x"):
+    import hashlib
+    import hmac
+    import time
+    from urllib.parse import urlencode
+    d = {"auth_date": str(int(time.time())), "user": json.dumps({"id": user_id, "first_name": "A"})}
+    check = "\n".join(f"{k}={v}" for k, v in sorted(d.items()))
+    key = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    d["hash"] = hmac.new(key, check.encode(), hashlib.sha256).hexdigest()
+    return urlencode(d)
+
+
+def test_tortma_mini_app_and_photo_tool(env, monkeypatch):
+    import ichki
+    import sklad_mini
+    db, client, tg, bot = env
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "x")
+    for pid, name in (("p1", "Kompozit A2"), ("p2", "ICC"), ("p3", "Mikroimplant")):
+        db.run("INSERT INTO products(id, name, unit, qty) VALUES(?,?,?,10)", (pid, name, "ta"))
+    # tortmalar: standart 4 ta; ro'yxatni o'zgartirish va mahsulotga qo'yish
+    assert sklad_mini.tortmalar(db) == ["1-tortma", "2-tortma", "3-tortma", "4-tortma"]
+    sklad_mini.set_tortmalar(db, "1-tortma\n2-tortma\n\n5-tortma ")
+    assert sklad_mini.tortmalar(db) == ["1-tortma", "2-tortma", "5-tortma"]
+    sklad_mini.set_tortma(db, "p1", "1-tortma")
+    sklad_mini.set_tortma(db, "p2", "5-tortma")
+    # initData imzosi
+    assert sklad_mini.check_init(_init(101))["id"] == 101
+    assert sklad_mini.check_init(_init(101, "boshqa")) is None
+    assert sklad_mini.check_init(_init(101).replace("101", "102")) is None
+    # rasm: Claude URL bilan qo'yadi (jurnal, eski rasm bulutchaga, bekor qilish)
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 50
+    with pytest.raises(sklad_mini.PhotoError):
+        sklad_mini.set_photo(db, "p1", "http://x/a.png", "Claude", get=lambda u: png)
+    with pytest.raises(sklad_mini.PhotoError):
+        sklad_mini.set_photo(db, "p1", "https://x/a.html", "Claude", get=lambda u: b"<html>")
+    r1 = sklad_mini.set_photo(db, "p1", "https://x/a.png", "Claude", get=lambda u: png)
+    r2 = sklad_mini.set_photo(db, "p1", "https://x/b.jpg", "Claude", get=lambda u: b"\xff\xd8\xff" + b"1" * 20)
+    assert r2["eski_rasm_bulutchada"] and db.one("SELECT mime FROM product_photos")["mime"] == "image/jpeg"
+    assert ichki.undo(db, None, r2["jurnal_id"], "admin").startswith("Rasm olib tashlandi, eski rasm qaytarildi")
+    assert db.one("SELECT mime FROM product_photos")["mime"] == "image/png"
+    assert db.one("SELECT COUNT(*) n FROM photo_inbox")["n"] == 0 and r1["jurnal_id"]
+    # katalog: rasm havolasi imzolangan
+    cat = sklad_mini.catalog(db)
+    it = {i["id"]: i for i in cat["items"]}
+    assert it["p1"]["tortma"] == "1-tortma" and it["p3"]["tortma"] == "" and it["p1"]["rasm"].startswith("/mini/rasm/p1?k=")
+    assert sklad_mini.photo_ok("p1", it["p1"]["rasm"].split("k=")[1]) and not sklad_mini.photo_ok("p2", it["p1"]["rasm"].split("k=")[1])
+    # Mini App'dan tanlash → hisobot va admin xabari
+    t_ali, t_boss = add_person(db, "Ali", taker=1), add_person(db, "Boss", admin=1)
+    bot.handle(msg(101, f"/start {t_ali}"))
+    bot.handle(msg(103, f"/start {t_boss}"))
+    bot.ask_takers()
+    p = db.one("SELECT * FROM people WHERE name='Ali'")
+    rid, ids = sklad_mini.save_picked(db, p, [{"id": "p1", "qty": 2}, {"id": "p2", "qty": "1"}, {"id": "yoq", "qty": 1},
+                                             {"id": "p3", "qty": 0}])
+    bot.after_picked(p, rid, ids)
+    assert len(ids) == 2 and db.one("SELECT status FROM reports WHERE id=?", (rid,))["status"] == "adminda"
+    assert db.one("SELECT COUNT(*) n FROM reports")["n"] == 1          # so'rov hisobotiga qo'shildi, yangisi ochilmadi
+    assert "Kompozit A2 — 2 ta" in tg.last(103)[1] and "rasmli" in tg.last(103)[1]
+    assert tg.last(101)[1].startswith("Rahmat") and db.state(101) == {}
+    with pytest.raises(ValueError):
+        sklad_mini.save_picked(db, p, [])
+
+
+def test_mini_routes(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "x")
+    import app as appmod
+    import sklad_routes
+    db = DB(":memory:")
+    monkeypatch.setitem(sklad_routes._state, "db", db)
+    monkeypatch.setitem(sklad_routes._state, "bot", None)
+    c = TestClient(appmod.app)
+    db.run("INSERT INTO products(id, name, unit, qty, tortma) VALUES('p1','Kompozit','ta',5,'1-tortma')")
+    db.run("INSERT INTO people(name, is_taker, token, chat_id) VALUES('Ali',1,'t',555)")
+    assert c.post("/mini/sklad/data", json={"init": "yomon"}).status_code == 403
+    assert c.post("/mini/sklad/data", json={"init": _init(999)}).status_code == 403
+    d = c.post("/mini/sklad/data", json={"init": _init(555)}).json()
+    assert d["ism"] == "Ali" and d["items"][0]["tortma"] == "1-tortma"
+    assert "Skladdan" in c.get("/mini/sklad").text or c.get("/mini/sklad").status_code == 200
+    r = c.post("/mini/sklad/yuborish", json={"init": _init(555), "items": [{"id": "p1", "qty": 3}]})
+    assert r.status_code == 200 and r.json()["soni"] == 1
+    assert c.get("/mini/rasm/p1?k=notogri").status_code == 404

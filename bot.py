@@ -141,7 +141,7 @@ class Bot:
                               (p["id"], day, "kiritilmoqda", now()))
             self.db.set_state(p["chat_id"], {"step": "list", "report": rid})
             self.send(p["chat_id"], f"{p['name']}, bugun ({datetime.fromisoformat(day):%d.%m.%Y}) skladdan nima oldingiz?\n"
-                                    + self.ASK_LIST, kb([("Hech narsa olmadim", f"r:no:{rid}")]))
+                                    + self.ASK_LIST, self.mini_kb([[("Hech narsa olmadim", f"r:no:{rid}")]]))
             sent += 1
         return sent
 
@@ -484,7 +484,38 @@ class Bot:
 
     def ask_list(self, chat_id, rid):
         self.db.set_state(chat_id, {"step": "list", "report": rid})
-        self.send(chat_id, self.ASK_LIST)
+        self.send(chat_id, self.ASK_LIST, self.mini_kb())
+
+    @staticmethod
+    def mini_kb(extra=None) -> dict:
+        """«📦 Skladdan tanlash (rasmli)» — bot ichida ochiladigan sahifa (Mini App)."""
+        import sklad_mini
+        rows = [[{"text": "📦 Skladdan tanlash (rasmli)", "web_app": {"url": sklad_mini.sayt_url() + "/mini/sklad"}}]]
+        if extra:
+            rows += [[{"text": t, "callback_data": d} for t, d in row] for row in extra]
+        return {"inline_keyboard": rows}
+
+    def after_picked(self, p, rid, ids):
+        """Mini App'dan yuborilgan ro'yxat: xodimga rahmat, tekshiruvchi/adminga — matnli hisobot bilan bir xil yo'l."""
+        rep = self.db.one("SELECT r.*, pe.name FROM reports r JOIN people pe ON pe.id=r.person_id WHERE r.id=?", (rid,))
+        if p["chat_id"] and self.db.state(p["chat_id"]).get("report") == rid:
+            self.db.set_state(p["chat_id"], None)
+        if p["chat_id"]:
+            self.send(p["chat_id"], f"Rahmat, sog' bo'ling! 🙏 Yuborildi ({len(ids)} ta):\n{self.report_lines(rid)}")
+        day = datetime.fromisoformat(rep["day"])
+        if sklad_tanish.enabled(self.db):
+            checkers = self.sk_checkers()
+            if not checkers:
+                self.last_error = "Tekshiruvchi ham, super admin ham botga ulanmagan — sklad ro'yxati hech kimga bormadi"
+            for c in checkers:
+                self.send(c["chat_id"], f"📦 Tekshiring: {rep['name']} {day:%d.%m.%Y} kuni skladdan oldi ({len(ids)} qator, "
+                                        "rasmli ro'yxatdan tanlangan). Har qatorni belgilang, keyin Cliniccards'da spisat qiling.")
+                for lid in ids:
+                    self.send_line(c["chat_id"], lid)
+            return
+        if not self.admins():
+            self.last_error = "Super admin botga ulanmagan — sklad hisoboti hech kimga bormadi"
+        self.to_admins(f"📦 {rep['name']} {day:%d.%m.%Y} kuni skladdan oldi (rasmli ro'yxatdan):\n{self.report_lines(rid)}")
 
     # ------------------------------------------------------------------ tugmalar
     def on_button(self, chat_id, data: str):

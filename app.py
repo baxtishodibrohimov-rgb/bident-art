@@ -940,6 +940,17 @@ async def internal_visit(request: Request):
         return {"xato": str(e)}
 
 
+@app.post("/ichki/mahsulot-rasm")
+async def internal_photo(request: Request):
+    import sklad_mini
+    ichki.check_internal(request)
+    body = await request.json()
+    try:
+        return sklad_mini.set_photo(sklad_routes.get_db(), str(body.get("product_id") or ""), body.get("url"), body.get("kim"))
+    except sklad_mini.PhotoError as e:
+        return {"xato": str(e)}
+
+
 @app.post("/jurnal/{jid}/bekor")
 def journal_undo(jid: int, user: str = Depends(auth)):
     try:

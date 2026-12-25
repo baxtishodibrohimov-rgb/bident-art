@@ -8,6 +8,7 @@ quyidagi aniq amallarni chaqira oladi (127.0.0.1 orqali, maxfiy ICHKI_KALIT bila
     GET  /ichki/sklad           — o'qish (kunlik sklad hisobotlari, kam qolganlar)
     POST /ichki/tushum-tasdiq   — kunlik tushumni tasdiqlash (faqat tushum_tasdiqlari jadvaliga)
     POST /ichki/qabul-holati    — qabulni «keldi»/«kelmadi» deb belgilash (bu yerda va Cliniccards'da)
+    POST /ichki/mahsulot-rasm   — sklad mahsulotiga rasm qo'yish (faqat product_photos; qoldiq/pulga tegmaydi)
 
 Umumiy SQL yoki boshqa yozish yo'q. Har bir yozish yozuv_jurnali ga tushadi; bekor qilish faqat veb-sahifadan
 (Sozlamalar → Claude yozuvlari), Claude'ning o'zi bekor qila olmaydi.
@@ -226,12 +227,15 @@ def mark_visit(db: DB, client, visit_id, holat: str, kim: str | None, manba: str
 # --- bekor qilish (faqat veb) ----------------------------------------------------------
 def undo(db: DB, client, jurnal_id: int, kim: str) -> str:
     j = db.one("SELECT * FROM yozuv_jurnali WHERE id=?", (jurnal_id,))
-    if not j or j["amal"] not in ("tushum_tasdiq", "qabul_holati"):
+    if not j or j["amal"] not in ("tushum_tasdiq", "qabul_holati", "mahsulot_rasmi"):
         raise WriteError("Bunday yozuv yo'q")
     if j["bekor_qilingan"]:
         raise WriteError("Bu yozuv allaqachon bekor qilingan")
     note = ""
-    if j["amal"] == "tushum_tasdiq":
+    if j["amal"] == "mahsulot_rasmi":
+        import sklad_mini
+        msg = sklad_mini.undo_photo(db, j)
+    elif j["amal"] == "tushum_tasdiq":
         db.run("UPDATE tushum_tasdiqlari SET bekor_vaqt=?, bekor_qildi=? WHERE id=?", (now(), kim, j["yozuv_id"]))
         msg = "Tushum tasdig'i bekor qilindi"
     else:

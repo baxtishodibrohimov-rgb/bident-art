@@ -183,7 +183,7 @@ def test_tools(built):
     assert set(t) == {"bemor_qidirish", "bemor_kartasi", "qabullar", "bajarilgan_ishlar", "moliya_hisoboti",
                       "narxlar", "klinika_royxatlari", "baza_sxemasi", "sql_sorov", "xarajatlar", "kontragentlar",
                       "kassa_harakati", "ombor", "shifokor_hisobi", "shifokor_oyligi", "bot_xabarlari", "sklad_holati",
-                      "yozuvlar_jurnali", "kunlik_tushumni_tasdiqlash", "qabul_holatini_belgilash",
+                      "yozuvlar_jurnali", "kunlik_tushumni_tasdiqlash", "qabul_holatini_belgilash", "mahsulot_rasmini_qoyish",
                       "xodimlar", "dastur_sxemasi", "dastur_sorov"}
     r = t["bemor_qidirish"]("karimov anvar")
     assert r["topildi"] == 1 and r["bemorlar"][0]["qarz"] == "1 250 000 so'm"

@@ -114,6 +114,86 @@ def setup(app, templates, auth, service):
                 db.conn.execute("DELETE FROM product_photos WHERE product_id=?", (pid,))
         return {"ok": True}
 
+    # --- tortmalar (bo'limlar) -------------------------------------------
+    @router.get("/sklad/tortmalar")
+    def drawers(request: Request, t: str = "", _=Depends(auth)):
+        import sklad_mini
+        db = get_db()
+        tl = sklad_mini.tortmalar(db)
+        rows = stock.products(db)
+        photos = {r["product_id"] for r in db.q("SELECT product_id FROM product_photos")}
+        counts = {x: 0 for x in tl}
+        bosh = 0
+        for r in rows:
+            if r["tortma"] in counts:
+                counts[r["tortma"]] += 1
+            else:
+                bosh += 1
+        if t == "_":
+            rows = [r for r in rows if r["tortma"] not in counts]
+        elif t:
+            rows = [r for r in rows if r["tortma"] == t]
+        return page(request, "tortmalar.html", tortmalar=tl, rows=rows, counts=counts, bosh=bosh, t=t, photos=photos)
+
+    @router.post("/sklad/tortmalar")
+    async def drawers_save(request: Request, _=Depends(auth)):
+        import sklad_mini
+        from urllib.parse import quote
+        db = get_db()
+        form = await request.form()
+        if "royxat" in form:
+            sklad_mini.set_tortmalar(db, str(form.get("royxat") or ""))
+        for k, v in form.items():
+            if k.startswith("p::"):
+                sklad_mini.set_tortma(db, k[3:], str(v))
+        t = str(form.get("t") or "")
+        return RedirectResponse("/sklad/tortmalar?xabar=" + quote("Saqlandi") + (f"&t={quote(t)}" if t else ""), status_code=303)
+
+    # --- Telegram Mini App: hamshiralar uchun rasmli tanlash ----------------
+    @router.get("/mini/sklad")
+    def mini_page(request: Request):
+        return templates.TemplateResponse(request, "mini_sklad.html", {})
+
+    def _mini_person(body: dict):
+        import sklad_mini
+        u = sklad_mini.check_init(str(body.get("init") or ""))
+        if not u or not u.get("id"):
+            raise HTTPException(403, "Telegram orqali oching")
+        p = get_db().one("SELECT * FROM people WHERE chat_id=?", (int(u["id"]),))
+        if not p or not (p["is_taker"] or p["is_super"]):
+            raise HTTPException(403, "Siz sklad hisobotini beradigan xodimlar ro'yxatida yo'qsiz")
+        return p
+
+    @router.post("/mini/sklad/data")
+    async def mini_data(request: Request):
+        import sklad_mini
+        p = _mini_person(await request.json())
+        return {"ism": p["name"], **sklad_mini.catalog(get_db())}
+
+    @router.post("/mini/sklad/yuborish")
+    async def mini_send(request: Request):
+        import sklad_mini
+        body = await request.json()
+        p = _mini_person(body)
+        try:
+            rid, ids = sklad_mini.save_picked(get_db(), p, body.get("items") or [])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        b = get_bot()
+        if b:
+            b.after_picked(p, rid, ids)
+        return {"ok": True, "soni": len(ids)}
+
+    @router.get("/mini/rasm/{pid}")
+    def mini_photo(pid: str, k: str = ""):
+        import sklad_mini
+        if not sklad_mini.photo_ok(pid, k):
+            raise HTTPException(404, "Rasm yo'q")
+        row = get_db().one("SELECT mime, data FROM product_photos WHERE product_id=?", (pid,))
+        if not row:
+            raise HTTPException(404, "Rasm yo'q")
+        return Response(bytes(row["data"]), media_type=row["mime"], headers={"Cache-Control": "private, max-age=600"})
+
     # --- bulutcha: botdan kelgan rasmlarni mahsulotlarga biriktirish ---------
     @router.get("/sklad/bulut")
     def cloud(request: Request, _=Depends(auth)):

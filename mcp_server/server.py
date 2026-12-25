@@ -178,7 +178,7 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
                       "dastur_sxemasi, keyin dastur_sorov (hisobot dasturining o'z bazasi: sklad, hamshiralar, bot, maoshlar). "
                       "Shifokor oyligi: to'lov «Платёж принял» (to'lovni qabul qilgan shifokor) hisobiga; bu bo'sh bo'lsa — o'sha "
                       "kuni bemorni qabul qilgan shifokor, keyin kurator (shifokor_oyligi tooli). "
-                      "Faqat ikkita yozish amali bor: kunlik_tushumni_tasdiqlash va qabul_holatini_belgilash — ularni faqat "
+                      "Faqat uchta yozish amali bor: kunlik_tushumni_tasdiqlash, qabul_holatini_belgilash va mahsulot_rasmini_qoyish — ularni faqat "
                       "foydalanuvchi aniq so'raganda chaqiring; har yozuv jurnalga tushadi va dasturda bekor qilinadi. "
                       "Bemorlarning shaxsiy ma'lumotlarini faqat so'ralganda ko'rsating. Ma'lumot har soatda yangilanadi."),
         host="127.0.0.1", port=int(os.environ.get("MCP_PORT", "8096")),
@@ -999,6 +999,14 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         Kelajakdagi, bekor qilingan yoki ko'chirilgan qabul belgilanmaydi.
         Faqat foydalanuvchi aniq so'raganda chaqiring. Jurnalga tushadi; bekor qilish — dasturda (Sozlamalar → 7)."""
         return ichki("POST", "/ichki/qabul-holati", json={"qabul_id": str(qabul_id), "holat": holat, "kim": kim})
+
+    @mcp.tool()
+    def mahsulot_rasmini_qoyish(mahsulot_id: str, rasm_url: str, kim: str | None = None) -> dict:
+        """YOZISH: sklad mahsulotiga rasm qo'yadi (faqat rasm; qoldiq, narx, pul yozuvlariga tegmaydi).
+        mahsulot_id — ombor/sklad_holati toolidagi mahsulot id si; rasm_url — https:// bilan boshlanadigan to'g'ridan-to'g'ri
+        rasm havolasi (jpeg/png/webp/gif, 1,5 MB gacha); kim — kim so'radi. Eski rasm bo'lsa, «Bulutcha»ga o'tadi.
+        Faqat foydalanuvchi shu rasmni tasdiqlagandan keyin chaqiring. Jurnalga tushadi; bekor qilish — dasturda (Sozlamalar → 7)."""
+        return ichki("POST", "/ichki/mahsulot-rasm", json={"product_id": str(mahsulot_id), "url": rasm_url, "kim": kim})
 
     return mcp
 

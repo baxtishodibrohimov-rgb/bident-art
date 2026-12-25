@@ -1,6 +1,6 @@
 <div class="bar">
   <nav class="subnav">
-    {% for href, name in [("/sklad", "Qoldiq"), ("/sklad/hisobotlar", "Kunlik hisobotlar"), ("/buyurtmalar", "Buyurtmalar"), ("/sotuvchilar", "Sotuvchilar"), ("/sklad/bulut", "☁ Bulutcha")] %}
+    {% for href, name in [("/sklad", "Qoldiq"), ("/sklad/hisobotlar", "Kunlik hisobotlar"), ("/buyurtmalar", "Buyurtmalar"), ("/sotuvchilar", "Sotuvchilar"), ("/sklad/tortmalar", "🗄 Tortmalar"), ("/sklad/bulut", "☁ Bulutcha")] %}
       <a href="{{ href }}" class="{{ 'on' if request.url.path == href or (href == '/sotuvchilar' and request.url.path.startswith('/sotuvchi')) else '' }}">{{ name }}</a>
     {% endfor %}
   </nav>
