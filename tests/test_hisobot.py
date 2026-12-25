@@ -449,14 +449,18 @@ def test_finance_shows_counterparties_without_salaries_and_office(svc, monkeypat
     assert res.status_code == 200 and '<a href="/moliya" aria-current="page">Moliya</a>' in res.text
     assert 'data-toifa="Oylik"' in res.text and 'data-toifa="Laboratoriya"' in res.text
     # 25.12.2026 dan: Moliya — barcha oluvchilar (oylik va ishxona ham), 4 toifa filtri bilan
-    assert len(res.context["rows"]) == 6
-    assert res.context["total"] == 1410000 and res.context["paid"] == 1060000
-    assert res.context["balance"] == -350000
-    assert all(value in res.text for value in ("#70", "#71", "#73", "#72", "#74", "#75", "Xodim A", "Shifokor X"))
-    assert res.context["toifa_totals"]["Material"] == 1100000 and res.context["toifa_totals"]["Boshqa"] == 310000
+    # xodimga (clinic member) yozilgan va oluvchisiz schyotlar Cliniccards «Контрагенты»da yo'q — Moliya'da ham yo'q
+    assert len(res.context["rows"]) == 4
+    assert res.context["total"] == 1260000 and res.context["paid"] == 960000
+    assert res.context["balance"] == -300000
+    assert all(value in res.text for value in ("#70", "#71", "#74", "#75", "Shifokor X"))
+    assert not any(value in res.text for value in ("#72", "#73", "Xodim A"))
+    tt = res.context["toifa_totals"]
+    assert tt["Material"]["balans"] == -300000 and tt["Boshqa"]["balans"] == 0 and tt["Laboratoriya"]["balans"] == 0
+    assert sum(t["balans"] for t in tt.values()) == res.context["balance"]
 
     month = c.get("/moliya?oy=2026-11")
-    assert month.status_code == 200 and month.context["total"] == 810000
+    assert month.status_code == 200 and month.context["total"] == 660000
     assert "#70" not in month.text and "Barcha davrlar" in month.text
     assert "Xodim A" not in c.get("/material?oy=2026-11").text
 
@@ -587,8 +591,8 @@ def test_finance_excludes_staff_payments(svc, monkeypatch):
     c = _client(svc, monkeypatch)
     c.post("/login", data={"login": "admin", "parol": "maxfiy"})
     history = c.get("/moliya")
-    assert {"lab b", "xodim a"} <= set(history.context["statements"])   # 25.12.2026 dan oylik ham ko'rinadi
-    assert len(history.context["rows"]) == 1
+    assert set(history.context["statements"]) == {"lab b"}             # xodim (clinic member) — kontragent emas
+    assert history.context["paid"] == 4000 and not history.context["rows"]
 
 
 def test_material_payments_follow_payment_date_and_debt_follows_invoice(svc, monkeypatch):

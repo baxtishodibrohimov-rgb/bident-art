@@ -659,13 +659,19 @@ def finance_invoices(request: Request, oy: str | None = None, dan: str | None = 
     import moliya_toifa
     okeys = {moliya_toifa.key(n) for n in moliya_toifa.oylik_names(sklad_routes.get_db())}
     groups_out = [statement.invoices for statement in statements.values()]
-    totals = {t: Decimal(0) for t in moliya_toifa.TOIFALAR}
-    for g in groups_out:
-        for r in g.rows:
-            totals[moliya_toifa.classify(g.name, r["cat"], r["sub"], okeys)] += r["amount"]
+    # Toifa — kontragent bo'yicha: uning barcha schyot va to'lovlari bitta toifada (balans Cliniccards bilan bir xil)
+    groups_by_key = {g.key: g for g in groups}
+    rec_toifa = {key: moliya_toifa.of_recipient(st.invoices.name, groups_by_key.get(key), st.payments, okeys)
+                 for key, st in statements.items()}
+    totals = {t: {"schyot": Decimal(0), "tolangan": Decimal(0), "balans": Decimal(0)} for t in moliya_toifa.TOIFALAR}
+    for key, st in statements.items():
+        t = totals[rec_toifa[key]]
+        t["schyot"] += st.invoices.total
+        t["tolangan"] += st.paid_total
+        t["balans"] += st.balance
     debt_total = -sum((st.balance for st in statements.values() if st.balance < 0), Decimal(0)) if full_history else None
     return invoice_report(request, p, groups_out, "moliya", okeys=okeys, toifa_totals=totals, debt_total=debt_total,
-                          toifalar=moliya_toifa.TOIFALAR, toifa_of=moliya_toifa.classify, odd_salary=moliya_toifa.odd_salary,
+                          toifalar=moliya_toifa.TOIFALAR, rec_toifa=rec_toifa, odd_salary=moliya_toifa.odd_salary,
                           filtered=filtered, statements=statements, payments_error=payments_error,
                           full_history=full_history, selected_recipient=name_key(oluvchi))
 

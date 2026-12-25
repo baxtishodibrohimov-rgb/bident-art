@@ -323,10 +323,22 @@ class Service:
         """Kontragentlar (Cliniccards «Контрагенты» kabi, oluvchi bo'yicha): kamida bitta kontragent schyoti bor
         oluvchi — uning BARCHA schyotlari bilan (balans Cliniccards bilan bir xil chiqishi uchun). Faqat oylik
         (shifokor/assistent), xodimga berilgan pul yoki «Ishxona» schyotlari bor oluvchi chiqarib tashlanadi."""
-        if all_recipients:      # Moliya: oylik va ishxona ham (4 toifa: Oylik, Laboratoriya, Material, Boshqa)
-            return details.expenses_by_recipient(self._spendings_history(period))
+        if all_recipients:      # Moliya: Cliniccards «Контрагенты» — oylik va ishxona ham, xodimga (clinic member) yozilgani emas
+            supplier_bills, _members = self._supplier_split(period)
+            return details.expenses_by_recipient(supplier_bills)
         groups, _skip = self._counterparty_groups(period)
         return groups
+
+    def _supplier_split(self, period: Period) -> tuple[list[dict], set[str]]:
+        """Kontragentga (supplier) yozilgan schyotlar va faqat xodimga (clinic member) yozilganlarining oluvchi nomlari.
+        Cliniccards «Контрагенты» ro'yxatida faqat kontragentlar bor — xodim schyotlari unda ko'rinmaydi."""
+        bills, members = [], set()
+        for sp in self._spendings_history(period):
+            if material_payments.spending_name(sp.get("supplier")):
+                bills.append(sp)
+            else:
+                members.add(" ".join(details.expense_row(sp)["supplier"].split()))
+        return bills, {m for m in members if m}
 
     def _counterparty_groups(self, period: Period) -> tuple[list[details.Group], set[str]]:
         hist = self._spendings_history(period)
@@ -347,7 +359,7 @@ class Service:
                               all_recipients: bool = False) -> list[material_payments.Payment]:
         invoices = (row for group in groups or () for row in group.rows)
         try:
-            _groups, skip = (None, set()) if all_recipients else self._counterparty_groups(p)
+            _groups, skip = (None, self._supplier_split(p)[1]) if all_recipients else self._counterparty_groups(p)
         except CliniccardsError:
             skip = set()
         return material_payments.counterparty_payments(self._cash_flow(p), p, invoices, skip)

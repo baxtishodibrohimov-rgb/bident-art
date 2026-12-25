@@ -35,3 +35,20 @@ def classify(oluvchi, cat, sub, oylik_keys: set[str]) -> str:
 def odd_salary(oluvchi, cat, sub, oylik_keys: set[str]) -> bool:
     """Oylik deb yozilgan, lekin oluvchi oylik ro'yxatida yo'q (masalan SAROY → «Shifokor oyligi»)."""
     return key(oluvchi) not in oylik_keys and ("oylik" in key(cat) or "oylig" in key(sub))
+
+
+def of_recipient(name, group, payments, oylik_keys: set[str]) -> str:
+    """Kontragentning toifasi: oylik ro'yxatida bo'lsa — Oylik; bo'lmasa butun davrdagi schyotlari summasi bo'yicha eng
+    katta toifa (schyot bo'lmasa — to'lovlari kategoriyasi bo'yicha); hech narsa bo'lmasa — Boshqa."""
+    if key(name) in oylik_keys:
+        return "Oylik"
+    votes: dict[str, float] = {}
+    for r in (group.rows if group else ()):
+        t = classify(name, r["cat"], r["sub"], oylik_keys)
+        votes[t] = votes.get(t, 0) + abs(float(r["amount"]))
+    if not votes:
+        for p in payments or ():
+            if p.category or p.subcategory:
+                t = classify(name, p.category, p.subcategory, oylik_keys)
+                votes[t] = votes.get(t, 0) + abs(float(p.amount))
+    return max(votes.items(), key=lambda kv: (kv[1], -TOIFALAR.index(kv[0])))[0] if votes else "Boshqa"

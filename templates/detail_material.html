@@ -24,9 +24,12 @@
 {% if is_finance and payments_error %}<p class="warnbox" role="status">Cliniccards kassa operatsiyalarini yuklab bo'lmadi. Hisobda mavjud schyot to'lovlari ko'rsatilgan.</p>{% endif %}
 <p class="note">{% if is_finance %}Jami to'lovga schyotga bog'langan va bog'lanmagan so'm to'lovlari kiradi. Balans — jami to'lovdan schyotlar summasi ayrilgani.{% if not full_history %} Sanasiz to'lovlar barcha davrlar hisobotida ko'rinadi.{% endif %}{% else %}Balans = to'langan − schyot summasi. Minus — qarz, yashil 0 — qarz yo'q, plus — klinika foydasiga qoldiq.{% endif %}</p>
 {% if groups and is_finance %}
+<p class="muted" style="margin:0 0 6px;font-size:13px">Toifa tugmalarida — balans (to'langan − schyot; minus — qarzimiz). Toifa kontragent bo'yicha.</p>
 <nav class="ttabs noprint" aria-label="Toifa">
-  <button type="button" class="on" data-toifa="">Barchasi <b class="num">{{ toifa_totals.values()|sum|pul }}</b></button>
-  {% for t in toifalar %}<button type="button" data-toifa="{{ t }}">{{ t }} <b class="num">{{ toifa_totals[t]|pul }}</b></button>{% endfor %}
+  {% set jb = toifa_totals.values()|sum(attribute='balans') %}
+  <button type="button" class="on" data-toifa="">Barchasi <b class="num {{ 'neg' if jb < 0 }}">{{ '+' if jb > 0 }}{{ jb|pul }}</b></button>
+  {% for t in toifalar %}{% set tb = toifa_totals[t].balans %}<button type="button" data-toifa="{{ t }}" title="Schyot {{ toifa_totals[t].schyot|pul }} · to'langan {{ toifa_totals[t].tolangan|pul }}">{{ t }}
+    <b class="num {{ 'neg' if tb < 0 }}">{{ '+' if tb > 0 }}{{ tb|pul }}</b></button>{% endfor %}
 </nav>
 <style>.ttabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}.ttabs button{padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card,#fff);cursor:pointer;font:inherit}
 .ttabs button b{display:block;font-size:13px;font-weight:600}.ttabs button.on{border-color:var(--accent,#2b7bb9);box-shadow:inset 0 0 0 1px var(--accent,#2b7bb9)}</style>
@@ -66,7 +69,7 @@
     {% set label = 'Qaytarilgan' if r.amount < 0 else ("Schyot to'lovi" if r.invoice_id or r.operation_type == 'SCHYOT' else ("Schyotsiz to'lov" if r.standalone else "Kassa to'lovi")) %}
     {% set day = r.date.split('-')|reverse|join('.') if r.date else '—' %}
     <tr data-payment="1" data-date="{{ r.date }}" data-cat="{{ r.category }}" data-sub="{{ r.subcategory }}"
-        data-toifa="{{ toifa_of(g.name, r.category, r.subcategory, okeys) if is_finance }}"
+        data-toifa="{{ rec_toifa[g.key] if is_finance }}"
         data-amount="{{ r.amount }}" data-paid="{{ r.amount }}" data-balance=""
         data-credit="{{ r.amount if r.currency in uzs_currencies else 0 }}"
         data-text="{{ (g.name ~ ' ' ~ r.recipient ~ ' ' ~ r.cash_desk ~ ' ' ~ r.note ~ ' ' ~ r.invoice_id ~ ' ' ~ r.category ~ ' ' ~ r.subcategory ~ ' ' ~ r.date ~ ' ' ~ day ~ ' ' ~ label)|lower }}">
@@ -78,7 +81,7 @@
       <td class="r">—</td>
     </tr>
     {% else %}<tr data-date="{{ r.date }}" data-cat="{{ r.cat }}" data-sub="{{ r.sub }}"
-        data-toifa="{{ toifa_of(g.name, r.cat, r.sub, okeys) if is_finance }}"
+        data-toifa="{{ rec_toifa[g.key] if is_finance }}"
         data-amount="{{ r.amount }}" data-paid="{{ r.paid }}" data-balance="{{ r.balance }}"
         data-credit="{{ 0 if is_finance else r.paid }}"
         data-text="{{ (r.cat ~ ' ' ~ r.sub ~ ' ' ~ g.name ~ ' ' ~ r.supplier ~ ' ' ~ r.note ~ ' ' ~ r.id ~ ' ' ~ r.date ~ ' ' ~ (r.date.split('-')|reverse|join('.')))|lower }}">
