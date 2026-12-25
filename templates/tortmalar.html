@@ -4,7 +4,8 @@
 <h1 class="sr-only">Sklad tortmalari</h1>
 {% include "_sklad_nav.html" %}
 <p class="muted" style="margin:8px 0 12px">Har mahsulot qaysi tortmada turadi. Hamshiralar botdagi «📦 Skladdan tanlash» oynasida avval
-  tortmani tanlaydi, keyin shu tortmadagi mahsulotlarni rasmi bilan ko'radi. Rasm qo'yish: mahsulot nomini bosing yoki «☁ Bulutcha».</p>
+  tortmani tanlaydi, keyin shu tortmadagi mahsulotlarni rasmi bilan ko'radi.
+  Dugalar va mikroimplantlarda razmer (katta yozuv) va turi nomdan o'zi olinadi — kerak bo'lsa pastdagi ikki katakda tuzating. Rasm qo'yish: mahsulot nomini bosing yoki «☁ Bulutcha».</p>
 <div class="tchips">
   <a class="tchip {{ 'on' if not t }}" href="/sklad/tortmalar">Hammasi <b>{{ rows|length if not t else (counts.values()|sum + bosh) }}</b></a>
   {% for x in tortmalar %}<a class="tchip {{ 'on' if t == x }}" href="/sklad/tortmalar?t={{ x|urlencode }}">🗄 {{ x }} <b>{{ counts[x] }}</b></a>{% endfor %}
@@ -14,11 +15,14 @@
   <input type="hidden" name="t" value="{{ t }}">
   <div class="tgrid">{% for r in rows %}
     <div class="tcard">
-      <a class="tphoto" href="/sklad/mahsulot/{{ r.id }}">{% if r.id in photos %}<img loading="lazy" src="/sklad/rasm/{{ r.id }}" alt="">{% else %}<span>📦</span>{% endif %}</a>
+      {% set lb = labels[r.id] %}<a class="tphoto" href="/sklad/mahsulot/{{ r.id }}">{% if r.id in photos %}<img loading="lazy" src="/sklad/rasm/{{ r.id }}" alt="">{% elif not lb[0] %}<span>📦</span>{% endif %}
+        {% if lb[0] %}<span class="tlabel"><b>{{ lb[0] }}</b>{% if lb[1] %}<small>{{ lb[1] }}</small>{% endif %}</span>{% endif %}</a>
       <div class="tbody"><a class="tname" href="/sklad/mahsulot/{{ r.id }}">{{ r.name }}</a>
         <small class="muted">qoldiq {{ r.qty|son }} {{ r.unit or 'ta' }}</small>
         <select name="p::{{ r.id }}"><option value="">— tortmasiz —</option>
           {% for x in tortmalar %}<option {{ 'selected' if r.tortma == x }}>{{ x }}</option>{% endfor %}</select></div>
+        <div class="tyrl"><input name="y::{{ r.id }}" value="{{ lb[0] }}" placeholder="katta yozuv: 20x20" title="Plitkadagi katta yozuv (razmer)">
+          <input name="yt::{{ r.id }}" value="{{ lb[1] }}" placeholder="turi: NiTi" title="Tagidagi kichik yozuv (turi)"></div>
     </div>
   {% else %}<p class="muted">Bu yerda mahsulot yo'q.</p>{% endfor %}</div>
   {% if rows %}<div class="tsave"><button class="primary" type="submit">Saqlash</button></div>{% endif %}
@@ -38,7 +42,13 @@
 .tgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:10px }
 .tcard { border:1px solid var(--line); border-radius:12px; background:var(--surface); overflow:hidden; display:flex; flex-direction:column }
 .tphoto { aspect-ratio:4/3; background:var(--surface-2); display:flex; align-items:center; justify-content:center; font-size:34px; text-decoration:none }
-.tphoto img { width:100%; height:100%; object-fit:cover }
+.tphoto { position:relative } .tphoto img { width:100%; height:100%; object-fit:cover }
+.tlabel { position:absolute; inset:auto 0 0 0; top:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  color:var(--text); text-align:center; line-height:1.05 }
+.tphoto img + .tlabel { top:auto; padding:6px 4px; background:rgba(0,0,0,.55); color:#fff }
+.tlabel b { font-size:30px; font-weight:800; letter-spacing:.5px } .tphoto img + .tlabel b { font-size:22px }
+.tlabel small { font-size:14px; font-weight:600; opacity:.85; margin-top:2px }
+.tyrl { display:flex; gap:4px } .tyrl input { width:50%; font-size:12px; padding:4px 6px }
 .tbody { padding:8px; display:flex; flex-direction:column; gap:4px }
 .tname { font-weight:600; font-size:13px; color:var(--text); text-decoration:none; line-height:1.25 }
 .tbody select { width:100%; font-size:13px }

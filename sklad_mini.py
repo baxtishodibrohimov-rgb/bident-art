@@ -43,9 +43,59 @@ def set_tortmalar(db: DB, text: str) -> None:
     db.set_meta("sklad_tortmalar", "\n".join(" ".join(t.split())[:40] for t in str(text).splitlines() if t.strip()))
 
 
+def tortma_of(p, tl: list[str]) -> str:
+    """Qo'lda qo'yilgan tortma; bo'lmasa Cliniccards kategoriyasi tortma nomi bilan bir xil bo'lsa — o'sha."""
+    if p["tortma"] in tl:
+        return p["tortma"]
+    return p["category"] if (p["category"] or "") in tl else ""
+
+
 def set_tortma(db: DB, pid: str, tortma: str | None) -> None:
     t = " ".join(str(tortma or "").split())[:40] or None
     db.run("UPDATE products SET tortma=? WHERE id=?", (t, pid))
+
+
+# --- plitka yorlig'i: dugalar va mikroimplantlarning razmeri katta, tagida turi --------------------
+import re as _re
+
+_SIZE = _re.compile(r"(\d+(?:[.,]\d+)?)\s*([x×х/])\s*(\d+(?:[.,]\d+)?)", _re.I)
+_KIND = (("niti", "NiTi"), ("bioedge", "BioEdge"), ("bioadge", "BioEdge"), ("ss", "SS"), ("gc", "BioEdge"))
+_SKIP = {"mikroimplant", "mikroimplat", "implant", "upper", "lower", "ss", "niti", "bioedge", "bioadge", "duga"}
+
+
+def auto_label(name: str, category: str = "") -> tuple[str, str] | None:
+    """«18x25 upper ss» (SS) → ('18x25', 'SS · upper'); «marpe Mikroimplant 1.8/12» → ('1.8/12', 'Marpe').
+    Faqat dugalar (NiTi, SS, BioEdge/gc, duga) va mikroimplantlar uchun."""
+    text = f"{category or ''} {name or ''}".lower()
+    words = _re.findall(r"[a-zа-я']+", text)
+    implant = any(w.startswith(("mikroimpl", "implant")) for w in words) or "psm" in words
+    kind = next((v for k, v in _KIND if k in words), None)
+    if not (implant or kind or "duga" in words):
+        return None
+    m = _SIZE.search(name or "")
+    if not m:
+        return None
+    a, sep, b = m.group(1).replace(",", "."), m.group(2).lower(), m.group(3).replace(",", ".")
+    big = f"{a}{'/' if sep == '/' else 'x'}{b}"
+    side = next((w for w in ("upper", "lower") if w in words), "")
+    if implant:
+        brand = next((w for w in _re.findall(r"[A-Za-z]+", name or "") if w.lower() not in _SKIP), "")
+        sub = brand.upper() if len(brand) <= 3 else brand.capitalize()
+    else:
+        sub = kind or ""
+    return big, " · ".join(x for x in (sub, side) if x)
+
+
+def label(p: dict) -> tuple[str, str]:
+    """Qo'lda yozilgani ustun; bo'lmasa avtomatik; bo'lmasa ('', '')."""
+    p = dict(p)
+    a = auto_label(p.get("name", ""), p.get("category", "")) or ("", "")
+    return (p.get("yorliq") or a[0], p.get("yorliq_turi") or a[1]) if (p.get("yorliq") or p.get("yorliq_turi")) else a
+
+
+def set_label(db: DB, pid: str, big: str | None, sub: str | None) -> None:
+    db.run("UPDATE products SET yorliq=?, yorliq_turi=? WHERE id=?",
+           (" ".join(str(big or "").split())[:20] or None, " ".join(str(sub or "").split())[:30] or None, pid))
 
 
 # --- rasm havolasi (Mini App uchun imzolangan, login so'ralmaydi) ---------------------------
@@ -85,9 +135,10 @@ def catalog(db: DB) -> dict:
     photos = {r["product_id"] for r in db.q("SELECT product_id FROM product_photos")}
     tl = tortmalar(db)
     items = []
-    for p in db.q("SELECT id, name, unit, qty, tortma, category FROM products WHERE active=1 ORDER BY name"):
-        items.append({"id": p["id"], "name": p["name"], "unit": p["unit"] or "ta", "qty": p["qty"],
-                      "tortma": p["tortma"] if p["tortma"] in tl else "",
+    for p in db.q("SELECT id, name, unit, qty, tortma, category, yorliq, yorliq_turi FROM products WHERE active=1 ORDER BY name"):
+        big, sub = label(p)
+        items.append({"katta": big, "turi": sub, "id": p["id"], "name": p["name"], "unit": p["unit"] or "ta", "qty": p["qty"],
+                      "tortma": tortma_of(p, tl),
                       "rasm": f"/mini/rasm/{p['id']}?k={photo_sig(p['id'])}" if p["id"] in photos else None})
     return {"tortmalar": tl, "items": items}
 

@@ -351,6 +351,7 @@ class DB:
                 ("qurilma_users", "oylik_turi", "TEXT"), ("qurilma_users", "fiks_oylik", "INTEGER NOT NULL DEFAULT 0"),
                 ("qurilma_users", "kontragent", "TEXT"), ("qurilma_users", "person_id", "INTEGER"),
                 ("products", "tortma", "TEXT"),   # sklad bo'limi (klinikadagi tortma)
+                ("products", "yorliq", "TEXT"), ("products", "yorliq_turi", "TEXT"),  # plitkadagi katta yozuv (razmer) va turi
             ):  # eski bazaga yangi ustunlar
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:

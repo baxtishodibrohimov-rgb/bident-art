@@ -124,6 +124,7 @@ def setup(app, templates, auth, service):
         photos = {r["product_id"] for r in db.q("SELECT product_id FROM product_photos")}
         counts = {x: 0 for x in tl}
         bosh = 0
+        rows = [{**r, "tortma": sklad_mini.tortma_of(r, tl)} for r in rows]
         for r in rows:
             if r["tortma"] in counts:
                 counts[r["tortma"]] += 1
@@ -133,7 +134,10 @@ def setup(app, templates, auth, service):
             rows = [r for r in rows if r["tortma"] not in counts]
         elif t:
             rows = [r for r in rows if r["tortma"] == t]
-        return page(request, "tortmalar.html", tortmalar=tl, rows=rows, counts=counts, bosh=bosh, t=t, photos=photos)
+        labels = {r["id"]: sklad_mini.label(r) for r in rows}
+        autos = {r["id"]: sklad_mini.auto_label(r["name"], r["category"]) or ("", "") for r in rows}
+        return page(request, "tortmalar.html", tortmalar=tl, rows=rows, counts=counts, bosh=bosh, t=t, photos=photos,
+                    labels=labels, autos=autos)
 
     @router.post("/sklad/tortmalar")
     async def drawers_save(request: Request, _=Depends(auth)):
@@ -146,6 +150,13 @@ def setup(app, templates, auth, service):
         for k, v in form.items():
             if k.startswith("p::"):
                 sklad_mini.set_tortma(db, k[3:], str(v))
+            elif k.startswith("y::"):
+                pid = k[3:]
+                big, sub = str(v).strip(), str(form.get("yt::" + pid) or "").strip()
+                r = db.one("SELECT name, category FROM products WHERE id=?", (pid,))
+                auto = sklad_mini.auto_label(r["name"], r["category"]) or ("", "") if r else ("", "")
+                # avtomatik bilan bir xil bo'lsa — saqlanmaydi (nomi o'zgarsa avtomatik yangilanadi)
+                sklad_mini.set_label(db, pid, big if big != auto[0] else None, sub if sub != auto[1] else None)
         t = str(form.get("t") or "")
         return RedirectResponse("/sklad/tortmalar?xabar=" + quote("Saqlandi") + (f"&t={quote(t)}" if t else ""), status_code=303)
 

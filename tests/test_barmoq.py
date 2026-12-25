@@ -359,3 +359,22 @@ def test_tortmalar_page(web):
     assert "Kompozit A2" in page and "🗄 2-tortma" in page and "Tortmasiz" in page
     c.post("/sklad/tortmalar", data={"royxat": "A tortma\nB tortma"})
     assert "A tortma" in c.get("/sklad/tortmalar").text and "Kompozit A2" in c.get("/sklad/tortmalar?t=_").text
+
+
+def test_tortma_labels(web):
+    import sklad_mini
+    db, c = web
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    assert sklad_mini.auto_label("18x25 upper ss", "SS") == ("18x25", "SS · upper")
+    assert sklad_mini.auto_label("marpe Mikroimplant 1.8/12", "mikroimplant") == ("1.8/12", "Marpe")
+    assert sklad_mini.auto_label("Fox 6.5 oz, 1/4, 6,4 mm", "Elastik") is None
+    db.run("INSERT INTO products(id, name, unit, qty, category) VALUES('d1','20x20 bioadge','ta',5,'gc')")
+    db.run("INSERT INTO products(id, name, unit, qty, category) VALUES('d2','Avstraliski duga','ta',5,'1-tortma')")
+    page = c.get("/sklad/tortmalar").text
+    assert "<b>20x20</b>" in page and "BioEdge" in page
+    assert "Avstraliski duga" in c.get("/sklad/tortmalar?t=1-tortma").text   # Cliniccards kategoriyasi = tortma
+    c.post("/sklad/tortmalar", data={"y::d1": "20x20", "yt::d1": "BioEdge upper"})
+    r = db.one("SELECT yorliq, yorliq_turi FROM products WHERE id='d1'")
+    assert (r["yorliq"], r["yorliq_turi"]) == (None, "BioEdge upper")
+    it = {i["id"]: i for i in sklad_mini.catalog(db)["items"]}
+    assert (it["d1"]["katta"], it["d1"]["turi"]) == ("20x20", "BioEdge upper") and it["d2"]["tortma"] == "1-tortma"
