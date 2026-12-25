@@ -431,6 +431,31 @@ async def attendance_order(request: Request, _=Depends(auth)):
     return RedirectResponse(back if back.startswith("/") and not back.startswith("//") else "/davomat", status_code=303)
 
 
+@app.get("/sozlamalar/xodimlar")
+def staff_settings(request: Request, _=Depends(auth)):
+    import barmoq
+    from datetime import date as _date
+    db = sklad_routes.get_db()
+    t = _date.today()
+    a, b = t.replace(day=1).isoformat(), t.isoformat()
+    users = barmoq.ordered_users(db)
+    hisob = {f"{u['serial']}|{u['user_id']}": barmoq.fixed_salary(db, u["serial"], u["user_id"], a, b) for u in users}
+    people = db.q("SELECT id, name, chat_id FROM people ORDER BY name")
+    kont = []
+    conn = ichki.mirror()
+    if conn is not None:
+        try:
+            kont = [r[0] for r in conn.execute("SELECT DISTINCT trim(supplier) FROM spendings WHERE trim(supplier)<>'' ORDER BY 1")]
+        finally:
+            conn.close()
+    oylar = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"]
+    return templates.TemplateResponse(request, "xodimlar_sozlama.html", {
+        "users": users, "hisob": hisob, "people": people, "people_by_id": {p["id"]: p for p in people},
+        "kontragentlar": kont, "guruhlar": barmoq.GURUHLAR, "oy_nomi": oylar[t.month - 1],
+        "hisobot_vaqti": db.meta("davomat_hisobot_vaqti") or "21:00", "farq": int(db.meta("davomat_farq") or 0),
+        **nav("sozlamalar")})
+
+
 @app.post("/barmoq-izi/bogla")
 async def device_link(request: Request, _=Depends(auth)):
     import barmoq
@@ -440,7 +465,8 @@ async def device_link(request: Request, _=Depends(auth)):
     t = str(form.get("hisobot_vaqti") or "").strip()
     if barmoq._hm(t):
         db.set_meta("davomat_hisobot_vaqti", t)
-    return RedirectResponse("/barmoq-izi?xabar=" + quote("Saqlandi"), status_code=303)
+    back = "/sozlamalar/xodimlar" if form.get("back") == "/sozlamalar/xodimlar" else "/barmoq-izi"
+    return RedirectResponse(back + "?xabar=" + quote("Saqlandi"), status_code=303)
 
 
 @app.post("/barmoq-izi/shtraf/{fid}")

@@ -308,3 +308,42 @@ def test_davomat_order(web):
     c.post("/davomat/tartib", data={"serial": "S", "user_id": "4", "qayer": "end", "back": "//evil.example"})
     assert names() == ["Sobirov Ahrorxon", "Sevinch", "Baxtishod"]
     assert "Yuqoriga" in c.get("/davomat?oy=2026-12").text
+
+
+def test_staff_settings_fixed_salary_and_signal(monkeypatch, web):
+    import sqlite3
+    import datchik
+    db, c = web
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    db.run("INSERT INTO qurilma_users(serial,user_id,name) VALUES('S','6','Bobokalonova Havoxon')")
+    db.run("INSERT INTO people(name, chat_id, token) VALUES('Havoxon', 77, 't1')")
+    pid = db.one("SELECT id FROM people")["id"]
+    r = c.post("/barmoq-izi/bogla", data={"back": "/sozlamalar/xodimlar", "u::S::6::guruh": "Hamshira",
+                                          "u::S::6::oylik_turi": "fiks", "u::S::6::fiks": "2 700 000",
+                                          "u::S::6::kontragent": "Havoxon", "u::S::6::person": str(pid),
+                                          "u::S::6::kelish": "08:30", "u::S::6::summa": "1000"})
+    assert r.status_code == 200 and "/sozlamalar/xodimlar" in str(r.url)
+    u = db.one("SELECT * FROM qurilma_users WHERE user_id='6'")
+    assert (u["oylik_turi"], u["fiks_oylik"], u["kontragent"], u["person_id"], u["guruh"]) == ("fiks", 2700000, "Havoxon", pid, "Hamshira")
+    # dekabr 2026: 31 kun, 4 yakshanba → 27 ish kuni → kunlik 100 000
+    assert barmoq.work_days(2026, 12) == 27
+    for d in ("2026-12-18", "2026-12-19", "2026-12-21", "2026-12-22", "2026-12-23"):
+        db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at) VALUES('S','6',?,?,'x')", (d + " 08:40:00",) * 2)
+    db.run("INSERT INTO davomat_shtraf(serial,user_id,kun,kerak,keldi,daqiqa,summa) VALUES('S','6','2026-12-19','08:30','08:40',10,10000)")
+    h = barmoq.fixed_salary(db, "S", "6", "2026-12-18", "2026-12-24")
+    assert h == {"fiks": 2700000, "kelgan": 5, "hisob": 500000, "shtraf": 10000, "jami": 490000}
+    page = c.get("/sozlamalar/xodimlar").text
+    assert "Bobokalonova Havoxon" in page and "Telegram ulangan" in page and "Fiks" in page
+    # signal: Cliniccards'da 18–24.12 uchun 400 000 yozilgan → farq 90 000
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE spendings (id TEXT, date TEXT, amount REAL, supplier TEXT, period_from TEXT, period_to TEXT)")
+    conn.execute("INSERT INTO spendings VALUES('1','2026-12-24',400000,'Havoxon','2026-12-18','2026-12-24')")
+    conn.execute("INSERT INTO spendings VALUES('2','2026-12-10',300000,'Havoxon','2026-12-04','2026-12-10')")  # barmoq izidan oldin
+    db.set_meta("davomat_boshi", "2026-12-17 10:00:00")
+    f = datchik.Finder.__new__(datchik.Finder)
+    f.db, f.conn, f.rng, f.found, f.patients = db, conn, None, [], {}
+    f.cut, f.tarix = "2026-12-20", "2026-07-01"
+    f.fixed_salary()
+    assert len(f.found) == 1 and f.found[0]["tur"] == "oylik_fiks" and f.found[0]["summa"] == 90000
+    assert "Farq: 90 000 so'm — kam yozilgan." in f.found[0]["xabar"]

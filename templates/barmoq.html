@@ -3,28 +3,9 @@
 {% block content %}
 <div class="titlerow"><h1>🖐 Barmoq izi</h1><div class="controls"><a class="btn" href="/sozlamalar#barmoq">← Sozlamalar</a>
   <a class="btn" href="/davomat">📅 Davomat grafigi</a></div></div>
-<section class="panel">
-  <h2>Xodimlar: guruh, ish vaqti, kechikish shtrafi</h2>
-  <p class="muted" style="font-size:13px">Ro'yxat barmoq izi qurilmasidan keladi. Kunning birinchi izi — «keldi», keyingilari navbatma-navbat
-    ketdi/keldi (2 daqiqa ichidagi takror bosish — bitta). Kelish vaqtidan kech kelsa — shtraf (daqiqasiga yoki soatiga);
-    ketish vaqtidan oldin chiqsa — guruhga xabar. {% if st.farq %}<b>Qurilma soati to'g'rilanmaguncha shtraf hisoblanmaydi.</b>{% endif %}</p>
-  <form method="post" action="/barmoq-izi/bogla">
-  <div class="scroll"><table>
-    <thead><tr><th>№</th><th>Ism (qurilmada)</th><th>Guruh</th><th>Kelish</th><th>Ketish</th><th>Shtraf, so'm</th><th>Birlik</th><th>Oxirgi iz</th></tr></thead>
-    <tbody>{% for u in users %}{% set k = 'u::' ~ u.serial ~ '::' ~ u.user_id ~ '::' %}
-      <tr><td>{{ u.user_id }}</td><td>{{ u.name or '—' }}</td>
-        <td><select name="{{ k }}guruh"><option value="">—</option>{% for g in guruhlar %}<option {{ 'selected' if u.guruh == g }}>{{ g }}</option>{% endfor %}</select></td>
-        <td><input type="time" name="{{ k }}kelish" value="{{ u.kelish or '' }}"></td>
-        <td><input type="time" name="{{ k }}ketish" value="{{ u.ketish or '' }}"></td>
-        <td><input type="number" min="0" step="100" style="width:90px" name="{{ k }}summa" value="{{ u.shtraf_summa or '' }}"></td>
-        <td><select name="{{ k }}birlik"><option value="daqiqa">daqiqasiga</option><option value="soat" {{ 'selected' if u.shtraf_birlik == 'soat' }}>soatiga</option></select></td>
-        <td class="muted">{{ (u.oxirgi or '—')[:16] }}</td></tr>
-    {% else %}<tr><td colspan="8" class="muted">Agent hali foydalanuvchilarni yubormagan.</td></tr>{% endfor %}</tbody>
-  </table></div>
-  {% if users %}<p><label>Kunlik hisobot guruhga soat <input type="time" name="hisobot_vaqti" value="{{ hisobot_vaqti }}"></label> da</p>
-  <button class="primary" type="submit">Saqlash</button>{% endif %}
-  </form>
-</section>
+<section class="panel"><h2>Xodimlar</h2>
+  <p class="muted">Guruh, oylik, ish vaqti, kechikish shtrafi, Telegram va kontragent — <b>Sozlamalar → Xodimlar</b> bo'limida.</p>
+  <a class="btn primary" href="/sozlamalar/xodimlar">👥 Xodimlar sozlamalarini ochish →</a></section>
 <section class="panel" id="shtraflar">
   <h2>Qarzlar (kechikish shtraflari)</h2>
   <div class="scroll"><table>

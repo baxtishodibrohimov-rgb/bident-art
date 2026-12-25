@@ -254,6 +254,15 @@ def save_staff(db: DB, form: dict) -> int:
                   WHERE serial=? AND user_id=?""",
                (d.get("guruh") if d.get("guruh") in GURUHLAR else None, _hm(d.get("kelish")), _hm(d.get("ketish")),
                 summa, "soat" if d.get("birlik") == "soat" else "daqiqa", serial, uid))
+        if "oylik_turi" in d:              # Sozlamalar → Xodimlar
+            try:
+                fiks = max(0, int(re.sub(r"\D", "", d.get("fiks", "")) or 0))
+            except ValueError:
+                fiks = 0
+            pid = d.get("person", "")
+            db.run("UPDATE qurilma_users SET oylik_turi=?, fiks_oylik=?, kontragent=?, person_id=? WHERE serial=? AND user_id=?",
+                   (d["oylik_turi"] if d["oylik_turi"] in ("foiz", "fiks") else None, fiks,
+                    (d.get("kontragent") or "").strip()[:120] or None, int(pid) if pid.isdigit() else None, serial, uid))
         if "worker" in d:                   # bot davomati bilan solishtirish (ixtiyoriy)
             wid = d["worker"]
             db.run("UPDATE qurilma_users SET worker_id=? WHERE serial=? AND user_id=?",
@@ -428,3 +437,31 @@ def move(db: DB, serial: str, user_id: str, where: str) -> None:
     with db.tx():
         for n, (s_, u_) in enumerate(lst, 1):
             db.conn.execute("UPDATE qurilma_users SET tartib=? WHERE serial=? AND user_id=?", (n, s_, u_))
+
+
+def work_days(y: int, m: int) -> int:
+    """Oydagi ish kunlari: yakshanbadan tashqari hamma kun."""
+    import calendar
+    return sum(1 for d in range(1, calendar.monthrange(y, m)[1] + 1) if date(y, m, d).weekday() != 6)
+
+
+def attended_days(db: DB, serial: str, user_id: str, a: str, b: str) -> list[str]:
+    v = "COALESCE(real_vaqt, vaqt)"
+    return [r["k"] for r in db.q(f"""SELECT DISTINCT substr({v},1,10) k FROM qurilma_loglari WHERE serial=? AND user_id=?
+                                    AND substr({v},1,10) BETWEEN ? AND ? ORDER BY k""", (serial, user_id, a, b))]
+
+
+def fixed_salary(db: DB, serial: str, user_id: str, a: str, b: str) -> dict:
+    """Fiks oylik barmoq izi bo'yicha: kunlik = oylik ÷ o'sha oyning ish kunlari (yakshanbasiz); kelgan har kun uchun
+    kunlik qo'shiladi; shu davrdagi kechikish shtraflari ayriladi."""
+    u = db.one("SELECT * FROM qurilma_users WHERE serial=? AND user_id=?", (serial, user_id))
+    fiks = (u["fiks_oylik"] or 0) if u else 0
+    days = attended_days(db, serial, user_id, a, b)
+    hisob = 0.0
+    for d in days:
+        y, m = int(d[:4]), int(d[5:7])
+        hisob += fiks / work_days(y, m)
+    shtraf = db.one("SELECT COALESCE(sum(summa),0) s FROM davomat_shtraf WHERE serial=? AND user_id=? AND kun BETWEEN ? AND ?",
+                    (serial, user_id, a, b))["s"]
+    hisob = round(hisob)
+    return {"fiks": fiks, "kelgan": len(days), "hisob": hisob, "shtraf": shtraf, "jami": hisob - shtraf}

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Xodimlar — Sozlamalar{% endblock %}
+{% block content %}
+<div class="titlerow"><h1>👥 Xodimlar</h1><div class="controls">
+  <a class="btn" href="/sozlamalar">← Sozlamalar</a><a class="btn" href="/barmoq-izi">🖐 Barmoq izi</a><a class="btn" href="/davomat">📅 Davomat grafigi</a></div></div>
+<p class="muted" style="margin:-4px 0 12px">Xodimga tegishli hamma narsa shu yerda. Ro'yxat barmoq izi qurilmasidan keladi.
+  <b>Oylik turi:</b> «Foiz» — shifokorlar (ishlagan puldan foiz, «Shifokor oyligi»da hisoblanadi); «Fiks» — oylik summasi,
+  barmoq izi bo'yicha: kunlik = oylik ÷ oyning ish kunlari (yakshanbasiz), kelgan har kun uchun, kechikish shtrafi ayriladi.
+  <b>Kontragent</b> — Cliniccards'dagi oylik yoziladigan nomi (Moliya bilan bog'lanadi; ism kirillcha bo'lsa ham).
+  {% if farq %}<b>Qurilma soati to'g'rilanmaguncha shtraf hisoblanmaydi.</b>{% endif %}</p>
+<form method="post" action="/barmoq-izi/bogla" style="display:block;max-width:100%;min-width:0">
+<input type="hidden" name="back" value="/sozlamalar/xodimlar">
+<div class="xwrap"><table class="xtab">
+  <thead><tr><th>Xodim</th><th>Guruh</th><th>Oylik turi</th><th>Fiks oylik, so'm</th><th>Kontragent (Cliniccards)</th>
+    <th>Kelish</th><th>Ketish</th><th>Kechikish shtrafi</th><th>Telegram</th><th class="r">Shu oy ({{ oy_nomi }})</th></tr></thead>
+  <tbody>{% for u in users %}{% set k = 'u::' ~ u.serial ~ '::' ~ u.user_id ~ '::' %}{% set h = hisob[u.serial ~ '|' ~ u.user_id] %}
+    <tr>
+      <td><b>{{ u.name or '—' }}</b><br><small class="muted">barmoq izi №{{ u.user_id }}</small></td>
+      <td><select name="{{ k }}guruh"><option value="">—</option>{% for g in guruhlar %}<option {{ 'selected' if u.guruh == g }}>{{ g }}</option>{% endfor %}</select></td>
+      <td><select name="{{ k }}oylik_turi"><option value="">—</option>
+        <option value="foiz" {{ 'selected' if u.oylik_turi == 'foiz' }}>Foiz (shifokor)</option>
+        <option value="fiks" {{ 'selected' if u.oylik_turi == 'fiks' }}>Fiks</option></select></td>
+      <td><input class="num" type="text" inputmode="numeric" name="{{ k }}fiks" value="{{ u.fiks_oylik|pul if u.fiks_oylik else '' }}" placeholder="summa" style="width:120px"></td>
+      <td><input type="text" list="kontragentlar" name="{{ k }}kontragent" value="{{ u.kontragent or '' }}" placeholder="tanlang" style="width:170px"></td>
+      <td><input type="time" name="{{ k }}kelish" value="{{ u.kelish or '' }}"></td>
+      <td><input type="time" name="{{ k }}ketish" value="{{ u.ketish or '' }}"></td>
+      <td style="white-space:nowrap"><input type="number" min="0" step="100" style="width:80px" name="{{ k }}summa" value="{{ u.shtraf_summa or '' }}">
+        <select name="{{ k }}birlik"><option value="daqiqa">/daq</option><option value="soat" {{ 'selected' if u.shtraf_birlik == 'soat' }}>/soat</option></select></td>
+      <td><select name="{{ k }}person" style="max-width:150px"><option value="">— ulanmagan —</option>
+        {% for p in people %}<option value="{{ p.id }}" {{ 'selected' if u.person_id == p.id }}>{{ p.name }}{{ ' ✓' if p.chat_id }}</option>{% endfor %}</select>
+        {% set pp = people_by_id.get(u.person_id) %}{% if pp %}<br><small class="{{ 'good' if pp.chat_id else 'muted' }}">{{ 'Telegram ulangan' if pp.chat_id else 'botga ulanmagan' }}</small>{% endif %}</td>
+      <td class="r">{% if u.oylik_turi == 'fiks' and u.fiks_oylik %}<b>{{ h.jami|pul }}</b><br>
+        <small class="muted">{{ h.kelgan }} kun{% if h.shtraf %} · shtraf −{{ h.shtraf|pul }}{% endif %}</small>
+        {% elif u.oylik_turi == 'foiz' %}<a class="rowlink" href="/oylik">Shifokor oyligi →</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+    </tr>
+  {% else %}<tr><td colspan="10" class="muted">Barmoq izi agenti hali xodimlar ro'yxatini yubormagan.</td></tr>{% endfor %}</tbody>
+</table></div>
+<datalist id="kontragentlar">{% for n in kontragentlar %}<option value="{{ n }}">{% endfor %}</datalist>
+{% if users %}<p style="margin-top:10px"><label>Kunlik davomat hisoboti guruhga soat <input type="time" name="hisobot_vaqti" value="{{ hisobot_vaqti }}"></label> da</p>
+<button class="primary" type="submit">Saqlash</button>{% endif %}
+</form>
+<p class="note">Shifokorlar (foiz) oyligining Moliya bilan solishtiruvi avvaldan bor: «7. Oylik noto'g'ri yozildi» signali, bog'lash —
+  <a class="rowlink" href="/kontragent-guruhlar">Kontragent guruhlari</a>. Fiks oylikli xodimga Cliniccards'da davri (dan–gacha) bilan
+  oylik yozilsa va u barmoq izi bo'yicha hisobdan 1 000 so'mdan ko'p farq qilsa — «9. Fiks oylik farqi» signali chiqadi.</p>
+<style>
+.xwrap { overflow-x:auto; max-width:100%; width:100%; border:1px solid var(--line); border-radius:12px; background:var(--surface) }
+.xtab { width:max-content; min-width:100%; border-collapse:collapse; font-size:13px }
+.xtab th { background:var(--surface-2); color:var(--muted); font-weight:600; text-align:left; padding:8px; white-space:nowrap }
+.xtab td { padding:6px 8px; border-top:1px solid var(--line); vertical-align:middle }
+.xtab .r { text-align:right } .xtab select, .xtab input { font-size:13px }
+.xtab tbody tr:hover td { background:color-mix(in srgb, var(--accent-soft) 40%, var(--surface)) }
+.good { color:var(--good) }
+</style>
+{% endblock %}

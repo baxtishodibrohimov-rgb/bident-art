@@ -41,10 +41,10 @@ TUR_UZ = {  # to'lov nazorati (1–8) va qo'shimcha signallar — dasturda va Te
     "oylik_xato": "7. Oylik noto'g'ri yozildi", "katta_qarz": "8. Katta qarz",
     "boshqa_bemor": "Boshqa shifokorning bemori", "orqa_sana": "Orqa sana bilan to'lov",
     "akt_shifokor": "Akt boshqa shifokor nomida", "ish_kamaydi": "Bajarilgan ish kamaydi",
-    "takror_xarajat": "Takror xarajat", "kop_ozgarish": "Ko'p o'zgarish", "eski_sana": "To'lov eski sana bilan"}
+    "takror_xarajat": "Takror xarajat", "oylik_fiks": "9. Fiks oylik farqi", "kop_ozgarish": "Ko'p o'zgarish", "eski_sana": "To'lov eski sana bilan"}
 OYLIK_FARQ = 1000      # oylik schyoti va ishlab topilgan ulush farqi shundan ko'p bo'lsa — signal
 TOLOV_NAZORATI = ("oylik_haftasi", "tolov_shifokor", "ikki_marta", "qabulsiz", "tolov_ozgardi", "akt_kamaydi",
-                  "oylik_xato", "katta_qarz")
+                  "oylik_xato", "katta_qarz", "oylik_fiks")
 EXTRA = ("shifokor_id", "shifokor", "ulush", "davr", "qoshimcha")
 MAX_LOST = 25          # bir yo'la shundan ko'p yozuv yo'qolsa — bitta umumiy signal (ko'chirish o'zgargan bo'lishi mumkin)
 
@@ -416,6 +416,38 @@ class Finder:
                      x["farq"], txt, old=st == "old", shifokor_id=x["doctor_id"], shifokor=x["doctor"], ulush=x["ulush"],
                      davr=f"{x['dan']}|{x['gacha']}")
 
+    # fiks oylik: Cliniccards'da davri bilan yozilgan oylik ≠ barmoq izi bo'yicha hisob (faqat qo'shiladi, boshqasiga tegmaydi)
+    def fixed_salary(self) -> None:
+        if self.db is None:
+            return
+        import barmoq
+        boshi = (self.db.meta("davomat_boshi") or "9999")[:10]
+        for u in self.db.q("SELECT * FROM qurilma_users WHERE oylik_turi='fiks' AND fiks_oylik>0 AND kontragent IS NOT NULL"):
+            rows = _rows(self.conn, """SELECT period_from a, period_to b, max(date) d, sum(amount) s, group_concat(id) ids
+                                       FROM spendings WHERE trim(supplier)=trim(?) AND period_from IS NOT NULL AND period_from<>''
+                                       GROUP BY substr(period_from,1,10), substr(coalesce(period_to, period_from),1,10)""",
+                         (u["kontragent"],))
+            for r in rows:
+                a, b = str(r["a"])[:10], str(r["b"] or r["a"])[:10]
+                if a < boshi:                  # barmoq izi yozuvi yo'q davr — solishtirib bo'lmaydi
+                    continue
+                st = self.status(r["d"], r["d"])
+                if not st:
+                    continue
+                h = barmoq.fixed_salary(self.db, u["serial"], u["user_id"], a, b)
+                farq = round(h["jami"] - (r["s"] or 0))
+                if abs(farq) <= OYLIK_FARQ:
+                    continue
+                kim = u["name"] or u["kontragent"]
+                txt = "\n".join([f"🚨 {TUR_UZ['oylik_fiks']}", f"Xodim: {kim} (kontragent «{u['kontragent']}»)",
+                                  f"Davr: {dmy(a)}–{dmy(b)}, oylik yozilgan: {dmy(r['d'])}",
+                                  f"Barmoq izi bo'yicha: {h['kelgan']} kun × kunlik (oylik {pul(h['fiks'])}) = {pul(h['hisob'])}"
+                                  + (f", shtraf −{pul(h['shtraf'])}" if h["shtraf"] else "") + f" → {pul(h['jami'])} so'm",
+                                  f"Yozilgan (Cliniccards): {pul(r['s'])} so'm",
+                                  f"Farq: {pul(farq)} so'm — " + ("kam yozilgan." if farq > 0 else "ko'p yozilgan.")])
+                self.add("oylik_fiks", f"{u['serial']}|{u['user_id']}|{a}|{b}|{round(r['s'] or 0)}", None, str(r["d"])[:10],
+                         farq, txt, old=st == "old", shifokor=kim, ulush=h["jami"], davr=f"{a}|{b}")
+
     # katta qarz: har dushanba bitta ro'yxat
     def debts(self, qarz_min: float, kun: int, week: str | None) -> None:
         from datetime import date as _d, timedelta as _t
@@ -525,6 +557,7 @@ def _run(f: Finder, first: bool | None, db: DB | None, week: str | None) -> None
     f.twice()
     f.no_visit()
     f.salary()
+    f.fixed_salary()
     if week:
         f.debts(*debt_settings(db), week)
     f.other_patient()
