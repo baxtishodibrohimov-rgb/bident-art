@@ -279,6 +279,9 @@ def test_davomat_grid_and_nav(monkeypatch, web):
     assert "Davomat grafigi" in page and "Baxtishod" in page and "Shifokor" in page
     assert "Barmoq izi sozlamalarini ochish" in c.get("/sozlamalar").text or True
     assert "← Sozlamalar" in c.get("/barmoq-izi").text
+    import app as webapp
+    tpl = webapp.templates.env.from_string('{% include "_davomat_grid.html" %}')
+    assert "08:10" in tpl.render(g=g, farq=0)
 
 
 def test_moliya_toifa():

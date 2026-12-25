@@ -24,4 +24,11 @@
     <span class="v num">{{ o.profit|pul }}{% if o.profit is not none %}<small>so'm</small>{% endif %}</span>
     <span class="hint">To'lovlardan keyin qolgan pul · tafsilot →</span></a>
 </div>
+{% if g %}
+<section class="panel" style="margin-top:18px">
+  <div class="titlerow"><h2 style="margin:0">📅 Davomat grafigi — {{ oy }}</h2>
+    <a class="btn" href="/davomat?oy={{ oy }}">To'liq · boshqa oylar →</a></div>
+  {% include "_davomat_grid.html" %}
+</section>
+{% endif %}
 {% endblock %}

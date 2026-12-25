@@ -187,18 +187,6 @@ def api_error(request: Request, exc: CliniccardsError):
 
 
 @app.on_event("startup")
-def signals_zero_once():
-    """Bir martalik: 25.12.2026 dagi barcha ko'rilmagan signallar «ko'rildi» (foydalanuvchi so'radi: hisoblagich 0)."""
-    try:
-        db = sklad_routes.get_db()
-        if not db.meta("signallar_nol_20261225"):
-            db.run("UPDATE signallar SET korildi=1 WHERE korildi=0")
-            db.set_meta("signallar_nol_20261225", "1")
-    except Exception as e:
-        print("Signallarni 0 ga tushirib bo'lmadi:", e, flush=True)
-
-
-@app.on_event("startup")
 def warm_cache():
     """Server ishga tushganda butun davr ma'lumotini fonda yuklab qo'yadi, birinchi sahifa tez ochilsin."""
     if not os.environ.get("CLINICCARDS_TOKEN"):
@@ -236,7 +224,16 @@ def index(request: Request, p: Period = Depends(get_period), _=Depends(auth)):
         p = Period(t, t)   # standart: bugun
     o = service().overview(p, staff_salary(p))
     signals = sklad_routes.get_db().one("SELECT COUNT(*) AS n FROM signallar WHERE korildi=0 AND tarixiy=0")["n"]
-    return templates.TemplateResponse(request, "index.html", {"o": o, "signals": signals, **nav("bosh"),
+    import barmoq
+    from datetime import date as _date
+    oy = _date.today().strftime("%Y-%m")
+    try:
+        g = barmoq.grid(sklad_routes.get_db(), oy)
+        g = g if g["rows"] else None
+    except Exception:
+        g = None
+    return templates.TemplateResponse(request, "index.html", {"o": o, "signals": signals, "g": g, "oy": oy,
+                                                              "farq": 0, **nav("bosh"),
                                                               **period_context(p)})
 
 
@@ -422,7 +419,7 @@ def attendance_grid(request: Request, oy: str = "", _=Depends(auth)):
     nxt = f"{y + (m == 12)}-{m % 12 + 1:02d}"
     return templates.TemplateResponse(request, "davomat.html", {
         "g": barmoq.grid(sklad_routes.get_db(), oy), "oy": oy, "prev": prev, "next": nxt,
-        "farq": int(sklad_routes.get_db().meta("davomat_farq") or 0), **nav("davomat")})
+        "farq": int(sklad_routes.get_db().meta("davomat_farq") or 0), **nav("bosh")})
 
 
 @app.post("/barmoq-izi/bogla")
