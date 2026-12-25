@@ -250,11 +250,14 @@ def save_staff(db: DB, form: dict) -> int:
             summa = max(0, int(re.sub(r"\D", "", d.get("summa", "")) or 0))
         except ValueError:
             summa = 0
-        wid = d.get("worker", "")
-        db.run("""UPDATE qurilma_users SET guruh=?, kelish=?, ketish=?, shtraf_summa=?, shtraf_birlik=?, worker_id=?
+        db.run("""UPDATE qurilma_users SET guruh=?, kelish=?, ketish=?, shtraf_summa=?, shtraf_birlik=?
                   WHERE serial=? AND user_id=?""",
                (d.get("guruh") if d.get("guruh") in GURUHLAR else None, _hm(d.get("kelish")), _hm(d.get("ketish")),
-                summa, "soat" if d.get("birlik") == "soat" else "daqiqa", int(wid) if wid.isdigit() else None, serial, uid))
+                summa, "soat" if d.get("birlik") == "soat" else "daqiqa", serial, uid))
+        if "worker" in d:                   # bot davomati bilan solishtirish (ixtiyoriy)
+            wid = d["worker"]
+            db.run("UPDATE qurilma_users SET worker_id=? WHERE serial=? AND user_id=?",
+                   (int(wid) if wid.isdigit() else None, serial, uid))
         n += 1
     return n
 
@@ -361,3 +364,47 @@ kalit = {token(db)}
 ; necha daqiqada bir qurilmadan o'qiladi
 har_daqiqa = 5
 """
+
+
+def grid(db: DB, oy: str) -> dict:
+    """Davomat grafigi: oy (YYYY-MM) × xodim — har kuni kelgan/ketgan vaqti, ishlagan soati, kechikish.
+    Izlar navbatma-navbat juftlanadi, 2 daqiqa ichidagi takror bosish tashlanadi."""
+    import calendar
+    y, m = int(oy[:4]), int(oy[5:7])
+    ndays = calendar.monthrange(y, m)[1]
+    kunlar = [date(y, m, d) for d in range(1, ndays + 1)]
+    v = "COALESCE(real_vaqt, vaqt)"
+    punches: dict = {}
+    for r in db.q(f"SELECT serial, user_id, {v} t FROM qurilma_loglari WHERE substr({v},1,7)=? ORDER BY t", (oy,)):
+        lst = punches.setdefault((r["serial"], r["user_id"]), {}).setdefault(r["t"][:10], [])
+        if lst and (datetime.fromisoformat(r["t"]) - datetime.fromisoformat(lst[-1])).total_seconds() < TAKROR_DAQ * 60:
+            continue
+        lst.append(r["t"])
+    fines_m = {(f["serial"], f["user_id"], f["kun"]): f for f in
+               db.q("SELECT * FROM davomat_shtraf WHERE substr(kun,1,7)=?", (oy,))}
+    rows = []
+    for u in db.q("SELECT * FROM qurilma_users ORDER BY CASE guruh WHEN 'Shifokor' THEN 1 WHEN 'Hamshira' THEN 2 "
+                  "WHEN 'Shogird' THEN 3 WHEN 'Texnik' THEN 4 ELSE 5 END, name"):
+        k = (u["serial"], u["user_id"])
+        per = punches.get(k, {})
+        if not per and not u["guruh"]:
+            continue
+        cells, jami_soat, kech = [], 0.0, 0
+        for d in kunlar:
+            iz = per.get(d.isoformat(), [])
+            f = fines_m.get((u["serial"], u["user_id"], d.isoformat()))
+            if not iz:
+                cells.append(None)
+                continue
+            soat, toq = pairs(iz)
+            jami_soat += soat
+            kerak = _hm(u["kelish"])
+            late = f["daqiqa"] if f else (0 if not kerak or iz[0][11:16] <= kerak else None)
+            if f:
+                kech += 1
+            cells.append({"keldi": iz[0][11:16], "ketdi": iz[-1][11:16] if len(iz) > 1 else "", "soat": soat,
+                          "toq": toq, "n": len(iz), "kech": late, "shtraf": f["summa"] if f else 0})
+        rows.append({"kim": u["name"] or "№" + u["user_id"], "guruh": u["guruh"] or "", "kelish": u["kelish"] or "",
+                     "ketish": u["ketish"] or "", "cells": cells, "kun": sum(1 for c in cells if c),
+                     "soat": round(jami_soat, 1), "kech": kech, "qarz": qarz(db, u["serial"], u["user_id"])})
+    return {"kunlar": kunlar, "rows": rows}

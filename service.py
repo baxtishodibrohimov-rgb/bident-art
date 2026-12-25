@@ -319,10 +319,12 @@ class Service:
     def material_detail(self, period) -> list[details.Group]:
         return details.expenses_by_recipient(finance.split_spendings(self.spendings(period))["material"])
 
-    def invoice_detail(self, period: Period) -> list[details.Group]:
+    def invoice_detail(self, period: Period, all_recipients: bool = False) -> list[details.Group]:
         """Kontragentlar (Cliniccards «Контрагенты» kabi, oluvchi bo'yicha): kamida bitta kontragent schyoti bor
         oluvchi — uning BARCHA schyotlari bilan (balans Cliniccards bilan bir xil chiqishi uchun). Faqat oylik
         (shifokor/assistent), xodimga berilgan pul yoki «Ishxona» schyotlari bor oluvchi chiqarib tashlanadi."""
+        if all_recipients:      # Moliya: oylik va ishxona ham (4 toifa: Oylik, Laboratoriya, Material, Boshqa)
+            return details.expenses_by_recipient(self._spendings_history(period))
         groups, _skip = self._counterparty_groups(period)
         return groups
 
@@ -341,10 +343,11 @@ class Service:
             return [row for a, b, rows in parts for row in sana.normalize([dict(r) for r in rows], a, b, order=order)]
         return self._cached(f"cash-flow:{p.start}:{p.end}", load)
 
-    def counterparty_payments(self, p: Period, groups: list[details.Group] | None = None) -> list[material_payments.Payment]:
+    def counterparty_payments(self, p: Period, groups: list[details.Group] | None = None,
+                              all_recipients: bool = False) -> list[material_payments.Payment]:
         invoices = (row for group in groups or () for row in group.rows)
         try:
-            _groups, skip = self._counterparty_groups(p)
+            _groups, skip = (None, set()) if all_recipients else self._counterparty_groups(p)
         except CliniccardsError:
             skip = set()
         return material_payments.counterparty_payments(self._cash_flow(p), p, invoices, skip)

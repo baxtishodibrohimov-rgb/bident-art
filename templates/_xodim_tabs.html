@@ -2,7 +2,6 @@
 <nav class="xtabs noprint" aria-label="Xodimlar">
   <a href="/shifokorlar" class="{{ 'on' if xp.startswith('/shifokor') or xp.startswith('/maosh') }}">🩺 Shifokorlar</a>
   <a href="/oylik" class="{{ 'on' if xp.startswith('/oylik') }}">💰 Shifokor oyligi</a>
-  <a href="/xodimlar{% if q is defined %}?{{ q }}{% endif %}" class="{{ 'on' if xp in ('/xodimlar', '/grafik', '/vazifalar', '/barmoq-izi') }}">👩‍⚕️ Hamshiralar</a>
 </nav>
 <style>
 .xtabs { display:flex; gap:6px; margin:0 0 12px; border-bottom:2px solid var(--line); }

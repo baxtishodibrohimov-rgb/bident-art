@@ -225,7 +225,7 @@ def test_web(svc, tmp_path, monkeypatch):
     assert r.headers["location"] == "/shifokorlar?oy=2026-11&ochiq=501#d-501"
     assert c.get("/excel?oy=2026-11&shifokor=501").content[:2] == b"PK"
     assert "Qarzdorlar" not in c.get("/").text and ">Xodimlar<" in c.get("/").text
-    assert "🩺 Shifokorlar" in c.get("/shifokorlar?oy=2026-11").text and "👩‍⚕️ Hamshiralar" in c.get("/shifokorlar?oy=2026-11").text
+    assert "🩺 Shifokorlar" in c.get("/shifokorlar?oy=2026-11").text and "👩‍⚕️ Hamshiralar" not in c.get("/shifokorlar?oy=2026-11").text
     # sozlamalar: klinika 20%, shifokorlar 25% (standart); o'zgartirilsa hisob shunga o'tadi
     r = c.get("/sozlamalar")
     assert r.status_code == 200 and 'name="klinika" value="20"' in r.text and 'name="doc_502" value="25"' in r.text
@@ -447,14 +447,16 @@ def test_finance_shows_counterparties_without_salaries_and_office(svc, monkeypat
     c.post("/login", data={"login": "admin", "parol": "maxfiy"})
     res = c.get("/moliya")
     assert res.status_code == 200 and '<a href="/moliya" aria-current="page">Moliya</a>' in res.text
-    assert len(res.context["rows"]) == 3
-    assert res.context["total"] == 1150000 and res.context["paid"] == 800000
+    assert 'data-toifa="Oylik"' in res.text and 'data-toifa="Laboratoriya"' in res.text
+    # 25.12.2026 dan: Moliya — barcha oluvchilar (oylik va ishxona ham), 4 toifa filtri bilan
+    assert len(res.context["rows"]) == 6
+    assert res.context["total"] == 1410000 and res.context["paid"] == 1060000
     assert res.context["balance"] == -350000
-    assert all(value in res.text for value in ("#70", "#71", "#73", "Oluvchi ko&#39;rsatilmagan"))
-    assert not any(value in res.text for value in ("#72", "#74", "#75", "Xodim A", "Shifokor X"))
+    assert all(value in res.text for value in ("#70", "#71", "#73", "#72", "#74", "#75", "Xodim A", "Shifokor X"))
+    assert res.context["toifa_totals"]["Material"] == 1100000 and res.context["toifa_totals"]["Boshqa"] == 310000
 
     month = c.get("/moliya?oy=2026-11")
-    assert month.status_code == 200 and month.context["total"] == 550000
+    assert month.status_code == 200 and month.context["total"] == 810000
     assert "#70" not in month.text and "Barcha davrlar" in month.text
     assert "Xodim A" not in c.get("/material?oy=2026-11").text
 
@@ -495,7 +497,7 @@ def test_finance_balance_matches_cliniccards(svc, monkeypatch):
     c.post("/login", data={"login": "admin", "parol": "maxfiy"})
     res = c.get("/moliya")
     st = res.context["statements"]
-    assert list(st) == ["jahongir"]                                   # Havoxon (faqat oylik) — yo'q
+    assert list(st) == ["havoxon", "jahongir"]                        # Havoxon (oylik) ham — «Oylik» toifasida
     j = st["jahongir"]
     assert j.invoices.total == 18690200 and j.paid_total == 11270200 and j.balance == -7420000
     assert sorted(p.date for p in j.payments) == ["2026-03-05", "2026-03-11", "2026-09-10", "2026-10-04"]
@@ -585,8 +587,8 @@ def test_finance_excludes_staff_payments(svc, monkeypatch):
     c = _client(svc, monkeypatch)
     c.post("/login", data={"login": "admin", "parol": "maxfiy"})
     history = c.get("/moliya")
-    assert set(history.context["statements"]) == {"lab b"}
-    assert history.context["paid"] == 4000 and not history.context["rows"]
+    assert {"lab b", "xodim a"} <= set(history.context["statements"])   # 25.12.2026 dan oylik ham ko'rinadi
+    assert len(history.context["rows"]) == 1
 
 
 def test_material_payments_follow_payment_date_and_debt_follows_invoice(svc, monkeypatch):

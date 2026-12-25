@@ -22,6 +22,14 @@
 </div>
 {% if is_finance and payments_error %}<p class="warnbox" role="status">Cliniccards kassa operatsiyalarini yuklab bo'lmadi. Hisobda mavjud schyot to'lovlari ko'rsatilgan.</p>{% endif %}
 <p class="note">{% if is_finance %}Jami to'lovga schyotga bog'langan va bog'lanmagan so'm to'lovlari kiradi. Balans — jami to'lovdan schyotlar summasi ayrilgani.{% if not full_history %} Sanasiz to'lovlar barcha davrlar hisobotida ko'rinadi.{% endif %}{% else %}Balans = to'langan − schyot summasi. Minus — qarz, yashil 0 — qarz yo'q, plus — klinika foydasiga qoldiq.{% endif %}</p>
+{% if groups and is_finance %}
+<nav class="ttabs noprint" aria-label="Toifa">
+  <button type="button" class="on" data-toifa="">Barchasi <b class="num">{{ toifa_totals.values()|sum|pul }}</b></button>
+  {% for t in toifalar %}<button type="button" data-toifa="{{ t }}">{{ t }} <b class="num">{{ toifa_totals[t]|pul }}</b></button>{% endfor %}
+</nav>
+<style>.ttabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}.ttabs button{padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card,#fff);cursor:pointer;font:inherit}
+.ttabs button b{display:block;font-size:13px;font-weight:600}.ttabs button.on{border-color:var(--accent,#2b7bb9);box-shadow:inset 0 0 0 1px var(--accent,#2b7bb9)}</style>
+{% endif %}
 {% if groups %}
 <form class="controls" id="mFilter" onsubmit="return false">
   <input class="btn" id="mq" placeholder="{{ 'Oluvchi, sana, schyot raqami, izoh' if is_finance else 'Qidirish: kimga, nima uchun, izoh' }}" aria-label="Qidirish" style="flex:1;min-width:200px">
@@ -57,6 +65,7 @@
     {% set label = 'Qaytarilgan' if r.amount < 0 else ("Schyot to'lovi" if r.invoice_id or r.operation_type == 'SCHYOT' else ("Schyotsiz to'lov" if r.standalone else "Kassa to'lovi")) %}
     {% set day = r.date.split('-')|reverse|join('.') if r.date else '—' %}
     <tr data-payment="1" data-date="{{ r.date }}" data-cat="{{ r.category }}" data-sub="{{ r.subcategory }}"
+        data-toifa="{{ toifa_of(g.name, r.category, r.subcategory, okeys) if is_finance }}"
         data-amount="{{ r.amount }}" data-paid="{{ r.amount }}" data-balance=""
         data-credit="{{ r.amount if r.currency in uzs_currencies else 0 }}"
         data-text="{{ (g.name ~ ' ' ~ r.recipient ~ ' ' ~ r.cash_desk ~ ' ' ~ r.note ~ ' ' ~ r.invoice_id ~ ' ' ~ r.category ~ ' ' ~ r.subcategory ~ ' ' ~ r.date ~ ' ' ~ day ~ ' ' ~ label)|lower }}">
@@ -68,12 +77,13 @@
       <td class="r">—</td>
     </tr>
     {% else %}<tr data-date="{{ r.date }}" data-cat="{{ r.cat }}" data-sub="{{ r.sub }}"
+        data-toifa="{{ toifa_of(g.name, r.cat, r.sub, okeys) if is_finance }}"
         data-amount="{{ r.amount }}" data-paid="{{ r.paid }}" data-balance="{{ r.balance }}"
         data-credit="{{ 0 if is_finance else r.paid }}"
         data-text="{{ (r.cat ~ ' ' ~ r.sub ~ ' ' ~ g.name ~ ' ' ~ r.supplier ~ ' ' ~ r.note ~ ' ' ~ r.id ~ ' ' ~ r.date ~ ' ' ~ (r.date.split('-')|reverse|join('.')))|lower }}">
       <td class="num">{% if r.date %}{{ r.date[8:10] }}.{{ r.date[5:7] }}.{{ r.date[:4] }}{% else %}—{% endif %}
         {% if is_finance and r.id %}<br><span class="muted">#{{ r.id }}</span>{% endif %}</td>
-      <td>{{ r.cat }}</td><td>{{ r.sub }}</td><td class="muted">{{ r.note }}</td>
+      <td>{{ r.cat }}</td><td>{{ r.sub }}{% if is_finance and odd_salary(g.name, r.cat, r.sub, okeys) %} <span class="bad" title="Oylik deb yozilgan, lekin oluvchi oylik ro'yxatida yo'q">⚠</span>{% endif %}</td><td class="muted">{{ r.note }}</td>
       <td class="r"{% if r.amount < 0 %} style="color:var(--good)" title="Qaytarilgan"{% endif %}>{{ r.amount|pul }}</td>
       <td class="r">{% if is_finance %}—{% elif r.payments %}<details class="material-payments"><summary title="To'lov tafsilotlari">{{ r.paid|pul }}</summary>
         <ul>{% for payment in r.payments %}<li>{{ payment.cash_desk or 'Kassa' }} <b>{{ payment.amount|pul }}</b></li>{% endfor %}</ul>
@@ -110,6 +120,7 @@
 
   function apply() {
     const query = $('mq').value.trim().toLowerCase();
+    const toifa = (document.querySelector('.ttabs .on') || {dataset: {}}).dataset.toifa || '';
     const category = $('mcat').value, purpose = $('msub').value, recipient = $('msup').value;
     const min = $('mmin').value === '' ? -Infinity : cents($('mmin').value);
     const max = $('mmax').value === '' ? Infinity : cents($('mmax').value);
@@ -119,7 +130,7 @@
       let groupCount = 0, groupSum = 0, groupPaid = 0, groupVisible = 0;
       for (const row of rows) {
         const d = row.dataset, amount = cents(d.amount);
-        const matches = matchesRecipient && (!query || d.text.includes(query)) && (!category || d.cat === category)
+        const matches = matchesRecipient && (!query || d.text.includes(query)) && (!category || d.cat === category) && (!toifa || d.toifa === toifa)
           && (!purpose || d.sub === purpose) && amount >= min && amount <= max;
         row.hidden = !matches;
         if (!matches) continue;
@@ -149,13 +160,18 @@
   }
 
   ['mq', 'mmin', 'mmax'].forEach(id => $(id).addEventListener('input', apply));
+  document.querySelectorAll('.ttabs button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.ttabs button').forEach(x => x.classList.toggle('on', x === b));
+    apply();
+  }));
   ['mcat', 'msub'].forEach(id => $(id).addEventListener('change', apply));
   $('msup').addEventListener('change', () => {
     apply();
     const group = groups.find(({box}) => box.dataset.materialGroup === $('msup').value);
     if (group) group.box.open = true;
   });
-  $('mclear').addEventListener('click', () => { form.reset(); $('msup').value = ''; apply(); });
+  $('mclear').addEventListener('click', () => { form.reset(); $('msup').value = '';
+    document.querySelectorAll('.ttabs button').forEach((x, i) => x.classList.toggle('on', i === 0)); apply(); });
   if ($('msup').value) apply();
   sortButtons.forEach(button => button.addEventListener('click', () => {
     const field = button.dataset.sort;

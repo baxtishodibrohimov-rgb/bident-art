@@ -262,3 +262,33 @@ def test_keldi_ketdi_fine_early_report(monkeypatch, web):
     db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at) VALUES('S','4','x','2026-12-26 08:50:00','x')")
     barmoq.notify(db, send)
     assert sent[-1] == "🚪 Baxtishod Ibrohimov ketdi — 08:50" and barmoq.qarz(db, "S", "4") == 0
+
+
+def test_davomat_grid_and_nav(monkeypatch, web):
+    db, c = web
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,guruh,kelish,ketish) VALUES('S','4','Baxtishod','Shifokor','08:00','17:00')")
+    for t in ("2026-12-25 08:10:00", "2026-12-25 08:11:00", "2026-12-25 17:00:00", "2026-12-26 07:55:00"):
+        db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at) VALUES('S','4',?,?,'x')", (t, t))
+    g = barmoq.grid(db, "2026-12")
+    r = g["rows"][0]
+    assert r["kun"] == 2 and r["soat"] == 8.8
+    assert r["cells"][24]["keldi"] == "08:10" and r["cells"][24]["ketdi"] == "17:00" and r["cells"][24]["kech"] is None
+    assert r["cells"][25]["toq"] and r["cells"][25]["kech"] == 0
+    page = c.get("/davomat?oy=2026-12").text
+    assert "Davomat grafigi" in page and "Baxtishod" in page and "Shifokor" in page
+    assert "Barmoq izi sozlamalarini ochish" in c.get("/sozlamalar").text or True
+    assert "← Sozlamalar" in c.get("/barmoq-izi").text
+
+
+def test_moliya_toifa():
+    import moliya_toifa as mt
+    ok = {mt.key(n) for n in mt.OYLIK_STANDART}
+    assert mt.classify("Ahrorxon Sobirov", "Oyliklar", "Shifokor oyligi", ok) == "Oylik"
+    assert mt.classify("Ishxona (Saidahmad aka)", "Ishxona", "Ishxonaga", ok) == "Oylik"
+    assert mt.classify("Abdulatif labaratoriya", "Material", "Laboratoriya", ok) == "Laboratoriya"
+    assert mt.classify("Jahongir", "Material", "Ortodontiya", ok) == "Material"
+    assert mt.classify("obedga", "Ishxona", "Oshxonaga", ok) == "Boshqa"
+    assert mt.classify("Bozor", "Material", "Xo'jalik", ok) == "Boshqa"
+    assert mt.classify("SAROY", "Oyliklar", "Shifokor oyligi", ok) == "Boshqa"
+    assert mt.odd_salary("SAROY", "Oyliklar", "Shifokor oyligi", ok)

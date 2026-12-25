@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Davomat grafigi — {{ oy }}{% endblock %}
+{% block content %}
+{% set oylar = ["Yanvar","Fevral","Mart","Aprel","May","Iyun","Iyul","Avgust","Sentabr","Oktabr","Noyabr","Dekabr"] %}
+<div class="titlerow"><h1>Davomat grafigi</h1>
+  <div class="controls">
+    <a class="btn" href="/davomat?oy={{ prev }}">←</a>
+    <b style="padding:0 8px">{{ oylar[oy[5:7]|int - 1] }} {{ oy[:4] }}</b>
+    <a class="btn" href="/davomat?oy={{ next }}">→</a>
+    <a class="btn" href="/barmoq-izi">⚙ Barmoq izi sozlamalari</a>
+  </div>
+</div>
+<p class="muted" style="margin:-4px 0 10px">Barmoq izi bo'yicha: har katakda kelgan–ketgan vaqti. Izlar navbatma-navbat keldi/ketdi hisoblanadi.
+  <span class="dlate">qizil</span> — kech kelgan, <span class="dodd">sariq</span> — «ketdi» belgilanmagan.
+  {% if farq %}<b>Qurilma soati noto'g'ri — vaqtlar dastur tomonidan to'g'rilangan, shtraf hisoblanmayapti.</b>{% endif %}</p>
+<div class="scroll"><table class="dgrid">
+  <thead><tr><th class="dname">Xodim</th>{% for d in g.kunlar %}<th class="{{ 'dwe' if d.weekday() == 6 }}">{{ d.day }}<br><small>{{ ["Du","Se","Ch","Pa","Ju","Sh","Ya"][d.weekday()] }}</small></th>{% endfor %}
+    <th class="r">Kun</th><th class="r">Soat</th><th class="r">Kech</th><th class="r">Qarz</th></tr></thead>
+  <tbody>{% set ns = namespace(gr=None) %}{% for r in g.rows %}
+    {% if r.guruh != ns.gr %}{% set ns.gr = r.guruh %}<tr class="dgr"><td colspan="{{ g.kunlar|length + 5 }}">{{ r.guruh or 'Guruh berilmagan' }}</td></tr>{% endif %}
+    <tr><td class="dname"><b>{{ r.kim }}</b>{% if r.kelish %}<br><small class="muted">{{ r.kelish }}–{{ r.ketish or '?' }}</small>{% endif %}</td>
+      {% for c in r.cells %}{% set d = g.kunlar[loop.index0] %}
+        {% if c %}<td class="dc {{ 'dlate' if c.kech else ('dodd' if c.toq else 'dok') }}" title="{{ c.n }} ta iz{% if c.kech %}, {{ c.kech }} daqiqa kech{% endif %}{% if c.shtraf %}, shtraf {{ c.shtraf|pul }}{% endif %}">
+          {{ c.keldi }}{% if c.ketdi %}<br>{{ c.ketdi }}{% endif %}</td>
+        {% else %}<td class="dc {{ 'dwe' if d.weekday() == 6 }}">·</td>{% endif %}
+      {% endfor %}
+      <td class="r">{{ r.kun }}</td><td class="r">{{ r.soat }}</td><td class="r">{{ r.kech or '' }}</td>
+      <td class="r {{ 'bad' if r.qarz }}">{{ r.qarz|pul if r.qarz else '' }}</td></tr>
+  {% else %}<tr><td colspan="{{ g.kunlar|length + 5 }}" class="muted">Bu oyda barmoq izi yozuvi yo'q.</td></tr>{% endfor %}</tbody>
+</table></div>
+<style>
+.dgrid { font-size:12px; border-collapse:collapse }
+.dgrid th, .dgrid td { padding:3px 4px; text-align:center; border:1px solid var(--line); white-space:nowrap }
+.dgrid .dname { text-align:left; position:sticky; left:0; background:var(--card, #fff); z-index:1; min-width:150px }
+.dgrid .dgr td { text-align:left; font-weight:700; background:var(--soft, #f3f5f8) }
+.dgrid .dok { background:#e8f6ec } .dlate { background:#fde2e2; color:#a11 } .dodd { background:#fff4d6 }
+.dgrid .dwe { background:#f4f4f4; color:#999 }
+</style>
+{% endblock %}

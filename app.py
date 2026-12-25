@@ -187,6 +187,18 @@ def api_error(request: Request, exc: CliniccardsError):
 
 
 @app.on_event("startup")
+def signals_zero_once():
+    """Bir martalik: 25.12.2026 dagi barcha ko'rilmagan signallar «ko'rildi» (foydalanuvchi so'radi: hisoblagich 0)."""
+    try:
+        db = sklad_routes.get_db()
+        if not db.meta("signallar_nol_20261225"):
+            db.run("UPDATE signallar SET korildi=1 WHERE korildi=0")
+            db.set_meta("signallar_nol_20261225", "1")
+    except Exception as e:
+        print("Signallarni 0 ga tushirib bo'lmadi:", e, flush=True)
+
+
+@app.on_event("startup")
 def warm_cache():
     """Server ishga tushganda butun davr ma'lumotini fonda yuklab qo'yadi, birinchi sahifa tez ochilsin."""
     if not os.environ.get("CLINICCARDS_TOKEN"):
@@ -395,7 +407,22 @@ def device_page(request: Request, dan: str = "", gacha: str = "", _=Depends(auth
         "guruhlar": barmoq.GURUHLAR, "fines": barmoq.fines(db), "debts": barmoq.debts(db),
         "hisobot_vaqti": db.meta("davomat_hisobot_vaqti") or "21:00",
         "workers": db.q("SELECT id, full_name FROM workers WHERE active=1 ORDER BY full_name"), "exe": agent.exists(),
-        "url": _public_url(request), "section": "xodimlar"})
+        "url": _public_url(request), "section": "sozlamalar"})
+
+
+@app.get("/davomat")
+def attendance_grid(request: Request, oy: str = "", _=Depends(auth)):
+    import barmoq
+    import re as _re
+    from datetime import date as _date
+    if not _re.fullmatch(r"\d{4}-\d{2}", oy or ""):
+        oy = _date.today().strftime("%Y-%m")
+    y, m = int(oy[:4]), int(oy[5:7])
+    prev = f"{y - (m == 1)}-{(m - 2) % 12 + 1:02d}"
+    nxt = f"{y + (m == 12)}-{m % 12 + 1:02d}"
+    return templates.TemplateResponse(request, "davomat.html", {
+        "g": barmoq.grid(sklad_routes.get_db(), oy), "oy": oy, "prev": prev, "next": nxt,
+        "farq": int(sklad_routes.get_db().meta("davomat_farq") or 0), **nav("davomat")})
 
 
 @app.post("/barmoq-izi/bogla")
@@ -614,16 +641,24 @@ def finance_invoices(request: Request, oy: str | None = None, dan: str | None = 
     history = svc.spending_history_period()
     p = get_period(oy, dan, gacha) if filtered else history
     source_period = Period(min(history.start, p.start), max(history.end, p.end))
-    groups = svc.invoice_detail(source_period)
+    groups = svc.invoice_detail(source_period, all_recipients=True)
     payments_error = False
     try:
-        payments = svc.counterparty_payments(source_period, groups)
+        payments = svc.counterparty_payments(source_period, groups, all_recipients=True)
     except CliniccardsError:
         payments = []
         payments_error = True
     full_history = p == source_period
     statements = statements_for_period(groups, payments, p, full_history)
-    return invoice_report(request, p, [statement.invoices for statement in statements.values()], "moliya",
+    import moliya_toifa
+    okeys = {moliya_toifa.key(n) for n in moliya_toifa.oylik_names(sklad_routes.get_db())}
+    groups_out = [statement.invoices for statement in statements.values()]
+    totals = {t: Decimal(0) for t in moliya_toifa.TOIFALAR}
+    for g in groups_out:
+        for r in g.rows:
+            totals[moliya_toifa.classify(g.name, r["cat"], r["sub"], okeys)] += r["amount"]
+    return invoice_report(request, p, groups_out, "moliya", okeys=okeys, toifa_totals=totals,
+                          toifalar=moliya_toifa.TOIFALAR, toifa_of=moliya_toifa.classify, odd_salary=moliya_toifa.odd_salary,
                           filtered=filtered, statements=statements, payments_error=payments_error,
                           full_history=full_history, selected_recipient=name_key(oluvchi))
 
@@ -749,6 +784,7 @@ def settings_page(request: Request, _=Depends(auth)):
         "bot_people": db.q("SELECT id, name FROM people ORDER BY name"), "sal_sups": sal_sups,
         "att_time": db.meta("davomat_vaqti") or "12:00",
         "qarz_min": db.meta("qarz_min") or "1000000", "qarz_kun": db.meta("qarz_kun") or "30",
+        "oylik_names": "\n".join(__import__("moliya_toifa").oylik_names(db)),
         "sk_on": db.meta("sklad_tanish") == "1", "sk_times": db.meta("sklad_eslatma") or "12:00,18:00",
         "sk_from": db.meta("sklad_nazorat_boshi") or "",
         "ask_time": db.meta("sklad_vaqti") or os.environ.get("SKLAD_SOROV_VAQTI", "19:00"), **nav("sozlamalar")})
@@ -997,6 +1033,9 @@ async def settings_save(request: Request, _=Depends(auth)):
             raise HTTPException(400, "Katta qarz: summa 0 dan, kunlar 1 dan 3650 gacha bo'lsin")
         db.set_meta("qarz_min", str(int(qmin)))
         db.set_meta("qarz_kun", str(int(qkun)))
+    if "moliya_oylik" in form:  # Moliya → «Oylik» toifasidagi oluvchilar
+        names = [x.strip() for x in str(form.get("moliya_oylik") or "").splitlines() if x.strip()]
+        db.set_meta("moliya_oylik", "\n".join(names[:50]))
     if "sklad_tanish_f" in form:  # sklad: taxmin va spisaniye nazorati
         times_sk = [t.strip() for t in str(form.get("sklad_eslatma", "") or "12:00,18:00").split(",") if t.strip()]
         if not times_sk or any(not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t) for t in times_sk):

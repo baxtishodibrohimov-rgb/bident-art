@@ -84,6 +84,12 @@
       <label>«Katta qarz» signali: qarz <input class="sum" type="text" name="qarz_min" value="{{ qarz_min|int|pul }}" inputmode="numeric" style="width:120px"> so'mdan katta</label>
       <label>va <input type="number" name="qarz_kun" value="{{ qarz_kun }}" min="1" max="3650" style="width:80px"> kundan beri to'lov yo'q</label>
     </div>
+    <div class="row" style="gap:18px;flex-wrap:wrap;margin:0 0 12px;align-items:flex-start">
+      <label>Moliya → «Oylik» toifasi oluvchilari (har qatorda bitta, Cliniccards'dagi nomi bilan):<br>
+        <textarea name="moliya_oylik" rows="6" style="width:280px">{{ oylik_names }}</textarea></label>
+      <div class="muted" style="max-width:420px">Qolganlari kategoriyasi bo'yicha: Laboratoriya, Material, Boshqa.
+</div>
+    </div>
     <div class="row" style="gap:18px;flex-wrap:wrap;margin:0 0 12px">
       <input type="hidden" name="sklad_tanish_f" value="1">
       <label><input type="checkbox" name="sklad_tanish" value="1" {{ 'checked' if sk_on }}> Sklad: taxmin, tekshiruvchi va spisaniye nazorati</label>
@@ -142,6 +148,12 @@
   <div class="savebar"><button class="btn primary" type="submit">Saqlash</button></div>
 </form>
 
+<section class="panel" id="barmoq">
+  <h2>🖐 Barmoq izi</h2>
+  <p class="muted">Qurilma va agent, xodimlarning guruhi, ish vaqti, kechikish shtrafi, qarzlar va Telegram guruh — hammasi bitta sahifada.</p>
+  <a class="btn primary" href="/barmoq-izi">Barmoq izi sozlamalarini ochish →</a>
+  <a class="btn" href="/davomat">📅 Davomat grafigi</a>
+</section>
 <section class="panel settings-upd" id="yangilash">
   <h2>6. Yangilash</h2>
   <h3>Claude ma'lumoti (Cliniccards'dan)</h3>

@@ -1,7 +1,7 @@
 {% include "_xodim_tabs.html" %}
 <div class="bar">
   <nav class="subnav">
-    {% for href, name in [("/xodimlar", "Maosh"), ("/grafik", "Grafik"), ("/vazifalar", "Hamshira vazifalari"), ("/barmoq-izi", "Barmoq izi")] %}
+    {% for href, name in [("/xodimlar", "Maosh"), ("/grafik", "Grafik"), ("/vazifalar", "Hamshira vazifalari")] %}
       <a href="{{ href }}{% if q is defined and href not in ('/vazifalar', '/barmoq-izi') %}?{{ q }}{% endif %}" class="{{ 'on' if request.url.path == href }}">{{ name }}</a>
     {% endfor %}
   </nav>
