@@ -16,7 +16,7 @@
   <div class="tgrid">{% for r in rows %}
     <div class="tcard">
       {% set lb = labels[r.id] %}<a class="tphoto" href="/sklad/mahsulot/{{ r.id }}">{% if r.id in photos %}<img loading="lazy" src="/sklad/rasm/{{ r.id }}" alt="">{% elif not lb[0] %}<span>📦</span>{% endif %}
-        {% if lb[0] %}<span class="tlabel"><b>{{ lb[0] }}</b>{% if lb[1] %}<small>{{ lb[1] }}</small>{% endif %}</span>{% endif %}</a>
+        {% if lb[0] and r.id not in photos %}<span class="tlabel"><b>{{ lb[0] }}</b>{% if lb[1] %}<small>{{ lb[1] }}</small>{% endif %}</span>{% endif %}</a>
       <div class="tbody"><a class="tname" href="/sklad/mahsulot/{{ r.id }}">{{ r.name }}</a>
         <small class="muted">qoldiq {{ r.qty|son }} {{ r.unit or 'ta' }}</small>
         <select name="p::{{ r.id }}"><option value="">— tortmasiz —</option>

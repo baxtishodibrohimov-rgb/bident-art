@@ -61,7 +61,7 @@ function drawers() {
 }
 function card(i) {
   const v = pick[i.id] || 0;
-  return `<div class="it ${v ? "sel" : ""}" data-id="${esc(i.id)}"><div class="ph">${i.rasm ? `<img loading="lazy" src="${esc(i.rasm)}">` : (i.katta ? "" : "📦")}${i.katta ? `<span class="lb"><b>${esc(i.katta)}</b>${i.turi ? `<small>${esc(i.turi)}</small>` : ""}</span>` : ""}</div>
+  return `<div class="it ${v ? "sel" : ""}" data-id="${esc(i.id)}"><div class="ph">${i.rasm ? `<img loading="lazy" src="${esc(i.rasm)}">` : (i.katta ? "" : "📦")}${i.katta && !i.rasm ? `<span class="lb"><b>${esc(i.katta)}</b>${i.turi ? `<small>${esc(i.turi)}</small>` : ""}</span>` : ""}</div>
     <div class="nm">${esc(i.name)}</div><div class="q">skladda ${+i.qty} ${esc(i.unit)}</div>
     <div class="ctl"><button class="m">−</button><input inputmode="decimal" value="${v || ""}" placeholder="0"><button class="p">+</button></div></div>`;
 }
