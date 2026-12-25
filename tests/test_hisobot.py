@@ -224,7 +224,7 @@ def test_web(svc, tmp_path, monkeypatch):
     r = c.get("/shifokor/501?oy=2026-11", follow_redirects=False)
     assert r.headers["location"] == "/shifokorlar?oy=2026-11&ochiq=501#d-501"
     assert c.get("/excel?oy=2026-11&shifokor=501").content[:2] == b"PK"
-    assert "Qarzdorlar" not in c.get("/").text and ">Xodimlar<" in c.get("/").text
+    assert "Qarzdorlar" not in c.get("/").text and ">Xodimlar<" not in c.get("/").text
     assert "🩺 Shifokorlar" in c.get("/shifokorlar?oy=2026-11").text and "👩‍⚕️ Hamshiralar" not in c.get("/shifokorlar?oy=2026-11").text
     # sozlamalar: klinika 20%, shifokorlar 25% (standart); o'zgartirilsa hisob shunga o'tadi
     r = c.get("/sozlamalar")
