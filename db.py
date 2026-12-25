@@ -346,6 +346,7 @@ class DB:
                 ("qurilma_users", "guruh", "TEXT"), ("qurilma_users", "kelish", "TEXT"), ("qurilma_users", "ketish", "TEXT"),
                 ("qurilma_users", "shtraf_summa", "INTEGER NOT NULL DEFAULT 0"),
                 ("qurilma_users", "shtraf_birlik", "TEXT NOT NULL DEFAULT 'daqiqa'"),
+                ("qurilma_users", "tartib", "INTEGER"),
             ):  # eski bazaga yangi ustunlar
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:

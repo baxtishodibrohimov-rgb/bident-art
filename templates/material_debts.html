@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Material qarzlari{% endblock %}
+{% block title %}Qarzlarimiz{% endblock %}
 {% block content %}
-<div class="titlerow"><h1>Material qarzlari</h1><div class="controls">
+<div class="titlerow"><h1>Qarzlarimiz</h1><div class="controls">
   <a class="btn" href="/tolovlar?{{ q }}">← To'lovlar</a>
   <form method="post" action="/yangilash" class="inline"><button class="btn" type="submit">Cliniccards'dan yangilash</button></form>
 </div></div>
@@ -20,6 +20,7 @@
       <td class="r neg">{{ (-row.balance)|pul }}</td></tr>{% endfor %}</tbody>
   </table></div>
 </details>
-{% else %}<p class="muted">Ochiq material qarzi yo'q.</p>{% endfor %}
-<p class="note">Qoldiq Cliniccards'dagi schyot summasi va hozirgacha qilingan to'lovlardan olinadi.</p>
+{% else %}<p class="muted">Qarzimiz yo'q.</p>{% endfor %}
+<p class="note">Qarz Cliniccards «Баланс» kabi hisoblanadi: oluvchiga berilgan barcha pul (schyotga bog'lanmagan to'lovlar ham)
+  minus barcha schyotlar. Faqat qarzimiz qolganlar ko'rsatiladi; to'lovlar eng eski schyotdan boshlab yopiladi.</p>
 {% endblock %}

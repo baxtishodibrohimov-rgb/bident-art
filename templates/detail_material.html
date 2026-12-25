@@ -20,6 +20,7 @@
   <div class="tile"><div class="k">{{ "Jami to'langan" if is_finance else "To'langan" }}</div><div class="v num"><span id="mPaid">{{ paid|pul }}</span><small>so'm</small></div></div>
   <div class="tile"><div class="k">{{ "Davr balansi" if is_finance and not full_history else "Balans" }}</div><div class="v num">{{ balance_figure(balance, 'mBalance') }}<small>so'm</small></div></div>
 </div>
+{% if is_finance and debt_total is not none %}<p style="margin:-4px 0 12px"><a class="btn" href="/tolovlar/qarz">💳 Qarzimiz (Cliniccards balansi bo'yicha): <b class="{{ 'neg' if debt_total > 0 }}">{{ debt_total|pul }}</b> so'm →</a></p>{% endif %}
 {% if is_finance and payments_error %}<p class="warnbox" role="status">Cliniccards kassa operatsiyalarini yuklab bo'lmadi. Hisobda mavjud schyot to'lovlari ko'rsatilgan.</p>{% endif %}
 <p class="note">{% if is_finance %}Jami to'lovga schyotga bog'langan va bog'lanmagan so'm to'lovlari kiradi. Balans — jami to'lovdan schyotlar summasi ayrilgani.{% if not full_history %} Sanasiz to'lovlar barcha davrlar hisobotida ko'rinadi.{% endif %}{% else %}Balans = to'langan − schyot summasi. Minus — qarz, yashil 0 — qarz yo'q, plus — klinika foydasiga qoldiq.{% endif %}</p>
 {% if groups and is_finance %}

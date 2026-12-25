@@ -31,6 +31,24 @@ class Statement:
         return self.paid_total - self.invoices.total
 
 
+EARLY_DAYS = 7      # kassa to'lovi schyotdan shuncha kun oldin yozilgan bo'lsa ham o'sha schyotniki
+
+
+def _days(a: str, b: str) -> int:
+    from datetime import date as _d
+    return (_d.fromisoformat(b[:10]) - _d.fromisoformat(a[:10])).days
+
+
+def _after(invoice_date: str, pay_date: str) -> bool:
+    """To'lov schyotdan keyin yoki ko'pi bilan EARLY_DAYS kun oldin (pul oldin berilib, schyot keyin ochilgan)."""
+    if not invoice_date or not pay_date:
+        return True
+    try:
+        return _days(invoice_date, pay_date) >= -EARLY_DAYS
+    except ValueError:
+        return invoice_date <= pay_date
+
+
 def _matches(entry: dict, invoice: dict, payment: Payment) -> bool:
     if entry["id"] and payment.id:
         return entry["id"] == payment.id
@@ -41,8 +59,11 @@ def _matches(entry: dict, invoice: dict, payment: Payment) -> bool:
         if name_key(entry["cash_desk"]) != name_key(payment.cash_desk):
             return False
     if entry["date"] and payment.date:
-        return entry["date"] == payment.date
-    return not payment.date or invoice["date"] <= payment.date
+        try:
+            return abs(_days(entry["date"], payment.date)) <= EARLY_DAYS
+        except ValueError:
+            return entry["date"] == payment.date
+    return not payment.date or _after(invoice["date"], payment.date)
 
 
 def _unmatched_payments(groups: list[Group], cash: list[Payment]) -> list[tuple[str, Payment]]:
@@ -69,9 +90,15 @@ def _unmatched_payments(groups: list[Group], cash: list[Payment]) -> list[tuple[
                    and (not payment.invoice_id or index == explicit)
                    and _matches(invoices[index][1]["payments"][part], invoices[index][1], payment)]
         if matches:
+            def gap(pair):
+                d = invoices[pair[0]][1]["payments"][pair[1]]["date"] or invoices[pair[0]][1]["date"]
+                try:
+                    return abs(_days(d, payment.date)) if d and payment.date else 0
+                except ValueError:
+                    return 0
             index, part = min(matches, key=lambda pair: (
                 not (payment.id and invoices[pair[0]][1]["payments"][pair[1]]["id"]),
-                not invoices[pair[0]][1]["payments"][pair[1]]["date"],
+                not invoices[pair[0]][1]["payments"][pair[1]]["date"], gap(pair),
             ))
             matched.add((index, part))
         else:
@@ -94,7 +121,7 @@ def _unmatched_payments(groups: list[Group], cash: list[Payment]) -> list[tuple[
         if cash_index in allocated or payment.invoice_id or payment.standalone or payment.currency not in UZS_CURRENCIES:
             continue
         matches = [index for index in aggregates[name_key(payment.recipient), payment.amount]
-                   if remaining[index] and invoices[index][1]["date"] <= payment.date
+                   if remaining[index] and _after(invoices[index][1]["date"], payment.date)
                    and (not payment.category or name_key(invoices[index][1]["cat"]) == name_key(payment.category))
                    and (not payment.subcategory or name_key(invoices[index][1]["sub"]) == name_key(payment.subcategory))]
         if matches:

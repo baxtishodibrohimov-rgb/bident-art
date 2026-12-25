@@ -627,12 +627,15 @@ def test_material_payments_follow_payment_date_and_debt_follows_invoice(svc, mon
     assert page.status_code == 200 and page.context["old_debt_paid"] == 300000
     assert "14.11.2026" in page.text and "28.10.2026" in page.text and "Eski qarz" in page.text
     assert "/tolovlar/qarz?oy=2026-11" in page.text
+    # Qarz — balans bo'yicha (barcha schyotlar − barcha to'lovlar), to'lovlar eng eski schyotdan yopiladi
+    svc.start_date = date(2026, 1, 1)        # soxta kassa API sanani hisobga olmaydi — bitta so'rov bo'lsin
+    svc._cache.clear() if hasattr(svc, "_cache") else None
     debts = c.get("/tolovlar/qarz?oy=2026-11")
-    assert debts.status_code == 200 and debts.context["total"] == 650000
-    assert "#old" in debts.text and "#new" in debts.text and "#closed" not in debts.text and "#salary" not in debts.text
+    assert debts.status_code == 200 and debts.context["total"] == 750000
+    assert "#old" in debts.text and "#new" in debts.text and "#closed" not in debts.text
     invoices[0]["paid"] = 700000
     refreshed = c.post("/yangilash", headers={"referer": "http://testserver/tolovlar/qarz?oy=2026-11"})
-    assert refreshed.context["total"] == 250000 and "#old" not in refreshed.text
+    assert refreshed.context["total"] == 350000 and "#old" not in refreshed.text
 
 
 def test_ambiguous_invoice_does_not_drop_material_payment():
@@ -856,3 +859,30 @@ def test_update_buttons(svc, tmp_path, monkeypatch):
             break
         time.sleep(0.1)
     assert calls == ["toliq"] and "5 bemor, 2 qabul" in c.get("/sozlamalar").text
+
+
+def test_finance_payment_day_before_invoice_counted_once(svc, monkeypatch):
+    """Kassa to'lovi schyotdan 1 kun oldin yozilgan (06.08 pul, 07.08 schyot) — bir marta sanaladi, balans 0."""
+    svc.start_date = date(2026, 8, 1)
+    monkeypatch.setattr("db.today", lambda: "2026-08-20")
+    bills = [{"id": "4390760", "date_issued": "2026-08-07", "supplier": {"id": 5, "name": "Abdulatif"},
+              "amount": "1770000", "paid": "1770000", "spendings_category": {"name": "Oyliklar"},
+              "spendings_subcategory": {"name": "Shifokor oyligi"},
+              "payments": [{"amount": -1770000, "cash_desk_id": 1, "cash_desk_name": "Naqd so'm"}]},
+             {"id": "4412608", "date_issued": "2026-08-13", "supplier": {"id": 5, "name": "Abdulatif"},
+              "amount": "3790000", "paid": "3790000", "spendings_category": {"name": "Oyliklar"},
+              "spendings_subcategory": {"name": "Shifokor oyligi"},
+              "payments": [{"amount": -3790000, "cash_desk_id": 1, "cash_desk_name": "Naqd so'm"}]}]
+    ops = [{"type": "SPENDING", "date_issued": "06.08.2026", "amount": "1770000", "cash_desk_id": "1",
+            "cash_desk_name": "Naqd so'm", "currency": "UZS", "supplier": "Abdulatif",
+            "spendings_category": "Oyliklar", "spendings_subcategory": "Shifokor oyligi"},
+           {"type": "SPENDING", "date_issued": "13.08.2026", "amount": "3790000", "cash_desk_id": "1",
+            "cash_desk_name": "Naqd so'm", "currency": "UZS", "supplier": "Abdulatif",
+            "spendings_category": "Oyliklar", "spendings_subcategory": "Shifokor oyligi"}]
+    monkeypatch.setattr(svc.client, "spendings", lambda a, b: [x for x in bills if a.isoformat() <= x["date_issued"] <= b.isoformat()])
+    monkeypatch.setattr(svc.client, "cash_flow_operations", lambda a, b: [
+        o for o in ops if a.isoformat() <= f"{o['date_issued'][6:]}-{o['date_issued'][3:5]}-{o['date_issued'][:2]}" <= b.isoformat()])
+    c = _client(svc, monkeypatch)
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    st = c.get("/moliya").context["statements"]["abdulatif"]
+    assert st.invoices.total == 5560000 and st.paid_total == 5560000 and st.balance == 0

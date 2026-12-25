@@ -418,8 +418,17 @@ def attendance_grid(request: Request, oy: str = "", _=Depends(auth)):
     prev = f"{y - (m == 1)}-{(m - 2) % 12 + 1:02d}"
     nxt = f"{y + (m == 12)}-{m % 12 + 1:02d}"
     return templates.TemplateResponse(request, "davomat.html", {
-        "g": barmoq.grid(sklad_routes.get_db(), oy), "oy": oy, "prev": prev, "next": nxt,
+        "g": barmoq.grid(sklad_routes.get_db(), oy), "oy": oy, "prev": prev, "next": nxt, "tartib": True,
         "farq": int(sklad_routes.get_db().meta("davomat_farq") or 0), **nav("bosh")})
+
+
+@app.post("/davomat/tartib")
+async def attendance_order(request: Request, _=Depends(auth)):
+    import barmoq
+    form = await request.form()
+    barmoq.move(sklad_routes.get_db(), str(form.get("serial", "")), str(form.get("user_id", "")), str(form.get("qayer", "")))
+    back = str(form.get("back") or "/davomat")
+    return RedirectResponse(back if back.startswith("/") and not back.startswith("//") else "/davomat", status_code=303)
 
 
 @app.post("/barmoq-izi/bogla")
@@ -654,7 +663,8 @@ def finance_invoices(request: Request, oy: str | None = None, dan: str | None = 
     for g in groups_out:
         for r in g.rows:
             totals[moliya_toifa.classify(g.name, r["cat"], r["sub"], okeys)] += r["amount"]
-    return invoice_report(request, p, groups_out, "moliya", okeys=okeys, toifa_totals=totals,
+    debt_total = -sum((st.balance for st in statements.values() if st.balance < 0), Decimal(0)) if full_history else None
+    return invoice_report(request, p, groups_out, "moliya", okeys=okeys, toifa_totals=totals, debt_total=debt_total,
                           toifalar=moliya_toifa.TOIFALAR, toifa_of=moliya_toifa.classify, odd_salary=moliya_toifa.odd_salary,
                           filtered=filtered, statements=statements, payments_error=payments_error,
                           full_history=full_history, selected_recipient=name_key(oluvchi))

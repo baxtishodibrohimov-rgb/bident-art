@@ -383,8 +383,7 @@ def grid(db: DB, oy: str) -> dict:
     fines_m = {(f["serial"], f["user_id"], f["kun"]): f for f in
                db.q("SELECT * FROM davomat_shtraf WHERE substr(kun,1,7)=?", (oy,))}
     rows = []
-    for u in db.q("SELECT * FROM qurilma_users ORDER BY CASE guruh WHEN 'Shifokor' THEN 1 WHEN 'Hamshira' THEN 2 "
-                  "WHEN 'Shogird' THEN 3 WHEN 'Texnik' THEN 4 ELSE 5 END, name"):
+    for u in ordered_users(db):
         k = (u["serial"], u["user_id"])
         per = punches.get(k, {})
         if not per and not u["guruh"]:
@@ -404,7 +403,28 @@ def grid(db: DB, oy: str) -> dict:
                 kech += 1
             cells.append({"keldi": iz[0][11:16], "ketdi": iz[-1][11:16] if len(iz) > 1 else "", "soat": soat,
                           "toq": toq, "n": len(iz), "kech": late, "shtraf": f["summa"] if f else 0})
-        rows.append({"kim": u["name"] or "№" + u["user_id"], "guruh": u["guruh"] or "", "kelish": u["kelish"] or "",
+        rows.append({"serial": u["serial"], "user_id": u["user_id"], "kim": u["name"] or "№" + u["user_id"], "guruh": u["guruh"] or "", "kelish": u["kelish"] or "",
                      "ketish": u["ketish"] or "", "cells": cells, "kun": sum(1 for c in cells if c),
                      "soat": round(jami_soat, 1), "kech": kech, "qarz": qarz(db, u["serial"], u["user_id"])})
     return {"kunlar": kunlar, "rows": rows, "bugun": now()[:10]}
+
+
+def ordered_users(db: DB) -> list:
+    """Davomat grafigidagi tartib: foydalanuvchi bergan tartib, keyin guruh va ism."""
+    return db.q("SELECT * FROM qurilma_users ORDER BY tartib IS NULL, tartib, CASE guruh WHEN 'Shifokor' THEN 1 "
+                "WHEN 'Hamshira' THEN 2 WHEN 'Shogird' THEN 3 WHEN 'Texnik' THEN 4 ELSE 5 END, name")
+
+
+def move(db: DB, serial: str, user_id: str, where: str) -> None:
+    """Xodimni grafikda yuqoriga / pastga / boshiga / oxiriga surish; butun tartib 1..N qilib saqlanadi."""
+    lst = [(u["serial"], u["user_id"]) for u in ordered_users(db)]
+    k = (serial, user_id)
+    if k not in lst:
+        return
+    i = lst.index(k)
+    lst.pop(i)
+    j = {"up": i - 1, "down": i + 1, "top": 0, "end": len(lst)}.get(where, i)
+    lst.insert(max(0, min(j, len(lst))), k)
+    with db.tx():
+        for n, (s_, u_) in enumerate(lst, 1):
+            db.conn.execute("UPDATE qurilma_users SET tartib=? WHERE serial=? AND user_id=?", (n, s_, u_))

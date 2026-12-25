@@ -295,3 +295,16 @@ def test_moliya_toifa():
     assert mt.classify("Bozor", "Material", "Xo'jalik", ok) == "Boshqa"
     assert mt.classify("SAROY", "Oyliklar", "Shifokor oyligi", ok) == "Boshqa"
     assert mt.odd_salary("SAROY", "Oyliklar", "Shifokor oyligi", ok)
+
+
+def test_davomat_order(web):
+    db, c = web
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    for uid, n, g in (("4", "Baxtishod", "Shifokor"), ("12", "Sobirov Ahrorxon", "Shifokor"), ("8", "Sevinch", "Hamshira")):
+        db.run("INSERT INTO qurilma_users(serial,user_id,name,guruh) VALUES('S',?,?,?)", (uid, n, g))
+    names = lambda: [r["kim"] for r in barmoq.grid(db, "2026-12")["rows"]]
+    assert names() == ["Baxtishod", "Sobirov Ahrorxon", "Sevinch"]
+    c.post("/davomat/tartib", data={"serial": "S", "user_id": "12", "qayer": "up"})
+    c.post("/davomat/tartib", data={"serial": "S", "user_id": "4", "qayer": "end", "back": "//evil.example"})
+    assert names() == ["Sobirov Ahrorxon", "Sevinch", "Baxtishod"]
+    assert "Yuqoriga" in c.get("/davomat?oy=2026-12").text

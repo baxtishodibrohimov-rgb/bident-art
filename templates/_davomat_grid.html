@@ -6,11 +6,16 @@
   <thead><tr><th class="dname">Xodim</th>
     {% for d in g.kunlar %}<th class="dday {{ 'dsun' if d.weekday() == 6 }} {{ 'dtoday' if d.isoformat() == g.bugun }}"><span>{{ d.day }}</span><small>{{ ["Du","Se","Ch","Pa","Ju","Sh","Ya"][d.weekday()] }}</small></th>{% endfor %}
     <th class="dsum">Kun</th><th class="dsum">Soat</th><th class="dsum">Kech</th><th class="dsum">Qarz</th></tr></thead>
-  <tbody>{% set ns = namespace(gr=None) %}{% for r in g.rows %}
-    {% if r.guruh != ns.gr %}{% set ns.gr = r.guruh %}<tr class="dgr"><td class="dname"><span>{{ r.guruh or 'Guruh berilmagan' }}</span></td><td colspan="{{ g.kunlar|length + 4 }}"></td></tr>{% endif %}
+  <tbody>{% for r in g.rows %}
     <tr>
-      <td class="dname"><div class="dwho"><span class="dav">{{ r.kim[:1] }}</span><span><b>{{ r.kim }}</b>
-        {% if r.kelish %}<small>{{ r.kelish }}–{{ r.ketish or '?' }}</small>{% endif %}</span></div></td>
+      <td class="dname"><div class="dwho">
+        {% if tartib is defined and tartib %}<form method="post" action="/davomat/tartib" class="dmove">
+          <input type="hidden" name="serial" value="{{ r.serial }}"><input type="hidden" name="user_id" value="{{ r.user_id }}">
+          <input type="hidden" name="back" value="/davomat?oy={{ oy }}">
+          <button name="qayer" value="up" title="Yuqoriga" aria-label="Yuqoriga" {{ 'disabled' if loop.first }}><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 6.5 5 3.5 8 6.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button name="qayer" value="down" title="Pastga" aria-label="Pastga" {{ 'disabled' if loop.last }}><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>{% endif %}
+        <span class="dav">{{ r.kim[:1] }}</span><span><b>{{ r.kim }}</b>
+        <small>{% if r.guruh %}<i class="dtag">{{ r.guruh }}</i>{% endif %}{% if r.kelish %} {{ r.kelish }}–{{ r.ketish or '?' }}{% endif %}</small></span></div></td>
       {% for c in r.cells %}{% set d = g.kunlar[loop.index0] %}
         <td class="dcell {{ 'dsun' if d.weekday() == 6 }} {{ 'dtoday' if d.isoformat() == g.bugun }}">
         {% if c %}<div class="dchip {{ 'late' if c.kech else ('odd' if c.toq else 'ok') }}" title="{{ c.n }} ta iz · {{ c.soat }} soat{% if c.kech %} · {{ c.kech }} daqiqa kech{% endif %}{% if c.shtraf %} · shtraf {{ c.shtraf|pul }}{% endif %}">
@@ -37,6 +42,11 @@
 .dwho small { display:block; color:var(--muted); font-size:11px }
 .dav { flex:none; width:28px; height:28px; border-radius:50%; display:grid; place-items:center; font-weight:700; font-size:13px;
        background:var(--accent-soft); color:var(--accent) }
+.dmove { display:flex; flex-direction:column; gap:1px }
+.dgrid .dmove button { all:unset; box-sizing:border-box; width:20px !important; height:16px !important; padding:0 !important; border-radius:4px !important; display:grid; place-items:center;
+                border:1px solid var(--line); background:var(--surface-2); color:var(--muted); font-size:8px; border-radius:4px; cursor:pointer } .dgrid .dmove button:disabled { opacity:.3; cursor:default }
+.dgrid .dmove button:not(:disabled):hover { color:var(--accent); border-color:var(--accent) }
+.dtag { font-style:normal; font-size:10px; font-weight:600; color:var(--accent); background:var(--accent-soft); padding:0 6px; border-radius:6px }
 .dgrid .dgr td { background:var(--surface-2); padding:6px 10px; border-bottom:1px solid var(--line) }
 .dgrid .dgr .dname span { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.08em; color:var(--accent) }
 .dgrid .dsun { background:color-mix(in srgb, var(--surface-2) 55%, var(--surface)) }

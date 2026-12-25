@@ -369,12 +369,31 @@ class Service:
         return report
 
     def material_debts(self) -> list[details.Group]:
-        open_invoices = []
-        for bill in finance.split_spendings(self.all_spendings())["material"]:
-            amount = money(bill.get("amount"))
-            if amount > 0 and amount > money(bill.get("paid")):
-                open_invoices.append(bill)
-        return details.expenses_by_recipient(open_invoices)
+        """Qarzimiz — Cliniccards «Баланс» kabi: har oluvchiga barcha to'lovlar (schyotga bog'lanmaganlari ham) minus
+        barcha schyotlar. Faqat minus balanslar. Ochiq schyotlar: to'lovlar eng eski schyotdan yopiladi (FIFO)."""
+        from finance_ledger import statements_for_period
+        p = self.spending_history_period()
+        groups = self.invoice_detail(p, all_recipients=True)
+        try:
+            payments = self.counterparty_payments(p, groups, all_recipients=True)
+        except CliniccardsError:
+            payments = []
+        out = []
+        for st in statements_for_period(groups, payments, p, True).values():
+            debt = -st.balance
+            if debt <= 0:
+                continue
+            left = st.paid_total
+            rows = []
+            for r in sorted(st.invoices.rows, key=lambda r: (r["date"] or "", str(r["id"]))):
+                paid = min(max(left, Decimal(0)), r["amount"])
+                left -= paid
+                if r["amount"] - paid > 0:
+                    rows.append({**r, "paid": paid, "balance": paid - r["amount"]})
+            rows.sort(key=lambda r: r["date"] or "", reverse=True)
+            g = details.Group(st.invoices.key, st.invoices.name, rows)
+            out.append(g)
+        return sorted(out, key=lambda g: g.balance)
 
     def audit_detail(self, period) -> tuple[dict[str, details.AuditSection], list[details.AuditSection]]:
         return details.audit_sections(finance.split_spendings(self.spendings(period)))
