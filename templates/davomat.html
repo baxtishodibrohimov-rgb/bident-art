@@ -10,8 +10,6 @@
     <a class="btn" href="/barmoq-izi">⚙ Barmoq izi sozlamalari</a>
   </div>
 </div>
-<p class="muted" style="margin:-4px 0 10px">Barmoq izi bo'yicha: har katakda kelgan–ketgan vaqti. Izlar navbatma-navbat keldi/ketdi hisoblanadi.
-  <span class="dlate">qizil</span> — kech kelgan, <span class="dodd">sariq</span> — «ketdi» belgilanmagan.
-  {% if farq %}<b>Qurilma soati noto'g'ri — vaqtlar dastur tomonidan to'g'rilangan, shtraf hisoblanmayapti.</b>{% endif %}</p>
+{% if farq %}<p class="warnbox">Qurilma soati noto'g'ri — vaqtlar dastur tomonidan to'g'rilangan, shtraf hisoblanmayapti.</p>{% endif %}
 {% include "_davomat_grid.html" %}
 {% endblock %}

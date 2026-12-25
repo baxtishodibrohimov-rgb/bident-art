@@ -407,4 +407,4 @@ def grid(db: DB, oy: str) -> dict:
         rows.append({"kim": u["name"] or "№" + u["user_id"], "guruh": u["guruh"] or "", "kelish": u["kelish"] or "",
                      "ketish": u["ketish"] or "", "cells": cells, "kun": sum(1 for c in cells if c),
                      "soat": round(jami_soat, 1), "kech": kech, "qarz": qarz(db, u["serial"], u["user_id"])})
-    return {"kunlar": kunlar, "rows": rows}
+    return {"kunlar": kunlar, "rows": rows, "bugun": now()[:10]}

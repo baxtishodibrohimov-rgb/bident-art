@@ -26,7 +26,8 @@
 </div>
 {% if g %}
 <section class="panel" style="margin-top:18px">
-  <div class="titlerow"><h2 style="margin:0">📅 Davomat grafigi — {{ oy }}</h2>
+  <div class="titlerow">{% set oylar = ["Yanvar","Fevral","Mart","Aprel","May","Iyun","Iyul","Avgust","Sentabr","Oktabr","Noyabr","Dekabr"] %}
+    <h2 style="margin:0">📅 Davomat grafigi · {{ oylar[oy[5:7]|int - 1] }} {{ oy[:4] }}</h2>
     <a class="btn" href="/davomat?oy={{ oy }}">To'liq · boshqa oylar →</a></div>
   {% include "_davomat_grid.html" %}
 </section>

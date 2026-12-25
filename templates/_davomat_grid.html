@@ -1,23 +1,55 @@
-<div class="scroll"><table class="dgrid">
-  <thead><tr><th class="dname">Xodim</th>{% for d in g.kunlar %}<th class="{{ 'dwe' if d.weekday() == 6 }}">{{ d.day }}<br><small>{{ ["Du","Se","Ch","Pa","Ju","Sh","Ya"][d.weekday()] }}</small></th>{% endfor %}
-    <th class="r">Kun</th><th class="r">Soat</th><th class="r">Kech</th><th class="r">Qarz</th></tr></thead>
+<div class="dlegend">
+  <span><i class="dchip ok"></i>vaqtida</span><span><i class="dchip late"></i>kech kelgan</span>
+  <span><i class="dchip odd"></i>«ketdi» belgilanmagan</span><span><i class="dchip none"></i>kelmagan</span>
+</div>
+<div class="dwrap"><table class="dgrid">
+  <thead><tr><th class="dname">Xodim</th>
+    {% for d in g.kunlar %}<th class="dday {{ 'dsun' if d.weekday() == 6 }} {{ 'dtoday' if d.isoformat() == g.bugun }}"><span>{{ d.day }}</span><small>{{ ["Du","Se","Ch","Pa","Ju","Sh","Ya"][d.weekday()] }}</small></th>{% endfor %}
+    <th class="dsum">Kun</th><th class="dsum">Soat</th><th class="dsum">Kech</th><th class="dsum">Qarz</th></tr></thead>
   <tbody>{% set ns = namespace(gr=None) %}{% for r in g.rows %}
-    {% if r.guruh != ns.gr %}{% set ns.gr = r.guruh %}<tr class="dgr"><td colspan="{{ g.kunlar|length + 5 }}">{{ r.guruh or 'Guruh berilmagan' }}</td></tr>{% endif %}
-    <tr><td class="dname"><b>{{ r.kim }}</b>{% if r.kelish %}<br><small class="muted">{{ r.kelish }}–{{ r.ketish or '?' }}</small>{% endif %}</td>
+    {% if r.guruh != ns.gr %}{% set ns.gr = r.guruh %}<tr class="dgr"><td class="dname"><span>{{ r.guruh or 'Guruh berilmagan' }}</span></td><td colspan="{{ g.kunlar|length + 4 }}"></td></tr>{% endif %}
+    <tr>
+      <td class="dname"><div class="dwho"><span class="dav">{{ r.kim[:1] }}</span><span><b>{{ r.kim }}</b>
+        {% if r.kelish %}<small>{{ r.kelish }}–{{ r.ketish or '?' }}</small>{% endif %}</span></div></td>
       {% for c in r.cells %}{% set d = g.kunlar[loop.index0] %}
-        {% if c %}<td class="dc {{ 'dlate' if c.kech else ('dodd' if c.toq else 'dok') }}" title="{{ c.n }} ta iz{% if c.kech %}, {{ c.kech }} daqiqa kech{% endif %}{% if c.shtraf %}, shtraf {{ c.shtraf|pul }}{% endif %}">
-          {{ c.keldi }}{% if c.ketdi %}<br>{{ c.ketdi }}{% endif %}</td>
-        {% else %}<td class="dc {{ 'dwe' if d.weekday() == 6 }}">·</td>{% endif %}
+        <td class="dcell {{ 'dsun' if d.weekday() == 6 }} {{ 'dtoday' if d.isoformat() == g.bugun }}">
+        {% if c %}<div class="dchip {{ 'late' if c.kech else ('odd' if c.toq else 'ok') }}" title="{{ c.n }} ta iz · {{ c.soat }} soat{% if c.kech %} · {{ c.kech }} daqiqa kech{% endif %}{% if c.shtraf %} · shtraf {{ c.shtraf|pul }}{% endif %}">
+          <span>{{ c.keldi }}</span>{% if c.ketdi %}<span>{{ c.ketdi }}</span>{% endif %}</div>
+        {% else %}<span class="ddot"></span>{% endif %}</td>
       {% endfor %}
-      <td class="r">{{ r.kun }}</td><td class="r">{{ r.soat }}</td><td class="r">{{ r.kech or '' }}</td>
-      <td class="r {{ 'bad' if r.qarz }}">{{ r.qarz|pul if r.qarz else '' }}</td></tr>
-  {% else %}<tr><td colspan="{{ g.kunlar|length + 5 }}" class="muted">Bu oyda barmoq izi yozuvi yo'q.</td></tr>{% endfor %}</tbody>
+      <td class="dsum"><b>{{ r.kun }}</b></td><td class="dsum">{{ r.soat }}</td>
+      <td class="dsum {{ 'dbad' if r.kech }}">{{ r.kech or '—' }}</td>
+      <td class="dsum {{ 'dbad' if r.qarz }}">{{ r.qarz|pul if r.qarz else '—' }}</td></tr>
+  {% else %}<tr><td colspan="{{ g.kunlar|length + 5 }}" class="muted" style="padding:14px">Bu oyda barmoq izi yozuvi yo'q.</td></tr>{% endfor %}</tbody>
 </table></div>
 <style>
-.dgrid { font-size:12px; border-collapse:collapse }
-.dgrid th, .dgrid td { padding:3px 4px; text-align:center; border:1px solid var(--line); white-space:nowrap }
-.dgrid .dname { text-align:left; position:sticky; left:0; background:var(--card, #fff); z-index:1; min-width:150px }
-.dgrid .dgr td { text-align:left; font-weight:700; background:var(--soft, #f3f5f8) }
-.dgrid .dok { background:#e8f6ec } .dlate { background:#fde2e2; color:#a11 } .dodd { background:#fff4d6 }
-.dgrid .dwe { background:#f4f4f4; color:#999 }
+.dlegend { display:flex; gap:14px; flex-wrap:wrap; font-size:13px; color:var(--muted); margin:0 0 10px }
+.dlegend span { display:inline-flex; align-items:center; gap:6px }
+.dlegend .dchip { width:14px; height:14px; min-width:0; padding:0; border-radius:4px }
+.dwrap { overflow-x:auto; border:1px solid var(--line); border-radius:12px; background:var(--surface) }
+.dgrid { border-collapse:separate; border-spacing:0; font-size:12px; width:100%; color:var(--fg) }
+.dgrid th, .dgrid td { padding:4px 3px; text-align:center; border-bottom:1px solid var(--line); white-space:nowrap; background:var(--surface) }
+.dgrid thead th { position:sticky; top:0; z-index:2; background:var(--surface-2); color:var(--muted); font-weight:600; border-bottom:1px solid var(--line) }
+.dgrid .dday span { display:block; font-size:13px; color:var(--fg) } .dgrid .dday small { font-size:10px; text-transform:uppercase; letter-spacing:.04em }
+.dgrid .dname { position:sticky; left:0; z-index:1; text-align:left; min-width:190px; padding:6px 10px; border-right:1px solid var(--line) }
+.dgrid thead .dname { z-index:3; text-transform:uppercase; font-size:11px; letter-spacing:.06em }
+.dwho { display:flex; align-items:center; gap:9px } .dwho b { display:block; font-weight:600; font-size:13px; color:var(--fg) }
+.dwho small { display:block; color:var(--muted); font-size:11px }
+.dav { flex:none; width:28px; height:28px; border-radius:50%; display:grid; place-items:center; font-weight:700; font-size:13px;
+       background:var(--accent-soft); color:var(--accent) }
+.dgrid .dgr td { background:var(--surface-2); padding:6px 10px; border-bottom:1px solid var(--line) }
+.dgrid .dgr .dname span { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.08em; color:var(--accent) }
+.dgrid .dsun { background:color-mix(in srgb, var(--surface-2) 55%, var(--surface)) }
+.dgrid thead .dtoday { background:var(--accent); } .dgrid thead .dtoday span, .dgrid thead .dtoday small { color:var(--bar-fg, #fff) }
+.dgrid td.dtoday { background:color-mix(in srgb, var(--accent-soft) 70%, var(--surface)) }
+.dchip { display:inline-flex; flex-direction:column; align-items:center; min-width:40px; padding:3px 4px; border-radius:7px;
+         font-size:11px; line-height:1.25; font-variant-numeric:tabular-nums; font-weight:600; border:1px solid transparent }
+.dchip.ok { background:var(--good-soft); color:var(--good); border-color:color-mix(in srgb, var(--good) 30%, transparent) }
+.dchip.late { background:var(--bad-soft); color:var(--bad); border-color:color-mix(in srgb, var(--bad) 35%, transparent) }
+.dchip.odd { background:var(--warn-soft); color:var(--warn); border-color:color-mix(in srgb, var(--warn) 35%, transparent) }
+.dchip.none { background:var(--surface-2); border-color:var(--line) }
+.ddot { display:inline-block; width:4px; height:4px; border-radius:50%; background:var(--line) }
+.dgrid .dsum { min-width:52px; padding:4px 8px; font-variant-numeric:tabular-nums; border-left:1px solid var(--line) }
+.dgrid td.dsum { font-size:13px } .dgrid .dbad { color:var(--bad); font-weight:600 }
+.dgrid tbody tr:hover td { background:color-mix(in srgb, var(--accent-soft) 45%, var(--surface)) }
 </style>
