@@ -74,6 +74,7 @@ import sys
 p = sys.argv[1]
 s = open(p).read()
 block = """    location ^~ /mcp/ {
+        client_max_body_size 4m;
         proxy_pass http://127.0.0.1:8096;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -99,6 +100,15 @@ PY
     fi
 elif [ ! -f "$VHOST" ]; then
     echo "!!! $VHOST topilmadi — avval: bash deploy/aapanel-site.sh"
+elif ! grep -A2 'location \^~ /mcp/' "$VHOST" | grep -q client_max_body_size; then
+    # rasm faylini (base64) qabul qilish uchun: /mcp/ ga 4 MB gacha so'rov (faqat shu blok)
+    cp -a "$VHOST" "$VHOST.mcp-oldin"
+    sed -i 's|^\(\s*\)location \^~ /mcp/ {|&\n\1    client_max_body_size 4m;|' "$VHOST"
+    if $NGINX -t 2>/dev/null; then
+        $NGINX -s reload && echo ">>> nginx: /mcp/ ga 4 MB gacha rasm"
+    else
+        cp -a "$VHOST.mcp-oldin" "$VHOST"; echo "!!! nginx xato — eski holat qaytarildi"
+    fi
 fi
 
 # 5) Tekshiruv

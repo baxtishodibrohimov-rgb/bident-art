@@ -232,12 +232,45 @@ def fetch_image(url: str, get=None) -> tuple[bytes, str]:
     raise PhotoError("Bu havola rasm emas (jpeg/png/webp/gif kerak)")
 
 
-def set_photo(db: DB, pid: str, url: str, kim: str | None, manba: str = "claude", get=None) -> dict:
+def decode_image(b64: str) -> tuple[bytes, str]:
+    """rasm_base64: toza base64 yoki «data:image/png;base64,...»."""
+    import base64
+    import binascii
+    s = str(b64 or "").strip()
+    if s.startswith("data:"):
+        s = s.split(",", 1)[-1]
+    s = "".join(s.split())
+    if len(s) > MAX_PHOTO * 4 // 3 + 8:
+        raise PhotoError("Rasm juda katta (1,5 MB dan ko'p)")
+    try:
+        raw = base64.b64decode(s, validate=True)
+    except (binascii.Error, ValueError):
+        raise PhotoError("rasm_base64 noto'g'ri (base64 emas)")
+    if len(raw) > MAX_PHOTO:
+        raise PhotoError("Rasm juda katta (1,5 MB dan ko'p)")
+    for magic, mime in IMG_MAGIC:
+        if raw.startswith(magic):
+            return raw, mime
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return raw, "image/webp"
+    raise PhotoError("Bu rasm emas (jpeg/png/webp/gif kerak)")
+
+
+def set_photo(db: DB, pid: str, url: str | None, kim: str | None, manba: str = "claude", get=None,
+              b64: str | None = None) -> dict:
     import ichki
     p = db.one("SELECT id, name FROM products WHERE id=?", (str(pid),))
     if not p:
         raise PhotoError(f"{pid} raqamli mahsulot topilmadi")
-    raw, mime = fetch_image(url, get)
+    if b64 and url:
+        raise PhotoError("rasm_url yoki rasm_base64 — faqat bittasini bering")
+    if b64:
+        raw, mime = decode_image(b64)
+        url = "(fayl)"
+    elif url:
+        raw, mime = fetch_image(url, get)
+    else:
+        raise PhotoError("rasm_url yoki rasm_base64 kerak")
     kim = ichki._who(kim, manba)
     with db.lock:
         old = db.one("SELECT * FROM product_photos WHERE product_id=?", (p["id"],))

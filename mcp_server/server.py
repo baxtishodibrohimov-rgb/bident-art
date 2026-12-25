@@ -1001,12 +1001,16 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         return ichki("POST", "/ichki/qabul-holati", json={"qabul_id": str(qabul_id), "holat": holat, "kim": kim})
 
     @mcp.tool()
-    def mahsulot_rasmini_qoyish(mahsulot_id: str, rasm_url: str, kim: str | None = None) -> dict:
+    def mahsulot_rasmini_qoyish(mahsulot_id: str, rasm_url: str | None = None, rasm_base64: str | None = None,
+                                kim: str | None = None) -> dict:
         """YOZISH: sklad mahsulotiga rasm qo'yadi (faqat rasm; qoldiq, narx, pul yozuvlariga tegmaydi).
-        mahsulot_id — ombor/sklad_holati toolidagi mahsulot id si; rasm_url — https:// bilan boshlanadigan to'g'ridan-to'g'ri
-        rasm havolasi (jpeg/png/webp/gif, 1,5 MB gacha); kim — kim so'radi. Eski rasm bo'lsa, «Bulutcha»ga o'tadi.
+        mahsulot_id — ombor/sklad_holati toolidagi mahsulot id si. Rasm — bittasi:
+        rasm_url — https:// bilan boshlanadigan to'g'ridan-to'g'ri rasm havolasi; yoki
+        rasm_base64 — rasm faylining o'zi base64 ko'rinishida (yoki «data:image/png;base64,...»), masalan o'zingiz yasagan rasm.
+        jpeg/png/webp/gif, 1,5 MB gacha. kim — kim so'radi. Eski rasm bo'lsa, «Bulutcha»ga o'tadi.
         Faqat foydalanuvchi shu rasmni tasdiqlagandan keyin chaqiring. Jurnalga tushadi; bekor qilish — dasturda (Sozlamalar → 7)."""
-        return ichki("POST", "/ichki/mahsulot-rasm", json={"product_id": str(mahsulot_id), "url": rasm_url, "kim": kim})
+        return ichki("POST", "/ichki/mahsulot-rasm", json={"product_id": str(mahsulot_id), "url": rasm_url, "base64": rasm_base64,
+                                                           "kim": kim})
 
     return mcp
 

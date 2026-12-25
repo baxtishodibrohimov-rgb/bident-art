@@ -520,6 +520,15 @@ def test_tortma_mini_app_and_photo_tool(env, monkeypatch):
     assert ichki.undo(db, None, r2["jurnal_id"], "admin").startswith("Rasm olib tashlandi, eski rasm qaytarildi")
     assert db.one("SELECT mime FROM product_photos")["mime"] == "image/png"
     assert db.one("SELECT COUNT(*) n FROM photo_inbox")["n"] == 0 and r1["jurnal_id"]
+    import base64 as _b
+    r3 = sklad_mini.set_photo(db, "p2", None, "Claude", b64="data:image/png;base64," + _b.b64encode(png).decode())
+    assert r3["mahsulot_id"] == "p2" and db.one("SELECT mime FROM product_photos WHERE product_id='p2'")["mime"] == "image/png"
+    for bad in ("!!!", _b.b64encode(b"<svg>").decode()):
+        with pytest.raises(sklad_mini.PhotoError):
+            sklad_mini.set_photo(db, "p2", None, "Claude", b64=bad)
+    with pytest.raises(sklad_mini.PhotoError):
+        sklad_mini.set_photo(db, "p2", None, "Claude")
+    assert ichki.undo(db, None, r3["jurnal_id"], "admin") == "Rasm olib tashlandi"
     # katalog: rasm havolasi imzolangan
     cat = sklad_mini.catalog(db)
     it = {i["id"]: i for i in cat["items"]}
