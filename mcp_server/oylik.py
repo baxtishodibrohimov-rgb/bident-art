@@ -6,6 +6,9 @@ Qoida (klinikadagidek):
 2. Bu maydon bo'sh bo'lsa — o'sha kuni bemorni QABUL QILGAN shifokor (bir nechta qabul bo'lsa — to'lovdan oldin
    boshlangan eng oxirgisi, bo'lmasa birinchisi; bekor/ko'chirilgan/«kelmadi» qabullar hisobga olinmaydi) — «qabul».
 3. O'sha kuni qabul ham bo'lmasa — bemor kartasidagi kurator — «kurator».
+   27.12.2026 dan (AKT_BOSHI) keyingi to'lovlar aktga bog'langan bo'lsa: akt shu sanadan keyin ochilgan bo'lsa —
+   akt ochilgan shifokorga («akt», kurator kim bo'lishidan qat'i nazar); akt undan oldin ochilgan (eski qarz) bo'lsa —
+   bemor kuratoriga («kurator»). Aktga bog'lanmagan to'lov — yuqoridagi tartibda. Oldingi to'lovlar o'zgarmaydi.
 4. Shifokor ulushi = shu to'lovlarning foizi (doctor_percents; yo'q bo'lsa meta.foiz_standart, 25%).
 5. Berilgan oylik = shifokorning oylik schyotlari (xodim sifatida yoki Sozlamalarda bog'langan oylik kontragenti,
    masalan «Abdulatif») va kassadan unga chiqqan pul. Schyotga bog'lanmay berilgan pul shu shifokorning to'lanmagan
@@ -23,6 +26,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 SKIP_VISITS = ("CANCELLED", "MOVED", "DID_NOT_COME")
+AKT_BOSHI = "2026-12-27"   # shu kundan: yangi akt to'lovi — akt shifokoriga, eski akt to'lovi — kuratorga
 # Cliniccards to'lov vaqtlari (payments.date, date_created) UTC'da, qabullar (visits.start) — mahalliy vaqtda.
 # To'lov vaqti Toshkent vaqtiga o'tkaziladi (+5 soat), shunda kun va «qabuldan oldinmi» to'g'ri chiqadi.
 PAY_TZ = "+5 hours"
@@ -101,8 +105,19 @@ def percent_of(conn) -> tuple[dict[str, float], float]:
     return pct, float(row[0]["value"]) if row and row[0]["value"] else 25.0
 
 
-ASOS_UZ = {"tolov": "«Платёж принял»", "qabul": "o'sha kuni qabul qilgan shifokor", "kurator": "bemor kuratori",
+ASOS_UZ = {"akt": "akt ochilgan shifokor", "tolov": "«Платёж принял»", "qabul": "o'sha kuni qabul qilgan shifokor", "kurator": "bemor kuratori",
            "aniqlanmagan": "aniqlanmagan"}
+
+
+def rule_payee(p: dict, act: dict | None):
+    """27.12.2026 dan keyingi aktli to'lov kimga tegishli: (id, ism, asos) yoki None (eski tartib)."""
+    if not act:
+        return None
+    if act["day"] >= AKT_BOSHI and (act.get("issuer_id") or act.get("issuer")):
+        return act.get("issuer_id") or f"ism:{act['issuer']}", act.get("issuer") or "", "akt"
+    if act["day"] < AKT_BOSHI and p.get("curator_id"):
+        return p["curator_id"], p.get("curator") or "", "kurator"
+    return None
 
 
 def attribute(conn, a: str, b: str) -> list[dict]:
@@ -110,7 +125,8 @@ def attribute(conn, a: str, b: str) -> list[dict]:
     ('tolov' — «Платёж принял», 'qabul', 'kurator', 'aniqlanmagan')."""
     who = ", x.doctor_id AS pay_doctor_id, x.doctor AS pay_doctor" if _has_col(conn, "payments", "doctor") else ""
     ld = local_sql("x.date")
-    pays = _rows(conn, f"""SELECT x.id, x.patient_id, {ld} AS date, x.amount, x.cash_desk, x.created_by,
+    inv = ", x.invoice_id" if _has_col(conn, "payments", "invoice_id") else ""
+    pays = _rows(conn, f"""SELECT x.id, x.patient_id, {ld} AS date, x.amount, x.cash_desk, x.created_by{inv},
                                   p.full_name AS patient, p.curator_id, p.curator{who}
                            FROM payments x LEFT JOIN patients p ON p.id = x.patient_id
                            WHERE substr({ld},1,10) BETWEEN ? AND ? ORDER BY x.date""", (a, b))
@@ -120,9 +136,22 @@ def attribute(conn, a: str, b: str) -> list[dict]:
                              WHERE substr(start,1,10) BETWEEN ? AND ? AND status NOT IN ({marks})
                              AND doctor_id IS NOT NULL ORDER BY start""", (a, b, *SKIP_VISITS)):
         visits[(v["patient_id"], v["day"])].append(v)
+    acts = {}
+    if _has_col(conn, "payments", "invoice_id") and any(p["date"][:10] >= AKT_BOSHI for p in pays):
+        try:
+            acts = {r["id"]: r for r in _rows(conn, """SELECT i.id, substr(i.date,1,10) AS day, i.issuer_id, i.issuer
+                                                       FROM invoices i JOIN payments x ON x.invoice_id = i.id
+                                                       WHERE substr(x.date,1,10) >= ?""", (AKT_BOSHI,))}
+        except sqlite3.Error:
+            acts = {}
     out = []
     for p in pays:
         day = p["date"][:10]
+        if day >= AKT_BOSHI:
+            r = rule_payee(p, acts.get(p.get("invoice_id")))
+            if r:
+                out.append({**p, "day": day, "doctor_id": r[0], "doctor": r[1], "asos": r[2]})
+                continue
         same_day = visits.get((p["patient_id"], day), [])
         accepted = (p.get("pay_doctor") or "").strip()
         if accepted:
@@ -374,6 +403,7 @@ def compute(conn, a: str, b: str, doctor_ids: list[str] | None = None,
             "tolov_boyicha": sum(r["amount"] for r in rows if r["asos"] == "tolov"),
             "qabul_boyicha": sum(r["amount"] for r in rows if r["asos"] == "qabul"),
             "kurator_boyicha": sum(r["amount"] for r in rows if r["asos"] == "kurator"),
+            "akt_boyicha": sum(r["amount"] for r in rows if r["asos"] == "akt"),
             "oylik_kontragenti": sup_names, "kontragent_avto": bool((sal.get(did) or {}).get("avto")),
             "daily": daily, "weekly": weekly, "periods": periods, "payments": rows, "given": given,
         })

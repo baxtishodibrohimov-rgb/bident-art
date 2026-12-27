@@ -177,7 +177,8 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
                       "narxlar, klinika_royxatlari); ular yetmasa — baza_sxemasi, keyin sql_sorov (Cliniccards nusxasi) yoki "
                       "dastur_sxemasi, keyin dastur_sorov (hisobot dasturining o'z bazasi: sklad, hamshiralar, bot, maoshlar). "
                       "Shifokor oyligi: to'lov «Платёж принял» (to'lovni qabul qilgan shifokor) hisobiga; bu bo'sh bo'lsa — o'sha "
-                      "kuni bemorni qabul qilgan shifokor, keyin kurator (shifokor_oyligi tooli). "
+                      "kuni bemorni qabul qilgan shifokor, keyin kurator (shifokor_oyligi tooli). 27.12.2026 dan aktga bog'langan "
+                      "to'lov: yangi (shu sanadan keyin ochilgan) akt — akt ochilgan shifokorga, eski akt — bemor kuratoriga. "
                       "Faqat uchta yozish amali bor: kunlik_tushumni_tasdiqlash, qabul_holatini_belgilash va mahsulot_rasmini_qoyish — ularni faqat "
                       "foydalanuvchi aniq so'raganda chaqiring; har yozuv jurnalga tushadi va dasturda bekor qilinadi. "
                       "Bemorlarning shaxsiy ma'lumotlarini faqat so'ralganda ko'rsating. Ma'lumot har soatda yangilanadi."),
@@ -848,7 +849,8 @@ def build(key: str, hosts: list[str], origins: list[str] | None = None) -> FastM
         un = res["unassigned"]
         return {"davr": f"{dmy(res['dan'])} – {dmy(res['gacha'])}",
                 "qoida": ("To'lov «Платёж принял» (to'lovni qabul qilgan shifokor) hisobiga; bu bo'sh bo'lsa — o'sha kuni "
-                          "bemorni qabul qilgan shifokor, qabul ham bo'lmasa — bemor kartasidagi kurator. Ulush = tushum × foiz. "
+                          "bemorni qabul qilgan shifokor, qabul ham bo'lmasa — bemor kartasidagi kurator. 27.12.2026 dan aktga "
+                          "bog'langan to'lov: yangi akt — akt ochilgan shifokorga (asos «akt»), eski akt — kuratorga. Ulush = tushum × foiz. "
                           "Berilgan = shifokorning oylik schyotlari (xodim yoki bog'langan oylik kontragenti; schyotga "
                           "bog'lanmay berilgan pul shu schyotga) va avanslar, schyot sanasi davr ichida."),
                 "asoslar": {oylik.ASOS_UZ[k]: n for k, n in res.get("asoslar", {}).items()},

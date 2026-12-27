@@ -41,10 +41,11 @@ TUR_UZ = {  # to'lov nazorati (1–8) va qo'shimcha signallar — dasturda va Te
     "oylik_xato": "7. Oylik noto'g'ri yozildi", "katta_qarz": "8. Katta qarz",
     "boshqa_bemor": "Boshqa shifokorning bemori", "orqa_sana": "Orqa sana bilan to'lov",
     "akt_shifokor": "Akt boshqa shifokor nomida", "ish_kamaydi": "Bajarilgan ish kamaydi",
-    "takror_xarajat": "Takror xarajat", "oylik_fiks": "9. Fiks oylik farqi", "kop_ozgarish": "Ko'p o'zgarish", "eski_sana": "To'lov eski sana bilan"}
+    "takror_xarajat": "Takror xarajat", "oylik_fiks": "9. Fiks oylik farqi", "kop_ozgarish": "Ko'p o'zgarish", "eski_sana": "To'lov eski sana bilan",
+    "tolov_qoida": "10. To'lov boshqa odam nomiga yozildi"}
 OYLIK_FARQ = 1000      # oylik schyoti va ishlab topilgan ulush farqi shundan ko'p bo'lsa — signal
 TOLOV_NAZORATI = ("oylik_haftasi", "tolov_shifokor", "ikki_marta", "qabulsiz", "tolov_ozgardi", "akt_kamaydi",
-                  "oylik_xato", "katta_qarz", "oylik_fiks")
+                  "oylik_xato", "katta_qarz", "oylik_fiks", "tolov_qoida")
 EXTRA = ("shifokor_id", "shifokor", "ulush", "davr", "qoshimcha")
 MAX_LOST = 25          # bir yo'la shundan ko'p yozuv yo'qolsa — bitta umumiy signal (ko'chirish o'zgargan bo'lishi mumkin)
 
@@ -252,6 +253,26 @@ class Finder:
                     self.add("tolov_ozgardi", f"{k}:{round(v)}|{m['date']}|{m['doctor']}", m["patient_id"],
                              m["date"][:10], v, self.card("tolov_ozgardi", p, "✏️ To'lov o'zgartirildi:", *diff))
         self.remember("tolov", cur)
+
+    # 10. 27.12.2026 dan: yangi akt to'lovi akt shifokori, eski akt to'lovi kurator nomiga yozilishi kerak
+    def rule_payee(self) -> None:
+        for p in self.pays:
+            if (p.get("day") or "") < oylik.AKT_BOSHI or not p["amount"] or not p.get("doctor") or not p.get("invoice_id"):
+                continue
+            st = self.status(p["day"], p["made"])
+            inv = self.invoices.get(p["invoice_id"])
+            if not st or not inv:
+                continue
+            pt = self.patients.get(p["patient_id"]) or {}
+            r = oylik.rule_payee({**p, "curator_id": pt.get("curator_id"), "curator": pt.get("curator")},
+                                 {"day": inv["day"], "issuer_id": inv["issuer_id"], "issuer": inv["issuer"]})
+            if not r or self._same_doc(p, r[0] if not str(r[0]).startswith("ism:") else None, r[1]):
+                continue
+            n = f" №{inv['serial_number']}" if inv.get("serial_number") else ""
+            why = (f"Yangi akt{n} ({dmy(inv['day'])}) {r[1]} nomida — to'lov unga yozilishi kerak edi, "
+                   if r[2] == "akt" else f"Eski akt{n} ({dmy(inv['day'])}) — to'lov bemor kuratori {r[1]} ga yozilishi kerak edi, ")
+            self.add("tolov_qoida", p["id"], p["patient_id"], p["day"], p["amount"],
+                     self.card("tolov_qoida", p, why + f"lekin «Платёж принял»: {p['doctor']}."), old=st == "old")
 
     # 1. boshqa shifokorning bemori
     def other_patient(self) -> None:
@@ -561,6 +582,7 @@ def _run(f: Finder, first: bool | None, db: DB | None, week: str | None) -> None
     if week:
         f.debts(*debt_settings(db), week)
     f.other_patient()
+    f.rule_payee()
     f.duplicates()
     f.doctors(f.tarix, visits)
 

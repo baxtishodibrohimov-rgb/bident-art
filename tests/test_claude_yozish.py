@@ -461,7 +461,7 @@ def test_doctor_pay_accepted_by_salary_counterparty_and_periods(tmp_path, monkey
     assert ab["tushum"] == 5_000_000 and ab["tolov_boyicha"] == 5_000_000 and ab["qabul_boyicha"] == 0
     assert {p["asos"] for p in ab["payments"]} == {"tolov"}
     assert by["87070"]["qabul_boyicha"] == 500_000 and by["87070"]["tolov_boyicha"] == 1_000_000
-    assert res["asoslar"] == {"tolov": 3, "qabul": 1, "kurator": 0, "aniqlanmagan": 0}
+    assert res["asoslar"] == {"akt": 0, "tolov": 3, "qabul": 1, "kurator": 0, "aniqlanmagan": 0}
     assert ab["oylik_kontragenti"] == ["Abdulatif"] and ab["kontragent_avto"]
     assert ab["berilgan"] == 2_175_000 + 1_255_000                         # laboratoriya kirmaydi
     s2 = next(g for g in ab["given"] if g.get("schyot_id") == "s2")
@@ -474,3 +474,38 @@ def test_doctor_pay_accepted_by_salary_counterparty_and_periods(tmp_path, monkey
     none = oylik.compute(conn, "2026-09-18", "2026-10-09", ["87756"], links={"87756": []})
     assert none["doctors"][0]["berilgan"] == 0 and none["doctors"][0]["oylik_kontragenti"] == []
     conn.close()
+
+
+def test_akt_rule_from_2712_and_signal():
+    """27.12.2026 dan: yangi akt to'lovi — akt shifokoriga, eski akt (qarz) to'lovi — kuratorga; boshqasiga yozilsa — signal."""
+    import sqlite3
+    import datchik
+    from db import DB
+    from mcp_server import oylik
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""
+    CREATE TABLE patients (id TEXT, full_name TEXT, card TEXT, curator_id TEXT, curator TEXT);
+    CREATE TABLE visits (id TEXT, patient_id TEXT, doctor_id TEXT, doctor TEXT, status TEXT, start TEXT);
+    CREATE TABLE invoices (id TEXT, patient_id TEXT, date TEXT, amount REAL, issuer_id TEXT, issuer TEXT, serial_number TEXT);
+    CREATE TABLE payments (id TEXT, patient_id TEXT, date TEXT, amount REAL, cash_desk TEXT, created_by TEXT,
+                           invoice_id TEXT, doctor_id TEXT, doctor TEXT, date_created TEXT);
+    INSERT INTO patients VALUES ('p1', 'Aliyev Vali', '1', 'K', 'Kurator Shifokor');
+    INSERT INTO invoices VALUES ('old', 'p1', '2026-12-10', 5000000, 'D2', 'Boshqa Shifokor', '7'),
+                                ('new', 'p1', '2026-12-28', 10000000, 'D3', 'Yangi Shifokor', '9');
+    INSERT INTO payments VALUES ('1', 'p1', '2026-12-28 05:00:00', 1000000, 'K', NULL, 'old', 'D2', 'Boshqa Shifokor', '2026-12-28 05:00:00'),
+                                ('2', 'p1', '2026-12-28 06:00:00', 2000000, 'K', NULL, 'new', 'K', 'Kurator Shifokor', '2026-12-28 06:00:00'),
+                                ('3', 'p1', '2026-12-20 06:00:00', 300000, 'K', NULL, 'old', 'D2', 'Boshqa Shifokor', '2026-12-20 06:00:00');
+    """)
+    rows = {r["id"]: r for r in oylik.attribute(conn, "2026-12-01", "2026-12-31")}
+    assert (rows["1"]["doctor_id"], rows["1"]["asos"]) == ("K", "kurator")        # eski qarz — kuratorga
+    assert (rows["2"]["doctor_id"], rows["2"]["asos"]) == ("D3", "akt")            # yangi akt — akt shifokoriga
+    assert (rows["3"]["doctor_id"], rows["3"]["asos"]) == ("D2", "tolov")          # 27.12 dan oldingi — o'zgarmaydi
+    f = datchik.Finder.__new__(datchik.Finder)
+    f.db, f.conn, f.rng, f.found = DB(":memory:"), conn, ("2026-12-27", "2026-12-31"), []
+    f.patients = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM patients")}
+    f.invoices = {r["id"]: dict(r, day=r["date"][:10]) for r in conn.execute("SELECT * FROM invoices")}
+    f.pays = [dict(r, day=r["date"][:10], made=r["date_created"]) for r in conn.execute("SELECT * FROM payments")]
+    f.rule_payee()
+    assert sorted(x["kalit"] for x in f.found) == ["1", "2"] and all(x["tur"] == "tolov_qoida" for x in f.found)
+    assert "Yangi Shifokor nomida" in next(x["xabar"] for x in f.found if x["kalit"] == "2")
