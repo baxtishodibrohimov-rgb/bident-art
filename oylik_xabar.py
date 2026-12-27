@@ -10,10 +10,42 @@ from datetime import date, timedelta
 
 from db import DB, now
 
+FARQ = 1000   # Cliniccards'da yozilgan oylik va hisob farqi shundan ko'p bo'lsa — ogohlantirish
+
+
 def default_period(today: date | None = None) -> tuple[str, str]:
-    """Oxirgi to'liq hafta (juma–payshanba emas, oddiy: 7 kun, kechagacha)."""
+    """Haftalik: shu kungacha 7 kun (bugun ham kiradi)."""
     t = today or date.today()
-    return (t - timedelta(days=7)).isoformat(), (t - timedelta(days=1)).isoformat()
+    return (t - timedelta(days=6)).isoformat(), t.isoformat()
+
+
+def cc_written(conn, kontragent: str | None, a: str, b: str) -> float | None:
+    """Cliniccards'da shu kontragentga shu davr uchun yozilgan oylik (period_from shu davrda; davrsiz bo'lsa — sanasi)."""
+    if conn is None or not kontragent:
+        return None
+    try:
+        r = conn.execute("""SELECT COALESCE(SUM(amount),0) FROM spendings WHERE trim(supplier)=trim(?) AND (
+                              (period_from IS NOT NULL AND period_from<>'' AND substr(period_from,1,10) BETWEEN ? AND ?)
+                              OR ((period_from IS NULL OR period_from='') AND substr(date,1,10) BETWEEN ? AND ?))""",
+                         (kontragent, a, b, a, b)).fetchone()
+        return float(r[0] or 0)
+    except Exception:
+        return None
+
+
+def check(r: dict) -> str:
+    """Ogohlantirish matni (bo'lmasa '')."""
+    if r["turi"] == "foiz" and not r["summa"]:
+        return "Shifokor topilmadi — hisob yo'q, summani tekshiring."
+    if r.get("cc") is None:
+        return "" if r.get("kontragent") else "Kontragent tanlanmagan — Cliniccards bilan solishtirib bo'lmaydi."
+    if not r["cc"]:
+        return f"Cliniccards'da «{r['kontragent']}» ga bu davr uchun oylik hali yozilmagan."
+    farq = r["summa"] - r["cc"]
+    if abs(farq) > FARQ:
+        return (f"Mos emas: hisob {som(r['summa'])}, Cliniccards'da {som(r['cc'])} yozilgan — farq {som(abs(farq))} so'm "
+                + ("(kam yozilgan)." if farq > 0 else "(ko'p yozilgan)."))
+    return ""
 
 
 def _doctor_amounts(conn, a: str, b: str, links) -> dict:
@@ -57,6 +89,9 @@ def rows(db: DB, a: str, b: str, conn=None, links=None) -> list[dict]:
                 r["izoh"] = f"tushum {hit[1]:,.0f} × {hit[2]:g}%".replace(",", " ")
             else:
                 r["izoh"] = "shifokor topilmadi — summani qo'lda yozing"
+        r["kontragent"] = u["kontragent"]
+        r["cc"] = cc_written(conn, u["kontragent"], a, b)
+        r["ogoh"] = check(r)
         r["oxirgi"] = db.one("SELECT * FROM oylik_xabarlari WHERE serial=? AND user_id=? AND dan=? AND gacha=? ORDER BY id DESC LIMIT 1",
                              (u["serial"], u["user_id"], a, b))
         out.append(r)
@@ -64,7 +99,7 @@ def rows(db: DB, a: str, b: str, conn=None, links=None) -> list[dict]:
 
 
 def som(v) -> str:
-    return f"{int(v):,}".replace(",", " ")
+    return f"{int(round(v)):,}".replace(",", " ")
 
 
 def dmy(s: str) -> str:

@@ -598,3 +598,18 @@ def test_oylik_xabari(env):
     bot.handle(btn(201, f"ol:no:{r['id']}"))
     assert "allaqachon" in tg.last(201)[1]
     assert barmoq.work_days(2026, 12) == 27
+
+
+def test_oylik_check():
+    import sqlite3
+    import oylik_xabar as o
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE spendings (id TEXT, date TEXT, amount REAL, supplier TEXT, period_from TEXT, period_to TEXT)")
+    conn.execute("INSERT INTO spendings VALUES('1','2026-12-24',400000,'Havoxon','2026-12-18','2026-12-24')")
+    assert o.cc_written(conn, "Havoxon", "2026-12-18", "2026-12-24") == 400000
+    assert o.cc_written(conn, "Senich", "2026-12-18", "2026-12-24") == 0
+    r = {"turi": "fiks", "summa": 490000, "kontragent": "Havoxon", "cc": 400000}
+    assert o.check(r).startswith("Mos emas: hisob 490 000, Cliniccards'da 400 000") and "kam yozilgan" in o.check(r)
+    assert o.check({**r, "cc": 489500}) == ""
+    assert "hali yozilmagan" in o.check({**r, "cc": 0.0})
+    assert "Kontragent tanlanmagan" in o.check({**r, "kontragent": None, "cc": None})

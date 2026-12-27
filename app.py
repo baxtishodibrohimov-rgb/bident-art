@@ -463,6 +463,8 @@ async def salary_send(request: Request, user: str = Depends(auth)):
     one = str(form.get("bitta") or "")
     keys = [one] if one else [str(k) for k in form.getlist("tanla")]
     sent = failed = 0
+    conn = ichki.mirror()
+    ogoh = []
     for k in keys:
         if "|" not in k:
             continue
@@ -470,11 +472,20 @@ async def salary_send(request: Request, user: str = Depends(auth)):
         summa = int(_sum(form.get(f"summa::{k}", "")))
         if summa <= 0:
             continue
-        r = oylik_xabar.send(db, sklad_routes.get_bot(), serial, uid, str(form.get(f"ism::{k}") or "")[:80], a, b, summa,
+        ism = str(form.get(f"ism::{k}") or "")[:80]
+        u = db.one("SELECT oylik_turi, kontragent FROM qurilma_users WHERE serial=? AND user_id=?", (serial, uid))
+        if u:
+            w = oylik_xabar.check({"turi": u["oylik_turi"], "summa": summa, "kontragent": u["kontragent"],
+                                   "cc": oylik_xabar.cc_written(conn, u["kontragent"], a, b)})
+            if w:
+                ogoh.append(f"⚠️ {ism}: {w}")
+        r = oylik_xabar.send(db, sklad_routes.get_bot(), serial, uid, ism, a, b, summa,
                              str(form.get(f"izoh::{k}") or "")[:200], str(user))
         sent += r["ok"]
         failed += not r["ok"]
-    msg = f"Yuborildi: {sent}" + (f", Telegram ulanmagan: {failed}" if failed else "")
+    if conn is not None:
+        conn.close()
+    msg = f"Yuborildi: {sent}" + (f", Telegram ulanmagan: {failed}" if failed else "") + ("  " + "  ".join(ogoh) if ogoh else "")
     return RedirectResponse(f"/sozlamalar/oylik-berish?dan={a}&gacha={b}&xabar={quote(msg)}", status_code=303)
 
 
