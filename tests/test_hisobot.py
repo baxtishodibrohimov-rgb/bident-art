@@ -228,7 +228,7 @@ def test_web(svc, tmp_path, monkeypatch):
     assert "🩺 Shifokorlar" in c.get("/shifokorlar?oy=2026-11").text and "👩‍⚕️ Hamshiralar" not in c.get("/shifokorlar?oy=2026-11").text
     # sozlamalar: klinika 20%, shifokorlar 25% (standart); o'zgartirilsa hisob shunga o'tadi
     r = c.get("/sozlamalar/xodimlar")
-    assert r.status_code == 200 and 'name="klinika" value="20"' in r.text and 'name="doc_502" value="25"' in r.text
+    assert r.status_code == 200 and 'name="klinika" value="20"' in r.text and 'name="doc_502"' not in r.text   # shifokorlar foizi ro'yxati yo'q
     assert "Investor ulushi" in r.text and "Klinika ulushi" in r.text
     assert "2. 💰 Moliya" not in c.get("/sozlamalar").text
     r = c.post("/sozlamalar", data={"klinika": "22,5", "doc_501": "25", "doc_502": "30",

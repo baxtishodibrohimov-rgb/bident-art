@@ -414,7 +414,7 @@ def test_settings_tg_accounts(mirror_db, monkeypatch, svc):
     assert svc.percents.salary_links() == {"87756": ["Abdulatif"], "87070": []}
     c.post("/sozlamalar", data={**form, "investor_name": "X", "oylik_87756": "avto"})
     assert svc.percents.salary_links() == {"87070": []}
-    assert "Oylik kontragenti" in c.get("/sozlamalar/xodimlar").text
+    assert "Oylik kontragenti" not in c.get("/sozlamalar/xodimlar").text and svc.percents.salary_links() == {"87070": []}
     assert db.meta("davomat_vaqti") == "12:30"
 
 

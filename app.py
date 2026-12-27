@@ -436,7 +436,8 @@ def staff_settings(request: Request, ulash: str = "", _=Depends(auth)):
     conn = ichki.mirror()
     if conn is not None:
         try:
-            kont = [r[0] for r in conn.execute("SELECT DISTINCT trim(supplier) FROM spendings WHERE trim(supplier)<>'' ORDER BY 1")]
+            kont = [r[0] for r in conn.execute("""SELECT DISTINCT trim(supplier) FROM spendings WHERE trim(supplier)<>''
+                                                  UNION SELECT DISTINCT trim(name) FROM suppliers WHERE trim(name)<>'' ORDER BY 1""")]
         except Exception as e:
             print("xodimlar solishtiruvi:", e)
         finally:

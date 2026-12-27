@@ -66,18 +66,7 @@
         <td class="r"><input type="number" name="investor_pct" value="{{ investor[1]|foiz }}" min="0" max="100" step="0.5" inputmode="decimal" style="width:80px"> %</td>
         <td><input type="text" list="kontragentlar" name="investor_name" value="{{ investor[0] }}" placeholder="tanlang" style="width:220px"></td></tr>
     </tbody></table></div>
-  <h3>Shifokorlar foizi</h3>
-  <div class="xwrap"><table class="xtab">
-    <thead><tr><th>Shifokor</th><th class="r">Foizi</th><th>Oylik kontragenti</th></tr></thead>
-    <tbody>{% for d in doctors %}
-      <tr><td>{{ d.name }}</td>
-        <td class="r"><input type="number" name="doc_{{ d.id }}" value="{{ d.pct|foiz }}" min="0" max="100" step="0.5" inputmode="decimal" style="width:80px" required aria-label="{{ d.name }} foizi"> %</td>
-        <td><select name="oylik_{{ d.id }}" aria-label="{{ d.name }} oylik kontragenti">
-          <option value="avto" {{ 'selected' if d.auto or (not d.link and not d.none) }}>avto{% if d.auto and d.link %}: {{ d.link|join(', ') }}{% endif %}</option>
-          <option value="-" {{ 'selected' if d.none }}>— yo'q</option>
-          {% for s_ in sal_sups %}<option value="{{ s_ }}" {{ 'selected' if not d.auto and s_ in d.link }}>{{ s_ }}</option>{% endfor %}
-        </select></td></tr>
-    {% else %}<tr><td colspan="3" class="muted">Shifokorlar Cliniccards'dan yuklanmadi.</td></tr>{% endfor %}</tbody></table></div>
+  <p class="muted" style="font-size:13px">Kontragent ro'yxatida Cliniccards'dagi barcha kontragentlar chiqadi (yangi ochilgani ham — ma'lumot yangilangach).</p>
   <details style="margin-top:10px"><summary><b>Moliya toifalari va «Katta qarz» signali</b></summary>
     <div class="xgroup">
       <label>«Katta qarz»: qarz <input type="text" name="qarz_min" value="{{ qarz_min|int|pul }}" inputmode="numeric" style="width:120px"> so'mdan katta</label>
