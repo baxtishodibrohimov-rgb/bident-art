@@ -519,7 +519,7 @@ def test_tortma_mini_app_and_photo_tool(env, monkeypatch):
     for pid, name in (("p1", "Kompozit A2"), ("p2", "ICC"), ("p3", "Mikroimplant")):
         db.run("INSERT INTO products(id, name, unit, qty) VALUES(?,?,?,10)", (pid, name, "ta"))
     # tortmalar: standart 4 ta; ro'yxatni o'zgartirish va mahsulotga qo'yish
-    assert sklad_mini.tortmalar(db) == ["1-tortma", "2-tortma", "3-tortma", "4-tortma"]
+    assert sklad_mini.tortmalar(db) == ["1-tortma", "2-tortma", "3-tortma", "4-tortma", "5-tortma"]
     sklad_mini.set_tortmalar(db, "1-tortma\n2-tortma\n\n5-tortma ")
     assert sklad_mini.tortmalar(db) == ["1-tortma", "2-tortma", "5-tortma"]
     sklad_mini.set_tortma(db, "p1", "1-tortma")

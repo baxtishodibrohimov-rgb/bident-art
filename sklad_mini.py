@@ -19,7 +19,7 @@ from urllib.parse import parse_qsl, urlparse
 
 from db import DB, now
 
-TORTMA_STANDART = "1-tortma\n2-tortma\n3-tortma\n4-tortma"
+TORTMA_STANDART = "1-tortma\n2-tortma\n3-tortma\n4-tortma\n5-tortma"
 MAX_PHOTO = 1_500_000
 IMG_MAGIC = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"GIF8", "image/gif"))
 

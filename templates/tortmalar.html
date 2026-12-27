@@ -5,7 +5,7 @@
 {% include "_sklad_nav.html" %}
 <p class="muted" style="margin:8px 0 12px">Har mahsulot qaysi tortmada turadi. Hamshiralar botdagi «📦 Skladdan tanlash» oynasida avval
   tortmani tanlaydi, keyin shu tortmadagi mahsulotlarni rasmi bilan ko'radi.
-  Dugalar va mikroimplantlarda razmer (katta yozuv) va turi nomdan o'zi olinadi — kerak bo'lsa pastdagi ikki katakda tuzating. Rasm qo'yish: mahsulot nomini bosing yoki «☁ Bulutcha».</p>
+  Dugalar va mikroimplantlarda razmer (katta yozuv) va turi nomdan o'zi olinadi — kerak bo'lsa pastdagi ikki katakda tuzating. Rasm qo'yish: mahsulot nomini bosing.</p>
 <div class="tchips">
   <a class="tchip {{ 'on' if not t }}" href="/sklad/tortmalar">Hammasi <b>{{ rows|length if not t else (counts.values()|sum + bosh) }}</b></a>
   {% for x in tortmalar %}<a class="tchip {{ 'on' if t == x }}" href="/sklad/tortmalar?t={{ x|urlencode }}">🗄 {{ x }} <b>{{ counts[x] }}</b></a>{% endfor %}
