@@ -18,6 +18,9 @@ mkdir -p "$APP" "$DATA/backup"
 # Kodni ko'chirish (.env, .venv va ma'lumot fayllari saqlanadi)
 rsync -a --delete --exclude .git --exclude .venv --exclude .env --exclude foizlar.json \
       --exclude __pycache__ "$SRC"/ "$APP"/
+# Versiya (yangi versiya bormi — yuqoridagi ↻ tugmasi belgisi uchun)
+( cd "$SRC" && printf '%s\n%s\n%s\n' "$(git rev-parse HEAD 2>/dev/null)" "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" \
+  "$(git config --get remote.origin.url 2>/dev/null | sed -nE 's#^(https?://([^@/]*@)?github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\3#p' | sed 's#\.git$##')" ) > "$APP/VERSION" || true
 
 [ -d "$APP/.venv" ] || python3 -m venv "$APP/.venv"
 "$APP/.venv/bin/pip" install -q --upgrade pip

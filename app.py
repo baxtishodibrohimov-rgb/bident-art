@@ -48,6 +48,7 @@ def fmt(value) -> str:
 templates.env.filters["pul"] = fmt
 templates.env.filters["fromjson"] = lambda v: __import__("json").loads(v) if v else None
 templates.env.globals["holat_uz"] = ichki.HOLAT_UZ
+templates.env.globals["upd_badge"] = lambda: yangilash.badge()
 templates.env.filters["foiz"] = lambda v: f"{float(v):.2f}".rstrip("0").rstrip(".")
 
 

@@ -397,3 +397,18 @@ def test_oylik_berish_page(web):
                                                   "summa::S|6": "500 000", "ism::S|6": "Havoxon"})
     assert r.status_code == 200 and "Telegram ulanmagan: 1" in r.text
     assert db.one("SELECT summa, holat FROM oylik_xabarlari")["summa"] == 500000
+
+
+def test_update_badge(web, monkeypatch, tmp_path):
+    import yangilash
+    db, c = web
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    monkeypatch.setattr(yangilash, "app_status", lambda: {"running": False, "failed": False})
+    monkeypatch.setattr(yangilash, "update_available", lambda ttl=900: True)
+    page = c.get("/davomat").text
+    assert 'action="/yangilash/dastur"' in page and 'class="updbadge new"' in page
+    assert page.index("updbtn") < page.index('class="logout"')
+    monkeypatch.setattr(yangilash, "update_available", lambda ttl=900: False)
+    assert 'class="updbadge' not in c.get("/davomat").text
+    monkeypatch.setattr(yangilash, "app_status", lambda: {"running": True, "failed": False})
+    assert "updbtn spin" in c.get("/davomat").text

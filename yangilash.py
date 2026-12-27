@@ -90,3 +90,43 @@ def request_app_update() -> str:
         return "Dastur yangilanmoqda — kuting"
     REQUEST.write_text(datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
     return "So'rov yuborildi: 1-2 daqiqada yangilanish boshlanadi, keyin sahifa qayta ochiladi"
+
+
+# --- yangi versiya bormi (yuqoridagi ↻ tugmasidagi belgi) -----------------------------------------
+_new_cache: dict = {"t": 0.0, "v": None}
+
+
+def update_available(ttl: int = 900) -> bool | None:
+    """GitHub'dagi shu tarmoqning oxirgi commit'i o'rnatilgan versiyadan farq qilsa — True. Bilib bo'lmasa — None.
+    install.sh yozgan VERSION fayli: sha, tarmoq, owner/repo. Natija 15 daqiqa saqlanadi; tarmoq xatosi — None."""
+    if time.time() - _new_cache["t"] >= ttl:      # fonda tekshiradi — sahifa kutib qolmaydi
+        _new_cache["t"] = time.time()
+        threading.Thread(target=_check_new, daemon=True).start()
+    return _new_cache["v"]
+
+
+def _check_new() -> None:
+    v = None
+    try:
+        f = Path(__file__).with_name("VERSION")
+        sha, branch, repo = (f.read_text(encoding="utf-8").splitlines() + ["", "", ""])[:3]
+        if sha and branch and repo and "/" in repo:
+            import httpx
+            from urllib.parse import quote
+            r = httpx.get(f"https://api.github.com/repos/{repo}/commits/{quote(branch, safe='')}", timeout=6,
+                          headers={"Accept": "application/vnd.github.sha", "User-Agent": "bident-art"})
+            if r.status_code == 200:
+                v = r.text.strip() != sha.strip()
+    except Exception:
+        v = None
+    _new_cache["v"] = v
+
+
+def badge() -> str:
+    """Yuqoridagi ↻ tugmasi uchun: running | failed | new | ''."""
+    st = app_status()
+    if st["running"]:
+        return "running"
+    if update_available():
+        return "new"
+    return "failed" if st["failed"] else ""

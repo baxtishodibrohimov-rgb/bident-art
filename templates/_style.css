@@ -49,12 +49,20 @@ button, input { font: inherit; color: inherit; }
 .topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bar); color: var(--bar-fg);
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 .topbar .in { max-width: 1180px; margin: 0 auto; display: flex; align-items: center; gap: 6px 18px; flex-wrap: wrap; padding-block: 10px; }
-.brand { font: 600 15px/1 var(--f-display); letter-spacing: .01em; margin-right: auto; display: flex; align-items: center; gap: 10px; }
+.brand { font: 600 15px/1 var(--f-display); letter-spacing: .01em; margin-right: 10px; display: flex; align-items: center; gap: 10px; }
 .brand .mark { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: rgba(255,255,255,.14); }
-.nav { display: flex; gap: 2px; flex-wrap: wrap; }
+.nav { display: flex; gap: 2px; flex-wrap: wrap; margin-right: auto; }
 .nav a { color: var(--bar-fg); text-decoration: none; padding: 6px 10px; border-radius: 8px; opacity: .82; font-weight: 500; }
 .nav a:hover { opacity: 1; background: rgba(255,255,255,.1); }
 .nav a[aria-current="page"] { opacity: 1; background: rgba(255,255,255,.16); }
+.updform { margin-right:8px }
+.updbtn { position:relative; width:34px; height:34px; border-radius:50%; display:inline-grid; place-items:center; padding:0;
+  background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.3); color: var(--bar-fg); cursor:pointer }
+.updbtn:hover { background: rgba(255,255,255,.22) }
+.updbtn.spin svg { animation: updspin 1.2s linear infinite } @keyframes updspin { to { transform: rotate(360deg) } }
+.updbadge { position:absolute; top:-5px; right:-5px; min-width:17px; height:17px; border-radius:9px; font:700 12px/17px sans-serif;
+  text-align:center; color:#fff; background:#e5484d; box-shadow:0 0 0 2px var(--bar-bg, #1b4f72) }
+.updbadge.failed { background:#f5a524; color:#222 }
 .logout { background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.3); color: var(--bar-fg); padding: 5px 12px; border-radius: 8px; cursor: pointer; }
 
 .demo-note { max-width: 1180px; margin: 14px auto 0; display: flex; gap: 10px; align-items: flex-start; background: var(--warn-soft);
@@ -281,7 +289,7 @@ input[type=text], input[type=tel], input[type=number], input[type=date], select 
 .warn { color: var(--warn); } .ok { color: var(--good); }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-button:not(.btn):not(.logout):not(.cell):not(.ph):not(.pcard-img):not(.tile):not(.eye):not(.go):not(.sorth) { font: inherit; border: 1px solid var(--line); background: var(--surface); color: var(--fg); padding: 7px 13px; border-radius: 9px; cursor: pointer; }
+button:not(.btn):not(.logout):not(.updbtn):not(.cell):not(.ph):not(.pcard-img):not(.tile):not(.eye):not(.go):not(.sorth) { font: inherit; border: 1px solid var(--line); background: var(--surface); color: var(--fg); padding: 7px 13px; border-radius: 9px; cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
 
 /* Sarlavha va sana bir qatorda, sana o'ng burchakda */
