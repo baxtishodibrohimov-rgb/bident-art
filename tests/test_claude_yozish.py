@@ -509,3 +509,41 @@ def test_akt_rule_from_2712_and_signal():
     f.rule_payee()
     assert sorted(x["kalit"] for x in f.found) == ["1", "2"] and all(x["tur"] == "tolov_qoida" for x in f.found)
     assert "Yangi Shifokor nomida" in next(x["xabar"] for x in f.found if x["kalit"] == "2")
+
+
+def test_signal_list_akt_changes_and_moliya(monkeypatch):
+    """Akt summasi oshsa ham signal; to'lovli akt yopilsa / o'rniga yangi akt — tolov_ozgardi; Moliya «berish kerak» farqi."""
+    import sqlite3
+    import datchik
+    import oylik_davr
+    from db import DB
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""
+    CREATE TABLE patients (id TEXT, full_name TEXT, card TEXT, curator_id TEXT, curator TEXT);
+    CREATE TABLE invoices (id TEXT, patient_id TEXT, date TEXT, amount REAL, issuer_id TEXT, issuer TEXT, serial_number TEXT);
+    INSERT INTO patients VALUES ('p1', 'Aliyev Vali', '1', 'K', 'Kurator');
+    INSERT INTO invoices VALUES ('a', 'p1', '2026-12-27', 1000000, 'D', 'Doc', '1'), ('b', 'p1', '2026-12-27', 500000, 'D', 'Doc', '2');
+    """)
+    db = DB(":memory:")
+
+    def finder():
+        f = datchik.Finder.__new__(datchik.Finder)
+        f.db, f.conn, f.rng, f.found = db, conn, ("2026-12-27", "2026-12-31"), []
+        f.patients = {"p1": {"id": "p1", "full_name": "Aliyev Vali", "card": "1", "curator": "Kurator"}}
+        f.pays = [{"id": "x", "invoice_id": "a", "amount": 300000, "patient_id": "p1"}]
+        return f
+    finder().acts(True)
+    conn.execute("UPDATE invoices SET amount=1200000 WHERE id='b'")
+    conn.execute("DELETE FROM invoices WHERE id='a'")
+    conn.execute("INSERT INTO invoices VALUES ('c', 'p1', '2026-12-28', 900000, 'D', 'Doc', '3')")
+    f = finder()
+    f.acts(False)
+    tur = {x["tur"]: x["xabar"] for x in f.found}
+    assert "oshdi" in next(x["xabar"] for x in f.found if x["kalit"] == "b:1200000")
+    assert "300 000 so'm to'lov" in tur["tolov_ozgardi"] and "O'rniga yangi akt ochildi №3" in tur["tolov_ozgardi"]
+    monkeypatch.setattr(oylik_davr, "holat", lambda *a: {"Havoxon": {"turi": "fiks", "mos_emas": [
+        {"dan": "2026-12-27", "gacha": "2026-12-28", "kerak": 200000, "yozilgan": 150000}]}})
+    f = finder()
+    f.moliya_salary()
+    assert f.found[0]["tur"] == "oylik_xato" and "berish kerak»: 200 000" in f.found[0]["xabar"] and "kam yozilgan" in f.found[0]["xabar"]

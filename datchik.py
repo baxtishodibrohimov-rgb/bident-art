@@ -37,15 +37,17 @@ DONE = ("DONE", "INVOICED")
 TUR_UZ = {  # to'lov nazorati (1–8) va qo'shimcha signallar — dasturda va Telegram'da shu nomlar bilan
     "oylik_haftasi": "1. Yopilgan haftaga to'lov", "tolov_shifokor": "2. Akt va to'lov shifokori boshqa",
     "ikki_marta": "3. Ikki marta yozilgan", "qabulsiz": "4. Qabulsiz to'lov",
-    "tolov_ozgardi": "5. To'lov o'chirildi / o'zgardi", "akt_kamaydi": "6. Akt summasi kamaytirildi",
+    "tolov_ozgardi": "5. To'lov o'chirildi / o'zgardi", "akt_kamaydi": "6. Akt summasi o'zgartirildi",
     "oylik_xato": "7. Oylik noto'g'ri yozildi", "katta_qarz": "8. Katta qarz",
     "boshqa_bemor": "Boshqa shifokorning bemori", "orqa_sana": "Orqa sana bilan to'lov",
     "akt_shifokor": "Akt boshqa shifokor nomida", "ish_kamaydi": "Bajarilgan ish kamaydi",
     "takror_xarajat": "Takror xarajat", "oylik_fiks": "9. Fiks oylik farqi", "kop_ozgarish": "Ko'p o'zgarish", "eski_sana": "To'lov eski sana bilan",
     "tolov_qoida": "10. To'lov boshqa odam nomiga yozildi"}
 OYLIK_FARQ = 1000      # oylik schyoti va ishlab topilgan ulush farqi shundan ko'p bo'lsa — signal
-TOLOV_NAZORATI = ("oylik_haftasi", "tolov_shifokor", "ikki_marta", "qabulsiz", "tolov_ozgardi", "akt_kamaydi",
-                  "oylik_xato", "katta_qarz", "oylik_fiks", "tolov_qoida")
+TOLOV_NAZORATI = ("tolov_qoida", "oylik_haftasi", "ikki_marta", "tolov_ozgardi", "akt_kamaydi",
+                  "oylik_xato", "katta_qarz", "oylik_fiks")
+# 27.12.2026 dan chiqmaydi (o'rniga «To'lov boshqa odam nomiga yozildi»); eski yozuvlari tarixda qoladi
+OLIB_TASHLANGAN = ("boshqa_bemor", "tolov_shifokor", "qabulsiz")
 EXTRA = ("shifokor_id", "shifokor", "ulush", "davr", "qoshimcha")
 MAX_LOST = 25          # bir yo'la shundan ko'p yozuv yo'qolsa — bitta umumiy signal (ko'chirish o'zgargan bo'lishi mumkin)
 
@@ -212,6 +214,34 @@ class Finder:
         def money(m):
             return (f"Aktga to'langan: {pul(m.get('paid'))} so'm — to'lovdan keyin o'zgartirilgan!" if m.get("paid")
                     else "Aktga hali to'lov qilinmagan.")
+
+        if not first:   # akt summasi oshgani ham (tasdiqlangan akt har qanday o'zgartirilsa); to'lovli akt yopilsa
+            old = self.snapshot("akt")
+            new_by_patient = defaultdict(list)
+            for k, (v, m) in cur.items():
+                if k not in old:
+                    new_by_patient[m.get("patient_id")].append((k, v, m))
+                elif v > (old[k][0] or 0) + 0.5:
+                    a = old[k][0] or 0
+                    self.add("akt_kamaydi", f"{k}:{round(v)}", m.get("patient_id"), m.get("date"), v - a,
+                             "\n".join(head(m, "summa o'zgartirildi (oshdi)") + [f"Summa: {pul(a)} → {pul(v)} so'm (+{pul(v - a)})",
+                                                                                money(m)]))
+            lost_keys = [k for k in old if k not in cur]
+            if len(lost_keys) <= MAX_LOST:
+                for k in lost_keys:
+                    v, m = old[k]
+                    yangi = new_by_patient.get(m.get("patient_id")) or []
+                    if not m.get("paid") and not yangi:
+                        continue
+                    no = f" №{m['no']}" if m.get("no") else ""
+                    lines = [f"🚨 {TUR_UZ['tolov_ozgardi']}: akt{no} ({dmy(m.get('date'))}, {pul(v)} so'm) o'chirildi/yopildi",
+                             f"Bemor: {self.who(m.get('patient_id'))}", f"Akt shifokori: {m.get('issuer') or '—'}"]
+                    if m.get("paid"):
+                        lines.append(f"Bu aktga {pul(m['paid'])} so'm to'lov qabul qilingan edi.")
+                    for nk, nv, nm in yangi[:3]:
+                        nno = f" №{nm['no']}" if nm.get("no") else ""
+                        lines.append(f"O'rniga yangi akt ochildi{nno}: {dmy(nm.get('date'))}, {pul(nv)} so'm, {nm.get('issuer') or '—'}.")
+                    self.add("tolov_ozgardi", f"akt:{k}:yoq", m.get("patient_id"), m.get("date"), v, "\n".join(lines))
 
         def lost(k, v, m):
             return "\n".join(head(m, "akt o'chirildi") + [f"Summa: {pul(v)} so'm → 0", money(m)])
@@ -418,7 +448,7 @@ class Finder:
     # oylik noto'g'ri yozildi: «Shifokor oyligi» schyoti ≠ shu davrda ishlab topilgan ulush
     def salary(self) -> None:
         for x in oylik.salary_checks(self.conn, since=self.rng[0] if self.rng else self.tarix):
-            if abs(x["farq"]) <= OYLIK_FARQ:
+            if abs(x["farq"]) <= OYLIK_FARQ or x["dan"] >= oylik.AKT_BOSHI:   # 27.12 dan — Moliya bilan (moliya_salary)
                 continue
             st = self.status(x["schyot_sanasi"], x["schyot_sanasi"])
             if self.rng and not (self.rng[0] <= x["schyot_sanasi"] <= self.rng[1]):
@@ -438,6 +468,29 @@ class Finder:
                      davr=f"{x['dan']}|{x['gacha']}")
 
     # fiks oylik: Cliniccards'da davri bilan yozilgan oylik ≠ barmoq izi bo'yicha hisob (faqat qo'shiladi, boshqasiga tegmaydi)
+    def moliya_salary(self) -> None:
+        """27.12.2026 dan: kontragentga yozilgan oylik Moliyadagi «berish kerak» summasiga (±1 000) to'g'ri kelmasa."""
+        if self.db is None:
+            return
+        import oylik_davr
+        try:
+            h = oylik_davr.holat(self.db, self.conn, None)
+        except Exception:
+            return
+        for k, o in h.items():
+            for x in o["mos_emas"]:
+                st = self.status(x["gacha"], x["gacha"])
+                if not st:
+                    continue
+                farq = round(x["kerak"] - x["yozilgan"])
+                txt = "\n".join([f"🚨 {TUR_UZ['oylik_xato']}", f"Kontragent: «{k}» ({'fiks' if o['turi'] == 'fiks' else 'foiz'})",
+                                  f"Davr: {dmy(x['dan'])}–{dmy(x['gacha'])}",
+                                  f"Moliya «berish kerak»: {pul(x['kerak'])} so'm",
+                                  f"Yozilgan (Cliniccards): {pul(x['yozilgan'])} so'm",
+                                  f"Farq: {pul(farq)} so'm — " + ("kam yozilgan." if farq > 0 else "ko'p yozilgan.")])
+                self.add("oylik_xato", f"moliya|{k}|{x['dan']}|{x['gacha']}|{round(x['yozilgan'])}", None, x["gacha"],
+                         farq, txt, old=st == "old", shifokor=k, ulush=x["kerak"], davr=f"{x['dan']}|{x['gacha']}")
+
     def fixed_salary(self) -> None:
         if self.db is None:
             return
@@ -450,7 +503,7 @@ class Finder:
                          (u["kontragent"],))
             for r in rows:
                 a, b = str(r["a"])[:10], str(r["b"] or r["a"])[:10]
-                if a < boshi:                  # barmoq izi yozuvi yo'q davr — solishtirib bo'lmaydi
+                if a < boshi or a >= oylik.AKT_BOSHI:   # yozuvsiz davr / 27.12 dan — Moliya bilan (moliya_salary)
                     continue
                 st = self.status(r["d"], r["d"])
                 if not st:
@@ -574,14 +627,12 @@ def _run(f: Finder, first: bool | None, db: DB | None, week: str | None) -> None
         f.changed(first)
     f.late()
     visits = f.visits_by_day(min(f.cut, f.tarix, f.rng[0] if f.rng else "9999"))
-    f.act_vs_payment(visits)
     f.twice()
-    f.no_visit()
     f.salary()
     f.fixed_salary()
+    f.moliya_salary()
     if week:
         f.debts(*debt_settings(db), week)
-    f.other_patient()
     f.rule_payee()
     f.duplicates()
     f.doctors(f.tarix, visits)

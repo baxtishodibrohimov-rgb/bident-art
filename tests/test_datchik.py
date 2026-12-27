@@ -276,14 +276,9 @@ def test_payment_control_signals(tmp_path, monkeypatch):
     sig = defaultdict(list)
     for r in db.q("SELECT * FROM signallar"):
         sig[r["tur"]].append(r)
-    assert sorted(r["kalit"] for r in sig["boshqa_bemor"]) == ["b1", "b2"]     # summa chegarasi yo'q
-    b1 = sig["boshqa_bemor"][0]["xabar"]
-    assert "Sana: 21.12.2026 11:00" in b1 and "Kurator: Собиров Ахрорхон" in b1 and "«Платёж принял»: Rasuljonov Abdulatif" in b1
+    assert not sig["boshqa_bemor"] and not sig["qabulsiz"] and not sig["tolov_shifokor"]   # olib tashlangan signallar
     assert sorted(r["kalit"].split("|")[0] for r in sig["ikki_marta"]) == ["akt", "tolov"]
     assert "Plomba — 2 ta aktda (№5, №6)" in next(r["xabar"] for r in sig["ikki_marta"] if r["kalit"].startswith("akt"))
-    assert {r["kalit"] for r in sig["qabulsiz"] if not r["tarixiy"]} == {"q1"}   # bekor qilingan qabul — qabul emas
-    assert {r["kalit"] for r in sig["qabulsiz"] if r["tarixiy"]} == {"o1"}       # 20.12 dan oldingi — eski holat
-    assert [r["kalit"] for r in sig["tolov_shifokor"]] == ["d1"] and "Akt shifokori: Собиров Ахрорхон" in sig["tolov_shifokor"][0]["xabar"]
     assert all(r["tarixiy"] for r in db.q("SELECT * FROM signallar") if r["kalit"].startswith("o1"))   # eski — ro'yxatda
     n_sent = len([m for m in tg.sent if m[0] == 9])
     assert n_sent == db.one("SELECT COUNT(*) n FROM signallar WHERE tarixiy=0")["n"]
