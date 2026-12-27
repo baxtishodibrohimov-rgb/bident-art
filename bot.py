@@ -935,8 +935,8 @@ class Bot:
         """Har kuni `at` da sklad so'rovi, `attendance_at` da davomat so'rovi (klinika vaqti, HH:MM)."""
         while not stop.is_set():
             t = datetime.now(TZ)
-            jobs = (("last_att_day", self.db.meta("davomat_vaqti") or attendance_at, self.ask_attendance),
-                    ("last_ask_day", self.db.meta("sklad_vaqti") or at, self.ask_takers))
+            # davomat endi faqat barmoq izi qurilmasidan — bot davomat so'ramaydi; xodimga yagona savol: sklad
+            jobs = (("last_ask_day", self.db.meta("sklad_vaqti") or at, self.ask_takers),)
             if sklad_tanish.enabled(self.db):
                 times = sklad_tanish.eslatma_vaqtlari(self.db)
                 jobs = jobs + tuple((f"last_spis_{w}", w, (lambda first=(i == 0): self.remind_spisat(reverse=first)))

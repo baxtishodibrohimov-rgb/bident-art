@@ -232,8 +232,15 @@ def test_web(svc, tmp_path, monkeypatch):
     r = c.post("/sozlamalar", data={"klinika": "22,5", "doc_501": "25", "doc_502": "30",
                                     "new_name": "Malika", "new_daily": "120 000", "new_extra": "40000"},
                follow_redirects=True)
-    assert "Saqlandi" in r.text and 'value="22.5"' in r.text and "Malika" in r.text and "120 000" in r.text
+    assert "Saqlandi" in r.text and 'value="22.5"' in r.text and "1. 👥 Xodimlar" in r.text and "5. ⬇️ Dasturni yangilash" in r.text
     assert svc.month_report("2026-11").doctor("502").salary == Decimal("300000")
+    assert "Davomat so'rovi" not in r.text and 'href="/bot"' in r.text
+    import sklad_routes
+    db = sklad_routes.get_db()
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,oylik_turi,fiks_oylik) VALUES('S','6','Havoxon','fiks',0)")
+    assert 'name="fiks::S::6"' in c.get("/sozlamalar").text
+    c.post("/sozlamalar", data={"klinika": "22,5", "fiks::S::6": "3 000 000"})
+    assert db.one("SELECT fiks_oylik FROM qurilma_users WHERE user_id='6'")["fiks_oylik"] == 3000000
     assert svc.overview("2026-11").clinic_share == Decimal("461250")
     assert c.post("/sozlamalar", data={"klinika": "150"}).status_code == 400
     # investor: kassaning 10%; boshqa sozlamani saqlaganda o'chib ketmaydi
@@ -834,7 +841,7 @@ def test_update_buttons(svc, tmp_path, monkeypatch):
     monkeypatch.setenv("MCP_BAZA", str(tmp_path / "mcp" / "mirror.db"))
     monkeypatch.setenv("CLINICCARDS_TOKEN", "test-token")
     r = c.get("/sozlamalar")
-    assert "6. Yangilash" in r.text and "server hali o'rnatilmagan" in r.text
+    assert "5. ⬇️ Dasturni yangilash" in r.text and "server hali o'rnatilmagan" in r.text
     # o'rnatilmagan: so'rov fayli qo'yilmaydi
     r = c.post("/yangilash/dastur")
     assert "hali o&#39;rnatilmagan (bir marta" in r.text and not yangilash.REQUEST.exists()

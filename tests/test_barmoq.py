@@ -378,3 +378,10 @@ def test_tortma_labels(web):
     assert (r["yorliq"], r["yorliq_turi"]) == (None, "BioEdge upper")
     it = {i["id"]: i for i in sklad_mini.catalog(db)["items"]}
     assert (it["d1"]["katta"], it["d1"]["turi"]) == ("20x20", "BioEdge upper") and it["d2"]["tortma"] == "1-tortma"
+
+
+def test_settings_moliya_fiks(web):
+    db, c = web
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,oylik_turi,fiks_oylik,guruh) VALUES('S','6','Havoxon','fiks',0,'Hamshira')")
+    assert ">Telegram bot<" not in c.get("/davomat").text and ">⚙ Sozlamalar<" in c.get("/davomat").text

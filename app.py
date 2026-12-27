@@ -822,6 +822,7 @@ def settings_page(request: Request, _=Depends(auth)):
         "tg_accounts": _tg_accounts(db), "tg_conflicts": tgusers.conflicts(db),
         "bot_people": db.q("SELECT id, name FROM people ORDER BY name"), "sal_sups": sal_sups,
         "att_time": db.meta("davomat_vaqti") or "12:00",
+        "fiks_users": db.q("SELECT * FROM qurilma_users WHERE oylik_turi='fiks' ORDER BY guruh, name"),
         "qarz_min": db.meta("qarz_min") or "1000000", "qarz_kun": db.meta("qarz_kun") or "30",
         "oylik_names": "\n".join(__import__("moliya_toifa").oylik_names(db)),
         "sk_on": db.meta("sklad_tanish") == "1", "sk_times": db.meta("sklad_eslatma") or "12:00,18:00",
@@ -1103,6 +1104,11 @@ async def settings_save(request: Request, _=Depends(auth)):
                 wid = int(key[8:])
                 db.conn.execute("UPDATE workers SET daily_rate=?, extra_rate=? WHERE id=?",
                                 (_sum(value), _sum(form.get(f"w_extra_{wid}", "")), wid))
+        for key, value in form.items():          # Moliya → fiks oylik (Xodimlar bilan bir xil maydon)
+            if key.startswith("fiks::") and key.count("::") == 2:
+                _, serial, uid = key.split("::")
+                db.conn.execute("UPDATE qurilma_users SET fiks_oylik=? WHERE serial=? AND user_id=?",
+                                (max(0, int(_sum(value))), serial, uid))
         owner_name = str(form.get("owner_name", "")).strip()
         if owner_name:
             from db import new_token

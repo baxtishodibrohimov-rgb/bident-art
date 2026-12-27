@@ -396,14 +396,14 @@ def setup(app, templates, auth, service):
     def bot_page(request: Request, chat: str = "", _=Depends(auth)):
         import bot_chats
         tab = chat if chat in bot_chats.CHATS else next(iter(bot_chats.CHATS))
-        return page(request, "bot.html", chats=bot_chats.CHATS, tab=tab, section="bot",
+        return page(request, "bot.html", chats=bot_chats.CHATS, tab=tab, section="sozlamalar",
                     ask_time=get_db().meta("sklad_vaqti") or os.environ.get("SKLAD_SOROV_VAQTI", "19:00"),
                     att_time=get_db().meta("davomat_vaqti") or "12:00")
 
     @router.get("/bot/xodimlar")
     def people(request: Request, _=Depends(auth)):
         db = get_db()
-        return page(request, "people.html", section="bot", rows=db.q("SELECT * FROM people ORDER BY name"),
+        return page(request, "people.html", section="sozlamalar", rows=db.q("SELECT * FROM people ORDER BY name"),
                     sups=db.q("SELECT * FROM suppliers ORDER BY chat_id IS NULL, name"),
                     ask_time=get_db().meta("sklad_vaqti") or os.environ.get("SKLAD_SOROV_VAQTI", "19:00"),
                     att_time=get_db().meta("davomat_vaqti") or "12:00")
