@@ -1,19 +1,18 @@
 {% extends "base.html" %}
 {% block title %}Xodimlar — Sozlamalar{% endblock %}
 {% block content %}
-<div class="titlerow"><h1>👥 Xodimlar</h1><div class="controls">
-  <a class="btn" href="/sozlamalar">← Sozlamalar</a><a class="btn" href="/sozlamalar/oylik-berish">💵 Oylik berildi</a><a class="btn" href="/barmoq-izi">🖐 Barmoq izi</a><a class="btn" href="/davomat">📅 Davomat grafigi</a></div></div>
-<p class="muted" style="margin:-4px 0 12px">Xodimga tegishli hamma narsa shu yerda. Ro'yxat barmoq izi qurilmasidan keladi.
-  <b>Oylik turi:</b> «Foiz» — shifokorlar (ishlagan puldan foiz, «Shifokor oyligi»da hisoblanadi); «Fiks» — oylik summasi,
-  barmoq izi bo'yicha: kunlik = oylik ÷ oyning ish kunlari (yakshanbasiz), kelgan har kun uchun, kechikish shtrafi ayriladi.
-  <b>Kontragent</b> — Cliniccards'dagi oylik yoziladigan nomi (Moliya bilan bog'lanadi; ism kirillcha bo'lsa ham).
-  {% if farq %}<b>Qurilma soati to'g'rilanmaguncha shtraf hisoblanmaydi.</b>{% endif %}</p>
+<div class="xtop"><a class="btn" href="/sozlamalar">← Sozlamalar</a>
+  <div class="xlinks"><a class="btn" href="/sozlamalar/oylik-berish">💵 Oylik berildi</a><a class="btn" href="/barmoq-izi">🖐 Barmoq izi</a><a class="btn" href="/davomat">📅 Davomat grafigi</a></div></div>
+<h1 class="xtitle">👥 Xodimlar</h1>
+{% if farq %}<div class="warnbox">Qurilma soati to'g'rilanmaguncha shtraf hisoblanmaydi.</div>{% endif %}
 <form method="post" action="/barmoq-izi/bogla" style="display:block;max-width:100%;min-width:0">
 <input type="hidden" name="back" value="/sozlamalar/xodimlar">
 <div class="xwrap"><table class="xtab">
   <thead><tr><th>Xodim</th><th>Guruh</th><th>Oylik turi</th><th>Fiks oylik, so'm</th><th>Kontragent (Cliniccards)</th>
     <th>Kelish</th><th>Ketish</th><th>Kechikish shtrafi</th><th>Telegram</th><th class="r">Shu oy ({{ oy_nomi }})</th></tr></thead>
-  <tbody>{% for u in users %}{% set k = 'u::' ~ u.serial ~ '::' ~ u.user_id ~ '::' %}{% set h = hisob[u.serial ~ '|' ~ u.user_id] %}
+  {% for bolim, busers in bolimlar %}{% if busers %}
+  <tbody><tr class="xgr"><td colspan="10">{{ bolim }} <span class="muted">· {{ busers|length }}</span></td></tr>
+  {% for u in busers %}{% set k = 'u::' ~ u.serial ~ '::' ~ u.user_id ~ '::' %}{% set h = hisob[u.serial ~ '|' ~ u.user_id] %}
     <tr>
       <td><b>{{ u.name or '—' }}</b><br><small class="muted">barmoq izi №{{ u.user_id }}</small></td>
       <td><select name="{{ k }}guruh"><option value="">—</option>{% for g in guruhlar %}<option {{ 'selected' if u.guruh == g }}>{{ g }}</option>{% endfor %}</select></td>
@@ -33,7 +32,8 @@
         <small class="muted">{{ h.kelgan }} kun{% if h.shtraf %} · shtraf −{{ h.shtraf|pul }}{% endif %}</small>
         {% elif u.oylik_turi == 'foiz' %}<a class="rowlink" href="/oylik">Shifokor oyligi →</a>{% else %}<span class="muted">—</span>{% endif %}</td>
     </tr>
-  {% else %}<tr><td colspan="10" class="muted">Barmoq izi agenti hali xodimlar ro'yxatini yubormagan.</td></tr>{% endfor %}</tbody>
+  {% endfor %}</tbody>{% endif %}{% endfor %}
+  {% if not users %}<tbody><tr><td colspan="10" class="muted">Barmoq izi agenti hali xodimlar ro'yxatini yubormagan.</td></tr></tbody>{% endif %}
 </table></div>
 <datalist id="kontragentlar">{% for n in kontragentlar %}<option value="{{ n }}">{% endfor %}</datalist>
 {% if users %}<p style="margin-top:10px"><label>Kunlik davomat hisoboti guruhga soat <input type="time" name="hisobot_vaqti" value="{{ hisobot_vaqti }}"></label> da</p>
@@ -43,6 +43,10 @@
   <a class="rowlink" href="/kontragent-guruhlar">Kontragent guruhlari</a>. Fiks oylikli xodimga Cliniccards'da davri (dan–gacha) bilan
   oylik yozilsa va u barmoq izi bo'yicha hisobdan 1 000 so'mdan ko'p farq qilsa — «9. Fiks oylik farqi» signali chiqadi.</p>
 <style>
+.xtop { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap }
+.xlinks { display:flex; gap:8px; flex-wrap:wrap }
+.xtitle { text-align:center; margin:4px 0 8px }
+.xtab tr.xgr td { background:var(--surface-2); font-weight:700; font-size:15px; padding:10px 8px; border-top:2px solid var(--line) }
 main .wrap { max-width:none; padding-left:16px; padding-right:16px }
 .xwrap { overflow-x:auto; max-width:100%; width:100%; border:1px solid var(--line); border-radius:12px; background:var(--surface) }
 .xtab { width:max-content; min-width:100%; border-collapse:collapse; font-size:13px }

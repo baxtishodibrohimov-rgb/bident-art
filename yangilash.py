@@ -75,9 +75,11 @@ def start_mirror(mode: str) -> str:
 def app_status() -> dict:
     log = LOG.read_text(encoding="utf-8", errors="replace").splitlines() if LOG.exists() else []
     last = next((x for x in reversed(log) if x.startswith("=== ")), "")
-    running = REQUEST.exists() or (bool(last) and "BOSHLANDI" in last)
-    if running and LOG.exists() and time.time() - LOG.stat().st_mtime > 3600:
-        running = False   # bir soatdan beri jim — osilib qolgan
+    now_t = time.time()
+    # so'rov fayli faqat 5 daqiqa «kutilmoqda» hisoblanadi (xizmat olmasa — osilib qolgan, aylanmasin)
+    pending = REQUEST.exists() and now_t - REQUEST.stat().st_mtime < 300
+    started = bool(last) and "BOSHLANDI" in last and LOG.exists() and now_t - LOG.stat().st_mtime < 1800
+    running = pending or started
     return {"installed": UNIT.exists(), "pending": REQUEST.exists(), "running": running,
             "ok": "MUVAFFAQIYATLI" in last, "failed": "XATO" in last, "last": last.strip("= "), "log": log[-25:]}
 

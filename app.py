@@ -509,7 +509,10 @@ def staff_settings(request: Request, _=Depends(auth)):
             conn.close()
     oylar = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"]
     return templates.TemplateResponse(request, "xodimlar_sozlama.html", {
-        "users": users, "hisob": hisob, "people": people, "people_by_id": {p["id"]: p for p in people},
+        "users": users, "hisob": hisob, "people": people,
+        "bolimlar": [(t, [u for u in users if u["guruh"] == g]) for t, g in
+                     (("🩺 Shifokorlar", "Shifokor"), ("👩‍⚕️ Hamshiralar", "Hamshira"), ("🎓 Shogirdlar", "Shogird"),
+                      ("🔧 Texniklar", "Texnik"))] + [("Boshqa (toifa belgilanmagan)", [u for u in users if u["guruh"] not in barmoq.GURUHLAR])], "people_by_id": {p["id"]: p for p in people},
         "kontragentlar": kont, "guruhlar": barmoq.GURUHLAR, "oy_nomi": oylar[t.month - 1],
         "hisobot_vaqti": db.meta("davomat_hisobot_vaqti") or "21:00", "farq": int(db.meta("davomat_farq") or 0),
         **nav("sozlamalar")})

@@ -334,6 +334,7 @@ def test_staff_settings_fixed_salary_and_signal(monkeypatch, web):
     assert h == {"fiks": 2700000, "kelgan": 5, "hisob": 500000, "shtraf": 10000, "jami": 490000}
     page = c.get("/sozlamalar/xodimlar").text
     assert "Bobokalonova Havoxon" in page and "Telegram ulangan" in page and "Fiks" in page
+    assert "👩‍⚕️ Hamshiralar" in page and "🩺 Shifokorlar" not in page and "Xodimga tegishli hamma narsa" not in page
     # signal: Cliniccards'da 18–24.12 uchun 400 000 yozilgan → farq 90 000
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
@@ -412,3 +413,23 @@ def test_update_badge(web, monkeypatch, tmp_path):
     assert 'class="updbadge' not in c.get("/davomat").text
     monkeypatch.setattr(yangilash, "app_status", lambda: {"running": True, "failed": False})
     assert "updbtn spin" in c.get("/davomat").text
+
+
+def test_update_status_not_stuck(monkeypatch, tmp_path):
+    import os
+    import time
+    import yangilash
+    monkeypatch.setattr(yangilash, "REQUEST", tmp_path / "r")
+    monkeypatch.setattr(yangilash, "LOG", tmp_path / "l")
+    assert not yangilash.app_status()["running"]
+    (tmp_path / "r").write_text("x")
+    assert yangilash.app_status()["running"]
+    old = time.time() - 600
+    os.utime(tmp_path / "r", (old, old))
+    assert not yangilash.app_status()["running"]            # eski so'rov fayli — aylanmaydi
+    (tmp_path / "l").write_text("=== 27.12.2026 07:00 BOSHLANDI ===\n")
+    assert yangilash.app_status()["running"]
+    os.utime(tmp_path / "l", (time.time() - 4000,) * 2)
+    assert not yangilash.app_status()["running"]
+    (tmp_path / "l").write_text("=== BOSHLANDI ===\n=== 27.12.2026 07:05 MUVAFFAQIYATLI ===\n")
+    assert not yangilash.app_status()["running"] and yangilash.app_status()["ok"]
