@@ -115,6 +115,12 @@ def clock_offset(server_now: str, device_now) -> int | None:
 
 
 GURUHLAR = ("Shifokor", "Hamshira", "Shogird", "Texnik")
+HISOB_BOSHI = "2026-12-27"   # shu kundan oldingi barmoq izlari (qurilma xotirasidagi eski loglar) hisobga olinmaydi
+SHTRAF_MAX_DAQ = 20          # kechikish shtrafi shu daqiqagacha hisoblanadi, keyin oshmaydi
+
+
+def boshi(db: DB) -> str:
+    return db.meta("davomat_hisob_boshi") or HISOB_BOSHI
 TAKROR_DAQ = 2          # shu daqiqa ichidagi qayta bosish — bitta
 
 
@@ -124,9 +130,11 @@ def _hm(v: str | None) -> str | None:
 
 
 def fine_amount(minutes: int, summa: int, birlik: str) -> int:
-    """Kechikish shtrafi: daqiqasiga yoki soatiga (soat bo'lsa — kechikkan daqiqalarga mutanosib)."""
+    """Kechikish shtrafi: daqiqasiga yoki soatiga (soat bo'lsa — kechikkan daqiqalarga mutanosib).
+    Faqat birinchi SHTRAF_MAX_DAQ daqiqa uchun (masalan 1000 so'm/daq → eng ko'pi 20 000)."""
     if minutes <= 0 or summa <= 0:
         return 0
+    minutes = min(minutes, SHTRAF_MAX_DAQ)
     return int(minutes * summa) if birlik != "soat" else int(round(minutes * summa / 60))
 
 
@@ -145,7 +153,7 @@ def notify(db: DB, send, send_to=None) -> int:
     Belgilangan ketish vaqtidan oldin «ketdi» bo'lsa — xabar. Qurilma soati noto'g'ri (farq bor) bo'lsa — shtraf
     hisoblanmaydi, faqat «ketdi» deb yuboriladi. Eski (3 soatdan oldingi) izlar hisobga olinadi, lekin guruhga
     yuborilmaydi. send(text) — guruhga yuborish; send_to(chat_id, text) — xodimning o'ziga («Siz bugun ... keldingiz»)."""
-    boshi = db.meta("davomat_boshi") or now()
+    boshi = max(db.meta("davomat_boshi") or now(), globals()["boshi"](db) + " 00:00:00")
     cutoff = (datetime.fromisoformat(now()) - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
     toza = int(db.meta("davomat_farq") or 0) == 0
     rows = db.q("""SELECT l.*, COALESCE(NULLIF(u.name,''), w.full_name, '№' || l.user_id) AS kim, u.kelish, u.ketish,
@@ -183,7 +191,7 @@ def notify(db: DB, send, send_to=None) -> int:
                               VALUES(?,?,?,?,?,?,?)""", (r["serial"], r["user_id"], kun, kerak, hm, daq, summa))
                     text = f"⏰ {r['kim']} {daq} daqiqa kech qoldi: {kerak} da kelish kerak edi, {hm} da keldi."
                     if summa:
-                        text += f" Shtraf {som(summa)}. Jami qarzi: {som(qarz(db, r['serial'], r['user_id']))}."
+                        text += f" Shtraf {som(summa)}" + (f" (shtraf {SHTRAF_MAX_DAQ} daqiqagacha hisoblanadi)." if daq > SHTRAF_MAX_DAQ else ".")
         else:
             text = f"🚪 {r['kim']} ketdi — {hm}"
             kerak = _hm(r["ketish"])
@@ -216,31 +224,24 @@ def pairs(punches: list[str]) -> tuple[float, bool]:
 
 
 def day_report(db: DB, kun: str) -> str:
-    """Kun oxiri hisoboti: har xodim — kelgan/ketgan vaqti, ishlagan soati, kechikish, qarzi."""
+    """Kunlik guruh xulosasi: har xodim — kelgan vaqti, ketgan vaqti (yoki «hali klinikada»), kechikish jarimasi."""
     rows = db.q("""SELECT l.serial, l.user_id, COALESCE(NULLIF(u.name,''), '№' || l.user_id) kim, u.guruh,
                           group_concat(l.real_vaqt, '|') izlar
                    FROM (SELECT * FROM qurilma_loglari WHERE tur IS NOT NULL AND substr(real_vaqt,1,10)=? ORDER BY real_vaqt) l
                    LEFT JOIN qurilma_users u ON u.serial=l.serial AND u.user_id=l.user_id
-                   GROUP BY l.serial, l.user_id ORDER BY u.guruh, kim""", (kun,))
+                   GROUP BY l.serial, l.user_id ORDER BY CASE u.guruh WHEN 'Shifokor' THEN 1 WHEN 'Hamshira' THEN 2
+                   WHEN 'Shogird' THEN 3 WHEN 'Texnik' THEN 4 ELSE 5 END, kim""", (kun,))
     if not rows:
-        return f"📋 Davomat {kun}: barmoq izi yozuvi yo'q."
-    lines = [f"📋 Davomat — {kun}"]
+        return f"📋 Davomat {kun[8:10]}.{kun[5:7]}.{kun[:4]}: barmoq izi yozuvi yo'q."
+    lines = [f"📋 Davomat — {kun[8:10]}.{kun[5:7]}.{kun[:4]}"]
     for r in rows:
         iz = sorted(r["izlar"].split("|"))
-        soat, toq = pairs(iz)
-        t = f"• {r['kim']}: {iz[0][11:16]}"
-        t += f"–{iz[-1][11:16]}, {soat} soat" if not toq or len(iz) > 1 else ""
-        if len(iz) > 2:
-            t += f" ({len(iz)} ta iz)"
-        if toq:
-            t += " — ⚠️ ketdi belgilanmagan"
+        toq = len(iz) % 2 == 1
+        t = f"• {r['kim']}: keldi {iz[0][11:16]}, " + ("hali klinikada" if toq else f"ketdi {iz[-1][11:16]}")
         f = db.one("SELECT daqiqa, summa FROM davomat_shtraf WHERE serial=? AND user_id=? AND kun=?",
                    (r["serial"], r["user_id"], kun))
         if f:
-            t += f" — ⏰ {f['daqiqa']} daq kech" + (f", {som(f['summa'])}" if f["summa"] else "")
-        q = qarz(db, r["serial"], r["user_id"])
-        if q:
-            t += f"; jami qarzi {som(q)}"
+            t += f" — ⏰ {f['daqiqa']} daq kech" + (f", jarima {som(f['summa'])}" if f["summa"] else "")
         lines.append(t)
     keldi = {(r["serial"], r["user_id"]) for r in rows}
     yoq = [u["name"] or "№" + u["user_id"] for u in db.q("SELECT * FROM qurilma_users WHERE kelish IS NOT NULL AND kelish<>''")
@@ -320,6 +321,7 @@ def users(db: DB) -> list:
 
 def days(db: DB, dan: str, gacha: str) -> list[dict]:
     """Har kun × xodim: birinchi va oxirgi barmoq izi, bot davomati bilan solishtirish."""
+    dan = max(dan, boshi(db))
     v = "COALESCE(l.real_vaqt, l.vaqt)"
     rows = db.q(f"""SELECT substr({v},1,10) AS kun, COALESCE(u.worker_id, -1) AS wid, l.user_id, u.name,
                           w.full_name, min({v}) AS kirdi, max({v}) AS chiqdi, count(*) AS n
@@ -388,29 +390,39 @@ har_daqiqa = 5
 """
 
 
-def grid(db: DB, oy: str) -> dict:
-    """Davomat grafigi: oy (YYYY-MM) × xodim — har kuni kelgan/ketgan vaqti, ishlagan soati, kechikish.
-    Izlar navbatma-navbat juftlanadi, 2 daqiqa ichidagi takror bosish tashlanadi."""
+def grid(db: DB, oy: str, dan: str | None = None, gacha: str | None = None) -> dict:
+    """Davomat grafigi: oy (YYYY-MM) yoki dan–gacha davri × xodim — har kuni kelgan/ketgan vaqti, ishlagan soati,
+    kechikish va jarimasi; fiks oylikli xodimga kelgan har kun uchun kunlik oyligi (faqat dasturda, hech qayerga yozilmaydi).
+    Izlar navbatma-navbat juftlanadi, 2 daqiqa ichidagi takror bosish tashlanadi. HISOB_BOSHI dan oldingi izlar yo'q."""
     import calendar
-    y, m = int(oy[:4]), int(oy[5:7])
-    ndays = calendar.monthrange(y, m)[1]
-    kunlar = [date(y, m, d) for d in range(1, ndays + 1)]
+    if dan and gacha:
+        a, b = date.fromisoformat(dan), date.fromisoformat(gacha)
+        if b < a:
+            a, b = b, a
+        b = min(b, a + timedelta(days=92))
+    else:
+        y, m = int(oy[:4]), int(oy[5:7])
+        a, b = date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
+    kunlar = [a + timedelta(days=i) for i in range((b - a).days + 1)]
+    lo = max(a.isoformat(), boshi(db))
     v = "COALESCE(real_vaqt, vaqt)"
     punches: dict = {}
-    for r in db.q(f"SELECT serial, user_id, {v} t FROM qurilma_loglari WHERE substr({v},1,7)=? ORDER BY t", (oy,)):
+    for r in db.q(f"SELECT serial, user_id, {v} t FROM qurilma_loglari WHERE substr({v},1,10) BETWEEN ? AND ? ORDER BY t",
+                  (lo, b.isoformat())):
         lst = punches.setdefault((r["serial"], r["user_id"]), {}).setdefault(r["t"][:10], [])
         if lst and (datetime.fromisoformat(r["t"]) - datetime.fromisoformat(lst[-1])).total_seconds() < TAKROR_DAQ * 60:
             continue
         lst.append(r["t"])
     fines_m = {(f["serial"], f["user_id"], f["kun"]): f for f in
-               db.q("SELECT * FROM davomat_shtraf WHERE substr(kun,1,7)=?", (oy,))}
+               db.q("SELECT * FROM davomat_shtraf WHERE kun BETWEEN ? AND ?", (lo, b.isoformat()))}
     rows = []
     for u in ordered_users(db):
         k = (u["serial"], u["user_id"])
         per = punches.get(k, {})
         if not per and not u["guruh"]:
             continue
-        cells, jami_soat, kech = [], 0.0, 0
+        fiks = (u["fiks_oylik"] or 0) if u["oylik_turi"] == "fiks" else 0
+        cells, jami_soat, kech, jarima, oylik = [], 0.0, 0, 0, 0.0
         for d in kunlar:
             iz = per.get(d.isoformat(), [])
             f = fines_m.get((u["serial"], u["user_id"], d.isoformat()))
@@ -423,12 +435,16 @@ def grid(db: DB, oy: str) -> dict:
             late = f["daqiqa"] if f else (0 if not kerak or iz[0][11:16] <= kerak else None)
             if f:
                 kech += 1
+                jarima += f["summa"] or 0
+            kunlik = round(fiks / work_days(d.year, d.month)) if fiks else 0
+            oylik += kunlik
             cells.append({"keldi": iz[0][11:16], "ketdi": iz[-1][11:16] if len(iz) > 1 else "", "soat": soat,
-                          "toq": toq, "n": len(iz), "kech": late, "shtraf": f["summa"] if f else 0})
+                          "toq": toq, "n": len(iz), "kech": late, "shtraf": f["summa"] if f else 0, "kunlik": kunlik})
         rows.append({"serial": u["serial"], "user_id": u["user_id"], "kim": u["name"] or "№" + u["user_id"], "guruh": u["guruh"] or "", "kelish": u["kelish"] or "",
                      "ketish": u["ketish"] or "", "cells": cells, "kun": sum(1 for c in cells if c),
-                     "soat": round(jami_soat, 1), "kech": kech, "qarz": qarz(db, u["serial"], u["user_id"])})
-    return {"kunlar": kunlar, "rows": rows, "bugun": now()[:10]}
+                     "soat": round(jami_soat, 1), "kech": kech, "jarima": jarima, "fiks": bool(fiks), "oylik": round(oylik),
+                     "qarz": qarz(db, u["serial"], u["user_id"])})
+    return {"kunlar": kunlar, "rows": rows, "bugun": now()[:10], "dan": a.isoformat(), "gacha": b.isoformat()}
 
 
 def ordered_users(db: DB) -> list:
@@ -459,6 +475,7 @@ def work_days(y: int, m: int) -> int:
 
 
 def attended_days(db: DB, serial: str, user_id: str, a: str, b: str) -> list[str]:
+    a = max(a, boshi(db))
     v = "COALESCE(real_vaqt, vaqt)"
     return [r["k"] for r in db.q(f"""SELECT DISTINCT substr({v},1,10) k FROM qurilma_loglari WHERE serial=? AND user_id=?
                                     AND substr({v},1,10) BETWEEN ? AND ? ORDER BY k""", (serial, user_id, a, b))]
@@ -466,7 +483,7 @@ def attended_days(db: DB, serial: str, user_id: str, a: str, b: str) -> list[str
 
 def fixed_salary(db: DB, serial: str, user_id: str, a: str, b: str) -> dict:
     """Fiks oylik barmoq izi bo'yicha: kunlik = oylik ÷ o'sha oyning ish kunlari (yakshanbasiz); kelgan har kun uchun
-    kunlik qo'shiladi; shu davrdagi kechikish shtraflari ayriladi."""
+    kunlik qo'shiladi. Kechikish jarimasi alohida ko'rsatiladi, oylikdan AYIRILMAYDI (hozircha)."""
     u = db.one("SELECT * FROM qurilma_users WHERE serial=? AND user_id=?", (serial, user_id))
     fiks = (u["fiks_oylik"] or 0) if u else 0
     days = attended_days(db, serial, user_id, a, b)
@@ -477,24 +494,5 @@ def fixed_salary(db: DB, serial: str, user_id: str, a: str, b: str) -> dict:
     shtraf = db.one("SELECT COALESCE(sum(summa),0) s FROM davomat_shtraf WHERE serial=? AND user_id=? AND kun BETWEEN ? AND ?",
                     (serial, user_id, a, b))["s"]
     hisob = round(hisob)
-    return {"fiks": fiks, "kelgan": len(days), "hisob": hisob, "shtraf": shtraf, "jami": hisob - shtraf}
+    return {"fiks": fiks, "kelgan": len(days), "hisob": hisob, "shtraf": shtraf, "jami": hisob}
 
-
-def journal(db: DB, kun: str) -> list[dict]:
-    """Davomat jurnali: shu kuni har xodimning barcha izlari (keldi/ketdi), birinchi kelishi, oxirgi ketishi, soati."""
-    out = []
-    for r in db.q("""SELECT l.serial, l.user_id, COALESCE(NULLIF(u.name,''), '№' || l.user_id) kim, u.guruh, u.kelish, u.ketish
-                     FROM qurilma_loglari l LEFT JOIN qurilma_users u ON u.serial=l.serial AND u.user_id=l.user_id
-                     WHERE substr(COALESCE(l.real_vaqt, l.vaqt),1,10)=? GROUP BY l.serial, l.user_id
-                     ORDER BY CASE u.guruh WHEN 'Shifokor' THEN 1 WHEN 'Hamshira' THEN 2 WHEN 'Shogird' THEN 3
-                              WHEN 'Texnik' THEN 4 ELSE 5 END, kim""", (kun,)):
-        iz = db.q("""SELECT COALESCE(real_vaqt, vaqt) t, tur FROM qurilma_loglari WHERE serial=? AND user_id=?
-                     AND substr(COALESCE(real_vaqt, vaqt),1,10)=? AND (tur IS NOT NULL OR xabar=0) ORDER BY t""",
-                  (r["serial"], r["user_id"], kun))
-        keldi = next((x["t"][11:16] for x in iz if x["tur"] == "keldi"), None)
-        ketdi = next((x["t"][11:16] for x in reversed(iz) if x["tur"] == "ketdi"), None)
-        soat, toq = pairs([x["t"] for x in iz if x["tur"]])
-        f = db.one("SELECT daqiqa, summa FROM davomat_shtraf WHERE serial=? AND user_id=? AND kun=?", (r["serial"], r["user_id"], kun))
-        out.append({**dict(r), "izlar": [{"hm": x["t"][11:16], "tur": x["tur"]} for x in iz], "keldi": keldi, "ketdi": ketdi,
-                    "soat": soat, "ochiq": toq, "kech": f["daqiqa"] if f else 0, "shtraf": f["summa"] if f else 0})
-    return out

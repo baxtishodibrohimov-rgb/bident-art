@@ -442,7 +442,7 @@ class Finder:
                 txt = "\n".join([f"🚨 {TUR_UZ['oylik_fiks']}", f"Xodim: {kim} (kontragent «{u['kontragent']}»)",
                                   f"Davr: {dmy(a)}–{dmy(b)}, oylik yozilgan: {dmy(r['d'])}",
                                   f"Barmoq izi bo'yicha: {h['kelgan']} kun × kunlik (oylik {pul(h['fiks'])}) = {pul(h['hisob'])}"
-                                  + (f", shtraf −{pul(h['shtraf'])}" if h["shtraf"] else "") + f" → {pul(h['jami'])} so'm",
+                                  + (f" (jarima {pul(h['shtraf'])} alohida, ayirilmaydi)" if h["shtraf"] else "") + f" → {pul(h['jami'])} so'm",
                                   f"Yozilgan (Cliniccards): {pul(r['s'])} so'm",
                                   f"Farq: {pul(farq)} so'm — " + ("kam yozilgan." if farq > 0 else "ko'p yozilgan.")])
                 self.add("oylik_fiks", f"{u['serial']}|{u['user_id']}|{a}|{b}|{round(r['s'] or 0)}", None, str(r["d"])[:10],

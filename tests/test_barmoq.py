@@ -51,6 +51,7 @@ def web(monkeypatch, tmp_path):
     import sklad_routes
     from fastapi.testclient import TestClient
     monkeypatch.setitem(sklad_routes._state, "db", db)
+    db.set_meta("davomat_hisob_boshi", "2000-01-01")     # eski testlar 27.12 dan oldingi sanalarda
     monkeypatch.setattr(webapp, "attempts", __import__("auth").Attempts())
     c = TestClient(webapp.app)
     monkeypatch.setattr(agent, "BASE", str(tmp_path))
@@ -182,6 +183,7 @@ def test_clock_offset_group_and_ketdi(monkeypatch):
     import httpx
     from bot import Bot, TelegramAPI
     db = DB(":memory:")
+    db.set_meta("davomat_hisob_boshi", "2026-12-01")
     tg = FakeTG()
     bot = Bot(db, TelegramAPI("x", transport=httpx.MockTransport(tg)), "Biodent")
     monkeypatch.setattr("barmoq.now", lambda: "2026-12-24 13:48:00")
@@ -192,6 +194,7 @@ def test_clock_offset_group_and_ketdi(monkeypatch):
                                      "from": {"id": 55}}}
     bot.handle(g)
     assert not tg.sent
+    assert db.one("SELECT nomi FROM bot_guruhlar WHERE chat_id=-100")["nomi"] == "Ishxona"    # guruh eslab qolinadi
     g["message"]["text"] = "/ulash@biodent_test_bot"
     bot.handle(g)
     assert "faqat super admin" in tg.last(-100)[1] and not db.meta("davomat_guruh")
@@ -237,7 +240,7 @@ def test_keldi_ketdi_fine_early_report(monkeypatch, web):
 
     punch("4", "2026-12-25 08:10:20")
     assert sent[-1] == ("⏰ Baxtishod Ibrohimov 10 daqiqa kech qoldi: 08:00 da kelish kerak edi, 08:10 da keldi. "
-                        "Shtraf 10 000 so'm. Jami qarzi: 10 000 so'm.")
+                        "Shtraf 10 000 so'm.")
     assert punch("4", "2026-12-25 08:11:00") == 0                      # takror bosish
     punch("4", "2026-12-25 13:00:00")
     assert sent[-1] == "⚠️ Baxtishod Ibrohimov chiqib ketdi — 13:00. Ish vaqti 17:00 gacha edi."
@@ -245,17 +248,16 @@ def test_keldi_ketdi_fine_early_report(monkeypatch, web):
     assert sent[-1] == "✅ Baxtishod Ibrohimov keldi — 14:00"         # tushlikdan qaytish — shtraf yo'q
     punch("4", "2026-12-25 17:05:00")
     assert sent[-1] == "🚪 Baxtishod Ibrohimov ketdi — 17:05"
-    punch("12", "2026-12-25 09:30:00")                                 # soatiga 6000 → 30 daq = 3000
-    assert "Shtraf 3 000 so'm" in sent[-1]
+    punch("12", "2026-12-25 09:30:00")                                 # soatiga 6000, 30 daq → 20 daq = 2000
+    assert "Shtraf 2 000 so'm (shtraf 20 daqiqagacha" in sent[-1]          # 20 daqiqadan keyin oshmaydi
     rep = barmoq.day_report(db, "2026-12-25")
-    assert "Baxtishod Ibrohimov: 08:10–17:05, 7.9 soat (4 ta iz) — ⏰ 10 daq kech, 10 000 so'm; jami qarzi 10 000 so'm" in rep
-    assert "Sobirov Ahrorxon: 09:30 — ⚠️ ketdi belgilanmagan" in rep
+    assert "• Baxtishod Ibrohimov: keldi 08:10, ketdi 17:05 — ⏰ 10 daq kech, jarima 10 000 so'm" in rep
+    assert "• Sobirov Ahrorxon: keldi 09:30, hali klinikada — ⏰ 20 daq kech" not in rep
+    assert "• Sobirov Ahrorxon: keldi 09:30, hali klinikada — ⏰ 30 daq kech, jarima 2 000 so'm" in rep
     # to'landi
     f = db.one("SELECT id FROM davomat_shtraf WHERE user_id='4'")["id"]
     c.post(f"/barmoq-izi/shtraf/{f}", data={"tolandi": "1"})
     assert barmoq.qarz(db, "S", "4") == 0
-    page = c.get("/barmoq-izi").text
-    assert "Qarzlar" in page and "to'landi" in page
     # soat noto'g'ri bo'lsa — shtraf yo'q, faqat «ketdi»
     db.set_meta("davomat_farq", "3600")
     clock["t"] = "2026-12-26 09:00:00"
@@ -331,11 +333,11 @@ def test_staff_settings_fixed_salary_and_signal(monkeypatch, web):
         db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at) VALUES('S','6',?,?,'x')", (d + " 08:40:00",) * 2)
     db.run("INSERT INTO davomat_shtraf(serial,user_id,kun,kerak,keldi,daqiqa,summa) VALUES('S','6','2026-12-19','08:30','08:40',10,10000)")
     h = barmoq.fixed_salary(db, "S", "6", "2026-12-18", "2026-12-24")
-    assert h == {"fiks": 2700000, "kelgan": 5, "hisob": 500000, "shtraf": 10000, "jami": 490000}
+    assert h == {"fiks": 2700000, "kelgan": 5, "hisob": 500000, "shtraf": 10000, "jami": 500000}   # jarima ayirilmaydi
     page = c.get("/sozlamalar/xodimlar").text
     assert "Bobokalonova Havoxon" in page and "Telegram ulangan" in page and "Fiks" in page
     assert "👩‍⚕️ Hamshiralar" in page and "🩺 Shifokorlar" not in page and "Xodimga tegishli hamma narsa" not in page
-    # signal: Cliniccards'da 18–24.12 uchun 400 000 yozilgan → farq 90 000
+    # signal: Cliniccards'da 18–24.12 uchun 400 000 yozilgan → farq 100 000 (jarima oylikdan ayirilmaydi)
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     conn.execute("CREATE TABLE spendings (id TEXT, date TEXT, amount REAL, supplier TEXT, period_from TEXT, period_to TEXT)")
@@ -346,8 +348,8 @@ def test_staff_settings_fixed_salary_and_signal(monkeypatch, web):
     f.db, f.conn, f.rng, f.found, f.patients = db, conn, None, [], {}
     f.cut, f.tarix = "2026-12-20", "2026-07-01"
     f.fixed_salary()
-    assert len(f.found) == 1 and f.found[0]["tur"] == "oylik_fiks" and f.found[0]["summa"] == 90000
-    assert "Farq: 90 000 so'm — kam yozilgan." in f.found[0]["xabar"]
+    assert len(f.found) == 1 and f.found[0]["tur"] == "oylik_fiks" and f.found[0]["summa"] == 100000
+    assert "Farq: 100 000 so'm — kam yozilgan." in f.found[0]["xabar"]
 
 
 def test_tortmalar_page(web):
@@ -388,16 +390,45 @@ def test_settings_moliya_fiks(web):
     assert ">Telegram bot<" not in c.get("/davomat").text and ">⚙ Sozlamalar<" in c.get("/davomat").text
 
 
-def test_oylik_berish_page(web):
+def test_ulash_invite_group_and_removed_pages(web):
     db, c = web
     c.post("/login", data={"login": "admin", "parol": "maxfiy"})
-    db.run("INSERT INTO qurilma_users(serial,user_id,name,oylik_turi,fiks_oylik) VALUES('S','6','Havoxon','fiks',2700000)")
-    page = c.get("/sozlamalar/oylik-berish?dan=2026-12-18&gacha=2026-12-24").text
-    assert "Havoxon" in page and "ulanmagan" in page
-    r = c.post("/sozlamalar/oylik-berish", data={"dan": "2026-12-18", "gacha": "2026-12-24", "bitta": "S|6",
-                                                  "summa::S|6": "500 000", "ism::S|6": "Havoxon"})
-    assert r.status_code == 200 and "Telegram ulanmagan: 1" in r.text
-    assert db.one("SELECT summa, holat FROM oylik_xabarlari")["summa"] == 500000
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,guruh) VALUES('S','6','Havoxon','Hamshira')")
+    page = c.get("/sozlamalar/xodimlar").text
+    assert "🔗 Ulash" in page and "Oylik berildi" not in page and "Davomat jurnali" not in page and "Barmoq izi qurilmasi" in page
+    r = c.post("/sozlamalar/xodimlar/ulash", data={"serial": "S", "user_id": "6"})
+    p = db.one("SELECT p.* FROM qurilma_users q JOIN people p ON p.id=q.person_id WHERE q.user_id='6'")
+    assert p["name"] == "Havoxon" and p["token"] in r.text and "taklif havolasi" in r.text
+    c.post("/sozlamalar/xodimlar/ulash", data={"serial": "S", "user_id": "6"})
+    assert db.one("SELECT count(*) n FROM people")["n"] == 1                       # qayta bosilsa — o'sha havola
+    # guruh tanlash: faqat bot ko'rgan guruhlar
+    db.run("INSERT INTO bot_guruhlar(chat_id, nomi, oxirgi) VALUES(-500, 'Klinika', 'x')")
+    c.post("/barmoq-izi/bogla", data={"davomat_guruh": "-999"})
+    assert not db.meta("davomat_guruh")
+    c.post("/barmoq-izi/bogla", data={"davomat_guruh": "-500", "hisobot_vaqti": "19:00"})
+    assert db.meta("davomat_guruh") == "-500" and db.meta("davomat_hisobot_vaqti") == "19:00"
+    assert "Klinika" in c.get("/sozlamalar/xodimlar").text
+    for url in ("/sozlamalar/oylik-berish", "/davomat/jurnal"):
+        assert c.get(url).status_code == 404
+    assert c.get("/barmoq-izi", follow_redirects=False).headers["location"].startswith("/sozlamalar/xodimlar")
+
+
+def test_hisob_boshi_and_grid_period(web):
+    db, c = web
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    db.set_meta("davomat_hisob_boshi", "2026-12-27")
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,guruh,oylik_turi,fiks_oylik) VALUES('S','6','Havoxon','Hamshira','fiks',2700000)")
+    for t in ("2025-08-10 08:00:00", "2026-12-25 08:00:00", "2026-12-28 08:40:00", "2026-12-28 17:00:00", "2026-12-29 08:00:00"):
+        db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at) VALUES('S','6',?,?,'x')", (t, t))
+    db.run("INSERT INTO davomat_shtraf(serial,user_id,kun,kerak,keldi,daqiqa,summa) VALUES('S','6','2026-12-28','08:30','08:40',10,10000)")
+    g = barmoq.grid(db, "2026-12")
+    r = g["rows"][0]
+    assert r["kun"] == 2 and r["jarima"] == 10000 and r["oylik"] == 200000          # 25.12 va 2025 hisoblanmaydi
+    assert barmoq.fixed_salary(db, "S", "6", "2026-12-01", "2026-12-31")["kelgan"] == 2
+    g2 = barmoq.grid(db, "2026-12", "2026-12-28", "2026-12-29")
+    assert len(g2["kunlar"]) == 2 and g2["rows"][0]["kun"] == 2
+    page = c.get("/davomat?dan=2026-12-28&gacha=2026-12-29").text
+    assert "Jarima" in page and "−10 000" in page and "200 000" in page and "Fiks oylik" in page
 
 
 def test_update_badge(web, monkeypatch, tmp_path):
@@ -485,13 +516,6 @@ def test_keldi_message_and_day_summary(monkeypatch, web):
     assert personal == [(500, "✅ Siz bugun soat 09:05 da keldingiz. 5 daqiqa kech qoldingiz.")]
     punch("2026-12-28 18:10:00")
     assert len(personal) == 1                                           # ketishda darhol xabar yo'q
-    # jurnal
-    j = barmoq.journal(db, "2026-12-28")
-    assert j[0]["keldi"] == "09:05" and j[0]["ketdi"] == "18:10" and [x["tur"] for x in j[0]["izlar"]] == ["keldi", "ketdi"]
-    page = c.get("/davomat/jurnal?kun=2026-12-28")
-    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
-    page = c.get("/davomat/jurnal?kun=2026-12-28").text
-    assert "Davomat jurnali" in page and "09:05" in page and "18:10" in page and "Sobirov Ahrorxon" in page
     # soatlik yangilanishdan keyin — xulosa
     sent = []
     class B:

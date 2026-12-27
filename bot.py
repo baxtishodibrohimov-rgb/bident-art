@@ -287,7 +287,28 @@ class Bot:
             self.send(chat_id, "Kerak bo'lsa yana tahrirlang:", kb([("✏️ Tahrirlash", f"att:e:{day}")]))
 
     # ------------------------------------------------------------------ yangilanishlar
+    def remember_group(self, chat: dict, active: bool = True) -> None:
+        """Bot qo'shilgan guruhlar ro'yxati (Sozlamalar → Xodimlar'da davomat guruhini tanlash uchun)."""
+        if chat.get("type") not in ("group", "supergroup"):
+            return
+        try:
+            if active:
+                self.db.run("""INSERT INTO bot_guruhlar(chat_id, nomi, oxirgi) VALUES(?,?,?) ON CONFLICT(chat_id)
+                               DO UPDATE SET nomi=excluded.nomi, oxirgi=excluded.oxirgi""",
+                            (int(chat["id"]), str(chat.get("title") or "")[:120], datetime.now(TZ).strftime("%Y-%m-%d %H:%M")))
+            else:
+                self.db.run("DELETE FROM bot_guruhlar WHERE chat_id=?", (int(chat["id"]),))
+                if self.db.meta("davomat_guruh") == str(chat["id"]):
+                    self.db.set_meta("davomat_guruh", "")
+        except Exception as e:
+            self.last_error = f"Guruhni saqlab bo'lmadi: {e}"
+
     def handle(self, upd: dict) -> None:
+        if "my_chat_member" in upd:                     # bot guruhga qo'shildi / chiqarildi
+            m = upd["my_chat_member"]
+            st = (m.get("new_chat_member") or {}).get("status")
+            self.remember_group(m.get("chat") or {}, st in ("member", "administrator", "creator", "restricted"))
+            return
         if "callback_query" in upd:
             cq = upd["callback_query"]
             chat_id = cq["message"]["chat"]["id"]
@@ -308,6 +329,7 @@ class Bot:
             msg = upd["message"]
             chat_id = msg["chat"]["id"]
             if msg["chat"].get("type") in ("group", "supergroup"):
+                self.remember_group(msg["chat"])
                 self.on_group(msg)              # guruhda faqat /ulash va /uzish; boshqa yozuvlarga javob bermaydi
                 return
             try:
@@ -532,14 +554,6 @@ class Bot:
                 finally:
                     if conn is not None:
                         conn.close()
-            elif kind == "ol" and p:                      # xodim: oylik xabarini tasdiqlash
-                import oylik_xabar
-                msg, x = oylik_xabar.answer(self.db, int(parts[2]), chat_id, parts[1] == "ok")
-                self.send(chat_id, msg)
-                if x:
-                    self.to_supers(("✅" if parts[1] == "ok" else "❗") + f" {x['ism']} oylikni "
-                                   + ("tasdiqladi" if parts[1] == "ok" else "tasdiqlamadi — summada xato bor deydi")
-                                   + f": {oylik_xabar.som(x['summa'])} so'm ({oylik_xabar.dmy(x['dan'])}–{oylik_xabar.dmy(x['gacha'])}).")
             elif kind == "r" and p:                       # xodim: Ha / Yo'q
                 self.on_report_answer(chat_id, p, parts[1], int(parts[2]))
             elif kind == "fwd" and p and p["is_super"]:    # admin: tekshiruvchiga yuborish
@@ -935,7 +949,7 @@ class Bot:
         while not stop.is_set():
             try:
                 updates = self.api.call("getUpdates", offset=offset, timeout=25,
-                                        allowed_updates=["message", "callback_query"])
+                                        allowed_updates=["message", "callback_query", "my_chat_member"])
                 self.last_error = "" if self.last_error.startswith("Telegram getUpdates") else self.last_error
                 for u in updates:
                     offset = u["update_id"] + 1
@@ -961,7 +975,7 @@ class Bot:
                 if t.weekday() == 0:
                     jobs = jobs + (("last_sklad_week", "09:00", self.sklad_week),)
             if self.db.meta("davomat_guruh"):
-                jobs = jobs + (("last_barmoq_day", self.db.meta("davomat_hisobot_vaqti") or "21:00",
+                jobs = jobs + (("last_barmoq_day", self.db.meta("davomat_hisobot_vaqti") or "19:00",
                                 lambda: self.to_group(barmoq.day_report(self.db, t.strftime("%Y-%m-%d")))),)
             for key, when, fn in jobs:
                 try:

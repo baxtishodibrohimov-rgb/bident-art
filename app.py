@@ -392,24 +392,12 @@ def _public_url(request: Request) -> str:
 
 
 @app.get("/barmoq-izi")
-def device_page(request: Request, dan: str = "", gacha: str = "", _=Depends(auth)):
-    import barmoq
-    from datetime import date as _date, timedelta as _td
-    db = sklad_routes.get_db()
-    barmoq.token(db)
-    gacha = gacha or _date.today().isoformat()
-    dan = dan or (_date.fromisoformat(gacha) - _td(days=13)).isoformat()
-    agent = Path(__file__).parent / "davomat_agent" / "dist" / "BidentDavomat.exe"
-    return templates.TemplateResponse(request, "barmoq.html", {
-        "st": barmoq.status(db), "users": barmoq.users(db), "days": barmoq.days(db, dan, gacha), "dan": dan, "gacha": gacha,
-        "guruhlar": barmoq.GURUHLAR, "fines": barmoq.fines(db), "debts": barmoq.debts(db),
-        "hisobot_vaqti": db.meta("davomat_hisobot_vaqti") or "21:00",
-        "workers": db.q("SELECT id, full_name FROM workers WHERE active=1 ORDER BY full_name"), "exe": agent.exists(),
-        "url": _public_url(request), "section": "sozlamalar"})
+def device_page(_=Depends(auth)):
+    return RedirectResponse("/sozlamalar/xodimlar#qurilma", status_code=303)
 
 
 @app.get("/davomat")
-def attendance_grid(request: Request, oy: str = "", _=Depends(auth)):
+def attendance_grid(request: Request, oy: str = "", dan: str = "", gacha: str = "", _=Depends(auth)):
     import barmoq
     import re as _re
     from datetime import date as _date
@@ -418,8 +406,10 @@ def attendance_grid(request: Request, oy: str = "", _=Depends(auth)):
     y, m = int(oy[:4]), int(oy[5:7])
     prev = f"{y - (m == 1)}-{(m - 2) % 12 + 1:02d}"
     nxt = f"{y + (m == 12)}-{m % 12 + 1:02d}"
+    ok = _re.fullmatch(r"\d{4}-\d\d-\d\d", dan or "") and _re.fullmatch(r"\d{4}-\d\d-\d\d", gacha or "")
+    g = barmoq.grid(sklad_routes.get_db(), oy, dan if ok else None, gacha if ok else None)
     return templates.TemplateResponse(request, "davomat.html", {
-        "g": barmoq.grid(sklad_routes.get_db(), oy), "oy": oy, "prev": prev, "next": nxt, "tartib": True,
+        "g": g, "oy": oy, "prev": prev, "next": nxt, "tartib": True, "maxdaq": barmoq.SHTRAF_MAX_DAQ,
         "farq": int(sklad_routes.get_db().meta("davomat_farq") or 0), **nav("bosh")})
 
 
@@ -432,81 +422,8 @@ async def attendance_order(request: Request, _=Depends(auth)):
     return RedirectResponse(back if back.startswith("/") and not back.startswith("//") else "/davomat", status_code=303)
 
 
-@app.get("/sozlamalar/oylik-berish")
-def salary_send_page(request: Request, dan: str = "", gacha: str = "", _=Depends(auth)):
-    import oylik_xabar
-    db = sklad_routes.get_db()
-    a, b = oylik_xabar.default_period()
-    a, b = (dan or a)[:10], (gacha or b)[:10]
-    conn = ichki.mirror()
-    try:
-        links = service().percents.salary_links() if conn is not None else None
-    except Exception:
-        links = None
-    try:
-        rows = oylik_xabar.rows(db, a, b, conn, links)
-    finally:
-        if conn is not None:
-            conn.close()
-    hist = db.q("SELECT * FROM oylik_xabarlari ORDER BY id DESC LIMIT 40")
-    return templates.TemplateResponse(request, "oylik_berish.html", {"rows": rows, "dan": a, "gacha": b, "hist": hist,
-                                                                      "bot": sklad_routes.get_bot(), **nav("sozlamalar")})
-
-
-@app.post("/sozlamalar/oylik-berish")
-async def salary_send(request: Request, user: str = Depends(auth)):
-    import oylik_xabar
-    db = sklad_routes.get_db()
-    form = await request.form()
-    a, b = str(form.get("dan") or "")[:10], str(form.get("gacha") or "")[:10]
-    if not (re.fullmatch(r"\d{4}-\d\d-\d\d", a) and re.fullmatch(r"\d{4}-\d\d-\d\d", b)) or a > b:
-        raise HTTPException(400, "Davr noto'g'ri")
-    one = str(form.get("bitta") or "")
-    keys = [one] if one else [str(k) for k in form.getlist("tanla")]
-    sent = failed = 0
-    conn = ichki.mirror()
-    ogoh = []
-    for k in keys:
-        if "|" not in k:
-            continue
-        serial, uid = k.split("|", 1)
-        summa = int(_sum(form.get(f"summa::{k}", "")))
-        if summa <= 0:
-            continue
-        ism = str(form.get(f"ism::{k}") or "")[:80]
-        u = db.one("SELECT oylik_turi, kontragent FROM qurilma_users WHERE serial=? AND user_id=?", (serial, uid))
-        if u:
-            w = oylik_xabar.check({"turi": u["oylik_turi"], "summa": summa, "kontragent": u["kontragent"],
-                                   "cc": oylik_xabar.cc_written(conn, u["kontragent"], a, b)})
-            if w:
-                ogoh.append(f"⚠️ {ism}: {w}")
-        r = oylik_xabar.send(db, sklad_routes.get_bot(), serial, uid, ism, a, b, summa,
-                             str(form.get(f"izoh::{k}") or "")[:200], str(user))
-        sent += r["ok"]
-        failed += not r["ok"]
-    if conn is not None:
-        conn.close()
-    msg = f"Yuborildi: {sent}" + (f", Telegram ulanmagan: {failed}" if failed else "") + ("  " + "  ".join(ogoh) if ogoh else "")
-    return RedirectResponse(f"/sozlamalar/oylik-berish?dan={a}&gacha={b}&xabar={quote(msg)}", status_code=303)
-
-
-@app.get("/davomat/jurnal")
-def attendance_journal(request: Request, kun: str = "", _=Depends(auth)):
-    import barmoq
-    from datetime import date as _date, timedelta as _td
-    from db import TZ
-    try:
-        d = _date.fromisoformat(kun[:10]) if kun else datetime.now(TZ).date()
-    except ValueError:
-        d = datetime.now(TZ).date()
-    db = sklad_routes.get_db()
-    return templates.TemplateResponse(request, "davomat_jurnal.html", {
-        "rows": barmoq.journal(db, d.isoformat()), "kun": d.isoformat(), "oldin": (d - _td(days=1)).isoformat(),
-        "keyin": (d + _td(days=1)).isoformat(), "bugun": datetime.now(TZ).date().isoformat(), **nav("sozlamalar")})
-
-
 @app.get("/sozlamalar/xodimlar")
-def staff_settings(request: Request, _=Depends(auth)):
+def staff_settings(request: Request, ulash: str = "", _=Depends(auth)):
     import barmoq
     from datetime import date as _date
     db = sklad_routes.get_db()
@@ -515,13 +432,31 @@ def staff_settings(request: Request, _=Depends(auth)):
     users = barmoq.ordered_users(db)
     hisob = {f"{u['serial']}|{u['user_id']}": barmoq.fixed_salary(db, u["serial"], u["user_id"], a, b) for u in users}
     people = db.q("SELECT id, name, chat_id FROM people ORDER BY name")
-    kont = []
+    kont, solish = [], {}
     conn = ichki.mirror()
     if conn is not None:
         try:
             kont = [r[0] for r in conn.execute("SELECT DISTINCT trim(supplier) FROM spendings WHERE trim(supplier)<>'' ORDER BY 1")]
+            import oylik_xabar
+            try:
+                links = service().percents.salary_links()
+            except Exception:
+                links = None
+            solish = {f"{r['serial']}|{r['user_id']}": r for r in oylik_xabar.rows(db, a, b, conn, links)}
+        except Exception as e:
+            print("xodimlar solishtiruvi:", e)
         finally:
             conn.close()
+    bot = sklad_routes.get_bot()
+    invite = None
+    if "|" in ulash:
+        s_, u_ = ulash.split("|", 1)
+        x = db.one("SELECT p.token, p.name FROM qurilma_users q JOIN people p ON p.id=q.person_id WHERE q.serial=? AND q.user_id=?",
+                   (s_, u_))
+        if x:
+            invite = {"key": ulash, "name": x["name"], "link": bot.link(x["token"]) if bot else f"/start {x['token']}"}
+    agent = Path(__file__).parent / "davomat_agent" / "dist" / "BidentDavomat.exe"
+    barmoq.token(db)
     oylar = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"]
     return templates.TemplateResponse(request, "xodimlar_sozlama.html", {
         "users": users, "hisob": hisob, "people": people,
@@ -529,8 +464,10 @@ def staff_settings(request: Request, _=Depends(auth)):
                      (("🩺 Shifokorlar", "Shifokor"), ("👩‍⚕️ Hamshiralar", "Hamshira"), ("🎓 Shogirdlar", "Shogird"),
                       ("🔧 Texniklar", "Texnik"))] + [("Boshqa (toifa belgilanmagan)", [u for u in users if u["guruh"] not in barmoq.GURUHLAR])], "people_by_id": {p["id"]: p for p in people},
         "kontragentlar": kont, "guruhlar": barmoq.GURUHLAR, "oy_nomi": oylar[t.month - 1],
-        "hisobot_vaqti": db.meta("davomat_hisobot_vaqti") or "21:00", "farq": int(db.meta("davomat_farq") or 0),
-        **nav("sozlamalar")})
+        "hisobot_vaqti": db.meta("davomat_hisobot_vaqti") or "19:00", "farq": int(db.meta("davomat_farq") or 0),
+        "solish": solish, "invite": invite, "st": barmoq.status(db), "exe": agent.exists(), "url": _public_url(request),
+        "tg_guruhlar": db.q("SELECT * FROM bot_guruhlar ORDER BY oxirgi DESC"), "davomat_guruh": db.meta("davomat_guruh") or "",
+        "maxdaq": barmoq.SHTRAF_MAX_DAQ, **nav("sozlamalar")})
 
 
 @app.post("/barmoq-izi/bogla")
@@ -542,8 +479,34 @@ async def device_link(request: Request, _=Depends(auth)):
     t = str(form.get("hisobot_vaqti") or "").strip()
     if barmoq._hm(t):
         db.set_meta("davomat_hisobot_vaqti", t)
-    back = "/sozlamalar/xodimlar" if form.get("back") == "/sozlamalar/xodimlar" else "/barmoq-izi"
-    return RedirectResponse(back + "?xabar=" + quote("Saqlandi"), status_code=303)
+    g = str(form.get("davomat_guruh") or "")
+    if "davomat_guruh" in form:
+        known = {r["chat_id"]: r["nomi"] for r in db.q("SELECT chat_id, nomi FROM bot_guruhlar")}
+        if g.lstrip("-").isdigit() and int(g) in known:
+            db.set_meta("davomat_guruh", g)
+            db.set_meta("davomat_guruh_nomi", known[int(g)] or "")
+        elif not g:
+            db.set_meta("davomat_guruh", "")
+    return RedirectResponse("/sozlamalar/xodimlar?xabar=" + quote("Saqlandi"), status_code=303)
+
+
+@app.post("/sozlamalar/xodimlar/ulash")
+async def staff_invite(request: Request, _=Depends(auth)):
+    """Telegramga ulanmagan xodim: shaxsiy taklif havolasi (bot /start token) — xodim bossa, botga ulanadi."""
+    from db import new_token
+    db = sklad_routes.get_db()
+    form = await request.form()
+    serial, uid = str(form.get("serial") or ""), str(form.get("user_id") or "")
+    u = db.one("SELECT * FROM qurilma_users WHERE serial=? AND user_id=?", (serial, uid))
+    if not u:
+        raise HTTPException(404, "Xodim topilmadi")
+    p = db.one("SELECT * FROM people WHERE id=?", (u["person_id"],)) if u["person_id"] else None
+    if p and p["chat_id"]:
+        return RedirectResponse("/sozlamalar/xodimlar?xabar=" + quote("Allaqachon ulangan"), status_code=303)
+    if not p:
+        pid = db.run("INSERT INTO people(name, token) VALUES(?,?)", ((u["name"] or u["kontragent"] or f"№{uid}")[:80], new_token()))
+        db.run("UPDATE qurilma_users SET person_id=? WHERE serial=? AND user_id=?", (pid, serial, uid))
+    return RedirectResponse(f"/sozlamalar/xodimlar?ulash={quote(serial + '|' + uid)}#u-{quote(uid)}", status_code=303)
 
 
 @app.post("/barmoq-izi/shtraf/{fid}")
@@ -551,14 +514,14 @@ async def device_fine_paid(fid: int, request: Request, _=Depends(auth)):
     import barmoq
     form = await request.form()
     barmoq.set_paid(sklad_routes.get_db(), fid, form.get("tolandi") == "1")
-    return RedirectResponse("/barmoq-izi#shtraflar", status_code=303)
+    return RedirectResponse("/davomat", status_code=303)
 
 
 @app.post("/barmoq-izi/yangi-kalit")
 def device_new_key(_=Depends(auth)):
     import barmoq
     barmoq.new_token(sklad_routes.get_db())
-    return RedirectResponse("/barmoq-izi?xabar=" + quote("Yangi kalit yaratildi: agentning config.ini faylini almashtiring"),
+    return RedirectResponse("/sozlamalar/xodimlar?xabar=" + quote("Yangi kalit yaratildi: agentning config.ini faylini almashtiring") + "#qurilma",
                             status_code=303)
 
 

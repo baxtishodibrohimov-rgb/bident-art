@@ -157,6 +157,9 @@ CREATE TABLE IF NOT EXISTS attendance (
     source TEXT DEFAULT 'bot',
     PRIMARY KEY (day, worker_id)
 );
+CREATE TABLE IF NOT EXISTS bot_guruhlar (   -- bot qo'shilgan Telegram guruhlari
+    chat_id INTEGER PRIMARY KEY, nomi TEXT, oxirgi TEXT
+);
 CREATE TABLE IF NOT EXISTS xulosalar (   -- barmoq izi: ketgandan keyingi kunlik xulosa kimga yuborilgani
     id INTEGER PRIMARY KEY, serial TEXT NOT NULL, user_id TEXT NOT NULL, kun TEXT NOT NULL, ketdi TEXT NOT NULL,
     doctor_id TEXT, vaqt TEXT NOT NULL, yuborildi INTEGER NOT NULL DEFAULT 0

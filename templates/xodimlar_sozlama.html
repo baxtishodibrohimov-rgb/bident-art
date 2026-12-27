@@ -1,19 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Xodimlar — Sozlamalar{% endblock %}
 {% block content %}
-<div class="xtop"><a class="btn" href="/sozlamalar">← Sozlamalar</a>
-  <div class="xlinks"><a class="btn" href="/sozlamalar/oylik-berish">💵 Oylik berildi</a><a class="btn" href="/barmoq-izi">🖐 Barmoq izi</a><a class="btn" href="/davomat/jurnal">🕘 Davomat jurnali</a><a class="btn" href="/davomat">📅 Davomat grafigi</a></div></div>
-<h1 class="xtitle">👥 Xodimlar</h1>
-{% if farq %}<div class="warnbox">Qurilma soati to'g'rilanmaguncha shtraf hisoblanmaydi.</div>{% endif %}
+<div class="xhead"><a class="btn" href="/sozlamalar">← Sozlamalar</a><h1>👥 Xodimlar</h1>
+  <a class="btn" href="/davomat">📅 Davomat grafigi</a></div>
+{% if farq %}<div class="warnbox">Qurilma soati noto'g'ri ({{ (farq / 3600)|round(1) }} soat farq) — dastur vaqtni to'g'rilab hisoblayapti. Qurilmada soatni to'g'rilang.</div>{% endif %}
+{% if invite %}<div class="flash invite">📨 <b>{{ invite.name }}</b> uchun shaxsiy taklif havolasi — xodimga yuboring, u bossa botga ulanadi:<br>
+  <input id="invlink" readonly value="{{ invite.link }}" onclick="this.select()" style="width:min(100%,520px)">
+  <button type="button" class="btn" onclick="navigator.clipboard.writeText(document.getElementById('invlink').value);this.textContent='Nusxalandi ✓'">Nusxalash</button>
+  {% if invite.link.startswith('http') %}<a class="btn" href="https://t.me/share/url?url={{ invite.link|urlencode }}" target="_blank" rel="noopener">Telegramda yuborish</a>{% endif %}</div>{% endif %}
 <form method="post" action="/barmoq-izi/bogla" style="display:block;max-width:100%;min-width:0">
 <input type="hidden" name="back" value="/sozlamalar/xodimlar">
 <div class="xwrap"><table class="xtab">
   <thead><tr><th>Xodim</th><th>Guruh</th><th>Oylik turi</th><th>Fiks oylik, so'm</th><th>Kontragent (Cliniccards)</th>
-    <th>Kelish</th><th>Ketish</th><th>Kechikish shtrafi</th><th>Telegram</th><th class="r">Shu oy ({{ oy_nomi }})</th></tr></thead>
+    <th>Kelish</th><th>Ketish</th><th>Kechikish shtrafi</th><th>Telegram</th><th class="r">Shu oy ({{ oy_nomi }}): hisob ↔ Cliniccards</th></tr></thead>
   {% for bolim, busers in bolimlar %}{% if busers %}
   <tbody><tr class="xgr"><td colspan="10">{{ bolim }} <span class="muted">· {{ busers|length }}</span></td></tr>
   {% for u in busers %}{% set k = 'u::' ~ u.serial ~ '::' ~ u.user_id ~ '::' %}{% set h = hisob[u.serial ~ '|' ~ u.user_id] %}
-    <tr>
+    <tr id="u-{{ u.user_id }}">
       <td><b>{{ u.name or '—' }}</b><br><small class="muted">barmoq izi №{{ u.user_id }}</small></td>
       <td><select name="{{ k }}guruh"><option value="">—</option>{% for g in guruhlar %}<option {{ 'selected' if u.guruh == g }}>{{ g }}</option>{% endfor %}</select></td>
       <td><select name="{{ k }}oylik_turi"><option value="">—</option>
@@ -27,22 +30,49 @@
         <select name="{{ k }}birlik"><option value="daqiqa">/daq</option><option value="soat" {{ 'selected' if u.shtraf_birlik == 'soat' }}>/soat</option></select></td>
       <td><select name="{{ k }}person" style="max-width:150px"><option value="">— ulanmagan —</option>
         {% for p in people %}<option value="{{ p.id }}" {{ 'selected' if u.person_id == p.id }}>{{ p.name }}{{ ' ✓' if p.chat_id }}</option>{% endfor %}</select>
-        {% set pp = people_by_id.get(u.person_id) %}{% if pp %}<br><small class="{{ 'good' if pp.chat_id else 'muted' }}">{{ 'Telegram ulangan' if pp.chat_id else 'botga ulanmagan' }}</small>{% endif %}</td>
-      <td class="r">{% if u.oylik_turi == 'fiks' and u.fiks_oylik %}<b>{{ h.jami|pul }}</b><br>
-        <small class="muted">{{ h.kelgan }} kun{% if h.shtraf %} · shtraf −{{ h.shtraf|pul }}{% endif %}</small>
-        {% elif u.oylik_turi == 'foiz' %}<a class="rowlink" href="/oylik">Shifokor oyligi →</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+        {% set pp = people_by_id.get(u.person_id) %}{% if pp and pp.chat_id %}<br><small class="good">Telegram ulangan</small>
+        {% else %}<br><button class="btn xs" type="submit" form="ul-{{ loop.index }}-{{ u.user_id }}">🔗 Ulash</button>{% endif %}</td>
+      <td class="r">{% set so = solish.get(u.serial ~ '|' ~ u.user_id) %}
+        {% if u.oylik_turi == 'fiks' and u.fiks_oylik %}<b>{{ h.jami|pul }}</b><br>
+        <small class="muted">{{ h.kelgan }} kun{% if h.shtraf %} · jarima {{ h.shtraf|pul }} (ayirilmaydi){% endif %}</small>
+        {% elif u.oylik_turi == 'foiz' %}{% if so and so.summa %}<b>{{ so.summa|pul }}</b><br><small class="muted">{{ so.izoh }}</small>{% else %}<a class="rowlink" href="/oylik">Shifokor oyligi →</a>{% endif %}
+        {% else %}<span class="muted">—</span>{% endif %}
+        {% if so and u.kontragent %}<br><small class="muted">Cliniccards'da: {{ (so.cc or 0)|pul }}</small>{% endif %}
+        {% if so and so.ogoh %}<br><small class="bad">⚠️ {{ so.ogoh }}</small>{% endif %}</td>
     </tr>
   {% endfor %}</tbody>{% endif %}{% endfor %}
   {% if not users %}<tbody><tr><td colspan="10" class="muted">Barmoq izi agenti hali xodimlar ro'yxatini yubormagan.</td></tr></tbody>{% endif %}
 </table></div>
 <datalist id="kontragentlar">{% for n in kontragentlar %}<option value="{{ n }}">{% endfor %}</datalist>
-{% if users %}<p style="margin-top:10px"><label>Kunlik davomat hisoboti guruhga soat <input type="time" name="hisobot_vaqti" value="{{ hisobot_vaqti }}"></label> da</p>
+{% if users %}<div class="xgroup">
+  <label>Telegram guruh <select name="davomat_guruh"><option value="">— tanlanmagan —</option>
+    {% for g in tg_guruhlar %}<option value="{{ g.chat_id }}" {{ 'selected' if davomat_guruh == g.chat_id|string }}>{{ g.nomi or g.chat_id }}</option>{% endfor %}
+    {% if davomat_guruh and not tg_guruhlar|selectattr('chat_id', 'equalto', davomat_guruh|int)|list %}<option value="{{ davomat_guruh }}" selected>{{ st.guruh or davomat_guruh }}</option>{% endif %}</select></label>
+  <label>Kunlik xulosa guruhga soat <input type="time" name="hisobot_vaqti" value="{{ hisobot_vaqti }}"></label>
+  <small class="muted">Guruhga: kech qolganlar (jarima {{ maxdaq }} daqiqagacha, keyin faqat xabar) va har kuni shu soatda xulosa —
+    kim qachon keldi/ketdi yoki «hali klinikada», jarimasi. Guruh ro'yxatda bo'lmasa: guruhda <b>/ulash</b> deb yozing yoki botni guruhdan chiqarib qayta qo'shing.</small></div>
 <button class="primary" type="submit">Saqlash</button>{% endif %}
 </form>
-<p class="note">Shifokorlar (foiz) oyligining Moliya bilan solishtiruvi avvaldan bor: «7. Oylik noto'g'ri yozildi» signali, bog'lash —
-  <a class="rowlink" href="/kontragent-guruhlar">Kontragent guruhlari</a>. Fiks oylikli xodimga Cliniccards'da davri (dan–gacha) bilan
-  oylik yozilsa va u barmoq izi bo'yicha hisobdan 1 000 so'mdan ko'p farq qilsa — «9. Fiks oylik farqi» signali chiqadi.</p>
+{% for bolim, busers in bolimlar %}{% for u in busers %}<form id="ul-{{ loop.index }}-{{ u.user_id }}" method="post" action="/sozlamalar/xodimlar/ulash" hidden>
+  <input type="hidden" name="serial" value="{{ u.serial }}"><input type="hidden" name="user_id" value="{{ u.user_id }}"></form>{% endfor %}{% endfor %}
+<details class="panel" id="qurilma" style="margin-top:14px">
+  <summary><b>🖐 Barmoq izi qurilmasi (agent)</b> — {% if st.oxirgi and not st.eski %}<span class="good">● ishlayapti</span>{% elif st.oxirgi %}<span class="bad">aloqa yo'q</span>{% else %}ulanmagan{% endif %}</summary>
+  {% if st.oxirgi %}<p>Oxirgi aloqa: <b>{{ st.oxirgi }}</b>. Qurilma: {{ st.qurilma or '—' }}.</p>{% endif %}
+  {% if st.xato %}<div class="warnbox">Agent xabari: {{ st.xato }}</div>{% endif %}
+  <div class="row" style="gap:10px;flex-wrap:wrap">
+    {% if exe %}<a class="btn" href="/barmoq-izi/agent.zip">⬇️ Agent (BidentDavomat.zip)</a>{% endif %}
+    <a class="btn" href="/barmoq-izi/config.ini">⬇️ config.ini</a>
+    <form method="post" action="/barmoq-izi/yangi-kalit" onsubmit="return confirm('Yangi kalit yaratilsa, eski config.ini ishlamay qoladi. Davom etasizmi?')">
+      <button class="btn" type="submit">🔑 Yangi kalit</button></form></div>
+  <p class="muted" style="font-size:13px">To'plam ichida maxfiy kalit bor — faqat klinika kompyuteriga qo'ying, hech kimga yubormang. Server: {{ url }}</p>
+</details>
 <style>
+.xhead { position:sticky; top:54px; z-index:5; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:8px;
+         background:var(--bg); padding:8px 0; margin:-8px 0 8px }
+.xhead h1 { margin:0; text-align:center } .xhead > :last-child { justify-self:end } .xhead > :first-child { justify-self:start }
+.xgroup { display:flex; gap:14px; flex-wrap:wrap; align-items:center; margin:10px 0 }
+.btn.xs { padding:2px 8px; font-size:12px; margin-top:3px }
+.invite input { margin-top:6px }
 .xtop { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap }
 .xlinks { display:flex; gap:8px; flex-wrap:wrap }
 .xtitle { text-align:center; margin:4px 0 8px }

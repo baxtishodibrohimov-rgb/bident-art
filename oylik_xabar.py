@@ -1,8 +1,7 @@
-"""«Oylik berildi»: har xodimga Telegram bot orqali oylik xabari, xodim botda tasdiqlaydi.
+"""Xodim oyligi ↔ Cliniccards kontragenti: dastur hisoblagan oylik va shu kontragentga yozilgan oylik solishtiruvi.
 
 Summa: fiks — barmoq izi bo'yicha (barmoq.fixed_salary); foiz — shifokor ulushi («Платёж принял», oylik.compute).
-Admin summani yuborishdan oldin o'zgartirishi mumkin. Cliniccards'ga va pul yozuvlariga hech narsa yozilmaydi —
-faqat shu jadval (oylik_xabarlari).
+Faqat o'qiydi va ogohlantiradi — Cliniccards'ga va pul yozuvlariga hech narsa yozilmaydi.
 """
 from __future__ import annotations
 
@@ -92,8 +91,6 @@ def rows(db: DB, a: str, b: str, conn=None, links=None) -> list[dict]:
         r["kontragent"] = u["kontragent"]
         r["cc"] = cc_written(conn, u["kontragent"], a, b)
         r["ogoh"] = check(r)
-        r["oxirgi"] = db.one("SELECT * FROM oylik_xabarlari WHERE serial=? AND user_id=? AND dan=? AND gacha=? ORDER BY id DESC LIMIT 1",
-                             (u["serial"], u["user_id"], a, b))
         out.append(r)
     return out
 
@@ -105,39 +102,3 @@ def som(v) -> str:
 def dmy(s: str) -> str:
     return f"{s[8:10]}.{s[5:7]}.{s[:4]}"
 
-
-def text(x) -> str:
-    return (f"💵 {x['ism']}, oylikingiz berildi.\n"
-            f"Davr: {dmy(x['dan'])} – {dmy(x['gacha'])}\n"
-            f"Summa: {som(x['summa'])} so'm" + (f"\n({x['izoh']})" if x["izoh"] else "") +
-            "\n\nOylikni olganingizni tasdiqlang:")
-
-
-def send(db: DB, bot, serial: str, user_id: str, ism: str, a: str, b: str, summa: int, izoh: str, kim: str) -> dict:
-    """Bitta xodimga xabar. Telegram ulanmagan bo'lsa — 'yuborilmadi'."""
-    import barmoq
-    u = db.one("SELECT * FROM qurilma_users WHERE serial=? AND user_id=?", (serial, user_id))
-    p = db.one("SELECT * FROM people WHERE id=?", (u["person_id"],)) if u and u["person_id"] else None
-    xid = db.run("""INSERT INTO oylik_xabarlari(serial, user_id, ism, person_id, dan, gacha, summa, izoh, holat, kim)
-                    VALUES(?,?,?,?,?,?,?,?,?,?)""", (serial, user_id, ism, p["id"] if p else None, a, b, int(summa), izoh,
-                                                       "kutilmoqda", kim))
-    x = db.one("SELECT * FROM oylik_xabarlari WHERE id=?", (xid,))
-    if not p or not p["chat_id"] or bot is None:
-        db.run("UPDATE oylik_xabarlari SET holat='yuborilmadi' WHERE id=?", (xid,))
-        return {"id": xid, "ok": False}
-    from bot import kb
-    bot.send(p["chat_id"], text(x), kb([("✅ Oldim, tasdiqlayman", f"ol:ok:{xid}")], [("❌ Summada xato bor", f"ol:no:{xid}")]))
-    db.run("UPDATE oylik_xabarlari SET yuborildi=? WHERE id=?", (now(), xid))
-    return {"id": xid, "ok": True}
-
-
-def answer(db: DB, xid: int, chat_id, ok: bool) -> tuple[str, dict | None]:
-    x = db.one("""SELECT o.* FROM oylik_xabarlari o JOIN people p ON p.id=o.person_id WHERE o.id=? AND p.chat_id=?""",
-               (xid, chat_id))
-    if not x:
-        return "Bu xabar topilmadi.", None
-    if x["holat"] in ("tasdiqladi", "etiroz"):
-        return "Javobingiz allaqachon yozilgan.", None
-    db.run("UPDATE oylik_xabarlari SET holat=?, javob_vaqti=? WHERE id=?", ("tasdiqladi" if ok else "etiroz", now(), xid))
-    return ("Rahmat! Oylik olinganini tasdiqladingiz ✅" if ok else
-            "Yozib oldim. Administrator siz bilan bog'lanadi."), dict(x)

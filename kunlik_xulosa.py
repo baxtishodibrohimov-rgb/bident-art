@@ -96,7 +96,9 @@ def summary(db: DB, u, kun: str, conn=None, links=None) -> tuple[str, str | None
         kunlik = u["fiks_oylik"] / barmoq.work_days(y, m)
         f = db.one("SELECT COALESCE(sum(summa),0) s FROM davomat_shtraf WHERE serial=? AND user_id=? AND kun=?",
                    (u["serial"], u["user_id"], kun))["s"]
-        lines.append(f"Bugungi topgan summangiz: {som(kunlik - f)} so'm" + (f" (kechikish shtrafi −{som(f)})" if f else ""))
+        lines.append(f"Bugungi topgan summangiz: {som(kunlik)} so'm")
+        if f:
+            lines.append(f"Kechikish jarimasi: {som(f)} so'm")
     return "\n".join(lines), did
 
 
