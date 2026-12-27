@@ -19,7 +19,7 @@ main { padding:12px; padding-bottom:90px }
 .it { background:var(--card); border-radius:14px; overflow:hidden; display:flex; flex-direction:column; outline:2px solid transparent }
 .it.sel { outline-color:var(--btn) }
 .ph { aspect-ratio:1; background:color-mix(in srgb,var(--hint) 15%,var(--bg)); display:flex; align-items:center; justify-content:center; font-size:40px }
-.ph { position:relative } .ph img { width:100%; height:100%; object-fit:cover }
+.ph { position:relative; overflow:hidden } .ph img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#fff }
 .lb { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; line-height:1.05 }
 .ph img + .lb { inset:auto 0 0 0; padding:6px 4px; background:rgba(0,0,0,.55); color:#fff }
 .lb b { font-size:34px; font-weight:800 } .ph img + .lb b { font-size:24px } .lb small { font-size:15px; font-weight:600; opacity:.85; margin-top:3px }

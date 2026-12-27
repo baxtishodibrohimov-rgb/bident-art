@@ -194,7 +194,9 @@ button.tile.link { font: inherit; text-align: left; cursor: pointer; color: var(
 .pcard-img { aspect-ratio: 4 / 3; width: 100%; max-width: 100%; border: 0; border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--muted);
   cursor: pointer; padding: 0; display: grid; place-items: center; font: 500 13px/1 var(--f-body); }
 .pcard-img:hover { color: var(--accent); }
-.pcard-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pcard-img { position: relative !important; overflow: hidden !important; height: auto; min-height: 0; flex: none; }
+.pcard-img.has { background: #fff; }
+.pcard-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 .pcard-body { padding: 12px 14px; display: grid; gap: 6px; }
 .pcard-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .pcard-top .pill { margin-left: 0; }
