@@ -6,6 +6,35 @@
   <span{% if id %} id="{{ id }}"{% endif %} data-balance-figure class="{{ 'neg' if value < 0 else 'material-balance-ok' }}">{{ '+' if value > 0 }}{{ value|pul }}</span>
 {%- endmacro %}
 {% block content %}
+{% if is_finance %}
+<div class="mtop noprint">{% set action = '/moliya' %}{% include "_period.html" %}
+  <form class="inline" method="post" action="/yangilash"><button class="btn" type="submit">Cliniccards'dan yangilash</button></form>
+  {% if debt_total is not none %}<a class="btn" href="/tolovlar/qarz">💳 Qarzimiz: <b class="{{ 'neg' if debt_total > 0 }}">{{ debt_total|pul }}</b> so'm</a>{% endif %}
+  {% if filtered %}<a class="btn" href="/moliya">Barcha davrlar</a>{% endif %}
+</div>
+<h1 class="sr-only">Moliya</h1>
+<div class="tiles three mtiles">
+  <div class="tile"><div class="k">Schyotlar jami</div><div class="v num"><span id="mSum">{{ total|pul }}</span><small>so'm</small></div></div>
+  <div class="tile"><div class="k">Jami to'langan</div><div class="v num"><span id="mPaid">{{ paid|pul }}</span><small>so'm</small></div></div>
+  <div class="tile"><div class="k">{{ "Davr balansi" if not full_history else "Balans" }}</div><div class="v num">{{ balance_figure(balance, 'mBalance') }}<small>so'm</small></div></div>
+</div>
+<span hidden id="mCount">{{ rows|length }}</span>
+{% if payments_error %}<p class="warnbox" role="status">Cliniccards kassa operatsiyalarini yuklab bo'lmadi. Hisobda mavjud schyot to'lovlari ko'rsatilgan.</p>{% endif %}
+{% if groups %}
+<nav class="ttabs noprint" aria-label="Toifa">
+  {% set jb = toifa_totals.values()|sum(attribute='balans') %}
+  <button type="button" class="on" data-toifa="">Barchasi <b class="num {{ 'neg' if jb < 0 }}">{{ '+' if jb > 0 }}{{ jb|pul }}</b></button>
+  {% for t in toifalar %}{% set tb = toifa_totals[t].balans %}<button type="button" data-toifa="{{ t }}" title="Schyot {{ toifa_totals[t].schyot|pul }} · to'langan {{ toifa_totals[t].tolangan|pul }}">{{ t }}
+    <b class="num {{ 'neg' if tb < 0 }}">{{ '+' if tb > 0 }}{{ tb|pul }}</b></button>{% endfor %}
+</nav>
+{% endif %}
+<style>.mtop{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 10px}.mtop .period{margin:0}
+.mtiles{margin-bottom:10px}
+.ttabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}.ttabs button{padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card,#fff);cursor:pointer;font:inherit}
+.ttabs button b{display:block;font-size:13px;font-weight:600}.ttabs button.on{border-color:var(--accent,#2b7bb9);box-shadow:inset 0 0 0 1px var(--accent,#2b7bb9)}
+.okerak{font-size:13px;padding:2px 8px;border-radius:8px;background:var(--accent-soft);color:var(--fg);white-space:nowrap}
+.okerak.bad{background:var(--bad-soft);color:var(--bad)}</style>
+{% else %}
 <div class="titlerow"><h1>{{ heading }}</h1>{% set action = '/moliya' if is_finance else '/material' %}{% include "_period.html" %}</div>
 {% if is_finance %}<p class="noprint" style="margin:-4px 0 10px"><a class="btn" href="/kontragent-guruhlar">🗂 Kontragent guruhlari: hafta / oy, shifokor oyligi nazorati</a></p>{% endif %}
 <div class="bar">
@@ -23,7 +52,7 @@
 {% if is_finance and debt_total is not none %}<p style="margin:-4px 0 12px"><a class="btn" href="/tolovlar/qarz">💳 Qarzimiz (Cliniccards balansi bo'yicha): <b class="{{ 'neg' if debt_total > 0 }}">{{ debt_total|pul }}</b> so'm →</a></p>{% endif %}
 {% if is_finance and payments_error %}<p class="warnbox" role="status">Cliniccards kassa operatsiyalarini yuklab bo'lmadi. Hisobda mavjud schyot to'lovlari ko'rsatilgan.</p>{% endif %}
 <p class="note">{% if is_finance %}Jami to'lovga schyotga bog'langan va bog'lanmagan so'm to'lovlari kiradi. Balans — jami to'lovdan schyotlar summasi ayrilgani.{% if not full_history %} Sanasiz to'lovlar barcha davrlar hisobotida ko'rinadi.{% endif %}{% else %}Balans = to'langan − schyot summasi. Minus — qarz, yashil 0 — qarz yo'q, plus — klinika foydasiga qoldiq.{% endif %}</p>
-{% if groups and is_finance %}
+{% if false %}
 <p class="muted" style="margin:0 0 6px;font-size:13px">Toifa tugmalarida — balans (to'langan − schyot; minus — qarzimiz). Toifa kontragent bo'yicha.</p>
 <nav class="ttabs noprint" aria-label="Toifa">
   {% set jb = toifa_totals.values()|sum(attribute='balans') %}
@@ -33,6 +62,7 @@
 </nav>
 <style>.ttabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}.ttabs button{padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card,#fff);cursor:pointer;font:inherit}
 .ttabs button b{display:block;font-size:13px;font-weight:600}.ttabs button.on{border-color:var(--accent,#2b7bb9);box-shadow:inset 0 0 0 1px var(--accent,#2b7bb9)}</style>
+{% endif %}
 {% endif %}
 {% if groups %}
 <form class="controls" id="mFilter" onsubmit="return false">
@@ -50,6 +80,9 @@
 <details class="panel" data-material-group="{{ loop.index }}"{% if groups|length == 1 or (is_finance and selected_recipient and selected_recipient == g.key) %} open{% endif %}>
   <summary class="expense-summary">
     <strong>{{ g.name }}</strong>
+    {% set oh = oylik_holat.get(g.key) if is_finance and oylik_holat is defined else none %}
+    {% if oh %}<span class="okerak num">{{ oh.dan[8:10] }}.{{ oh.dan[5:7] }}–{{ oh.gacha[8:10] }}.{{ oh.gacha[5:7] }}: berish kerak <b>{{ oh.kerak|pul }}</b></span>
+      {% for m in oh.mos_emas %}<span class="okerak bad num" title="Cliniccards'da yozilgan va dastur hisobi mos emas">⚠️ {{ m.dan[8:10] }}.{{ m.dan[5:7] }}–{{ m.gacha[8:10] }}.{{ m.gacha[5:7] }}: yozilgan {{ m.yozilgan|pul }}, kerak {{ m.kerak|pul }}</span>{% endfor %}{% endif %}
     <span class="expense-summary-meta num">
       <span class="muted"><span data-group-count>{{ g.rows|length }}</span> {{ 'ta schyot' if is_finance else 'ta' }}</span>
       <span>Schyot <b data-group-sum>{{ g.total|pul }}</b></span>
@@ -57,6 +90,8 @@
       <span>Balans <b>{{ balance_figure(statement.balance if is_finance else g.balance) }}</b></span>
     </span>
   </summary>
+  {% if oh and oh.yopilgan %}<p class="muted" style="font-size:13px;margin:6px 0">Yopilgan oylik davrlari:
+    {% for y in oh.yopilgan %}{{ y.dan[8:10] }}.{{ y.dan[5:7] }}–{{ y.gacha[8:10] }}.{{ y.gacha[5:7] }} ✓ {{ y.yozilgan|pul }}{{ '; ' if not loop.last }}{% endfor %}</p>{% endif %}
   <div class="scroll"><table>
     <thead><tr><th><button type="button" class="sorth" data-sort="date">{{ 'Sana' if is_finance else 'Schyot sanasi' }}</button></th>
       <th><button type="button" class="sorth" data-sort="cat">Toifa</button></th>

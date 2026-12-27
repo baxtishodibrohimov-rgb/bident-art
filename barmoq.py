@@ -444,6 +444,8 @@ def grid(db: DB, oy: str, dan: str | None = None, gacha: str | None = None) -> d
                      "ketish": u["ketish"] or "", "cells": cells, "kun": sum(1 for c in cells if c),
                      "soat": round(jami_soat, 1), "kech": kech, "jarima": jarima, "fiks": bool(fiks), "oylik": round(oylik),
                      "qarz": qarz(db, u["serial"], u["user_id"])})
+    order = {g: i for i, g in enumerate(GURUHLAR)}
+    rows.sort(key=lambda r: order.get(r["guruh"], len(GURUHLAR)))      # guruhlar bo'yicha (ichida — tartib)
     return {"kunlar": kunlar, "rows": rows, "bugun": now()[:10], "dan": a.isoformat(), "gacha": b.isoformat()}
 
 

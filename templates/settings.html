@@ -5,136 +5,43 @@
 <h1 class="sr-only">Sozlamalar</h1>
 <form method="post" action="/sozlamalar" class="settings">
 <a class="panel sz szlink" id="xodimlar" href="/sozlamalar/xodimlar">
-  <h2>1. 👥 Xodimlar</h2><span class="muted">guruh, oylik turi, ish vaqti, shtraf, Telegram, barmoq izi, «Oylik berildi» →</span></a>
-
-<details class="panel sz" id="moliya">
-  <summary><h2>2. 💰 Moliya</h2><span class="muted">klinika ulushi, shifokorlar foizi, fiks oyliklar</span></summary>
-  <div class="szbar"><button type="button" class="btn szclose">← Orqaga</button><button class="btn primary" type="submit">Saqlash</button></div>
-  <h3>Klinika ulushi (ishxona — Saidahmad aka)</h3>
-  <p class="muted">Kassaga tushgan umumiy pulning necha foizi klinikaga qoladi.</p>
-    <label class="pct"><input type="number" name="klinika" value="{{ clinic_pct|foiz }}" min="0" max="100" step="0.5" inputmode="decimal" required> %</label>
-  <input type="hidden" name="investor_name" value="{{ investor[0] }}"><input type="hidden" name="investor_pct" value="{{ investor[1]|foiz }}">
-  <h3>Shifokorlar — foiz bilan</h3>
-  <p class="muted">Har shifokor o'ziga tushgan pulning necha foizini oladi («Платёж принял» bo'yicha). «Oylik kontragenti» — Cliniccards'da
-    oylik shu kontragent nomi bilan yozilsa (masalan «Abdulatif»).</p>
-    <table>
-      <thead><tr><th>Shifokor</th><th class="r">Foizi</th><th>Oylik kontragenti</th></tr></thead>
-      <tbody>
-      {% for d in doctors %}
-        <tr><td>{{ d.name }}</td>
-          <td class="r"><label class="pct"><input type="number" name="doc_{{ d.id }}" value="{{ d.pct|foiz }}" min="0" max="100" step="0.5" inputmode="decimal" required aria-label="{{ d.name }} foizi"> %</label></td>
-          <td><select name="oylik_{{ d.id }}" aria-label="{{ d.name }} oylik kontragenti">
-            <option value="avto" {{ 'selected' if d.auto or (not d.link and not d.none) }}>avto{% if d.auto and d.link %}: {{ d.link|join(', ') }}{% endif %}</option>
-            <option value="-" {{ 'selected' if d.none }}>— yo'q</option>
-            {% for s in sal_sups %}<option value="{{ s }}" {{ 'selected' if not d.auto and s in d.link }}>{{ s }}</option>{% endfor %}
-          </select></td></tr>
-      {% else %}<tr><td colspan="3" class="muted">Shifokorlar Cliniccards'dan yuklanmadi.</td></tr>{% endfor %}
-      </tbody>
-    </table>
-  <h3>Fiks oylik (barmoq izi bo'yicha)</h3>
-  <p class="muted">Oylik ÷ oyning ish kunlari (yakshanbasiz) × kelgan kunlar (kechikish jarimasi alohida, oylikdan ayirilmaydi). Vaqt va shtraf — <a class="rowlink" href="/sozlamalar/xodimlar">Xodimlar</a>da.</p>
-  <table>
-    <thead><tr><th>Xodim</th><th>Guruh</th><th class="r">Fiks oylik, so'm</th></tr></thead>
-    <tbody>{% for u in fiks_users %}
-      <tr><td>{{ u.name }}</td><td class="muted">{{ u.guruh or '—' }}</td>
-        <td class="r"><input class="sum" type="text" inputmode="numeric" name="fiks::{{ u.serial }}::{{ u.user_id }}" value="{{ u.fiks_oylik|pul if u.fiks_oylik else '' }}"></td></tr>
-    {% else %}<tr><td colspan="3" class="muted">Hali hech kimga «Fiks» oylik turi qo'yilmagan — <a class="rowlink" href="/sozlamalar/xodimlar">Xodimlar</a>da tanlang.</td></tr>{% endfor %}
-    </tbody>
-  </table>
-  <h3>Moliya toifalari va «Katta qarz» signali</h3>
-    <div class="row" style="gap:18px;flex-wrap:wrap;margin:0 0 12px">
-      <label>«Katta qarz» signali: qarz <input class="sum" type="text" name="qarz_min" value="{{ qarz_min|int|pul }}" inputmode="numeric" style="width:120px"> so'mdan katta</label>
-      <label>va <input type="number" name="qarz_kun" value="{{ qarz_kun }}" min="1" max="3650" style="width:80px"> kundan beri to'lov yo'q</label>
-    </div>
-    <div class="row" style="gap:18px;flex-wrap:wrap;margin:0 0 12px;align-items:flex-start">
-      <label>Moliya → «Oylik» toifasi oluvchilari (har qatorda bitta, Cliniccards'dagi nomi bilan):<br>
-        <textarea name="moliya_oylik" rows="6" style="width:280px">{{ oylik_names }}</textarea></label>
-      <div class="muted" style="max-width:420px">Qolganlari kategoriyasi bo'yicha: Laboratoriya, Material, Boshqa.
-</div>
-    </div>
-  <p class="muted"><a class="rowlink" href="/kontragent-guruhlar">Kontragent guruhlari →</a> · «Katta qarz» ro'yxati har dushanba super adminga keladi.</p>
-</details>
+  <h2>1. 👥 Xodimlar</h2><span class="muted">guruh, oylik, ish vaqti, jarima, Telegram, ulushlar va foizlar →</span></a>
 
 <details class="panel sz" id="bot">
-  <summary><h2>3. 🤖 Telegram bot</h2><span class="muted">kim ulangan, sklad so'rovi, akkauntlar</span></summary>
+  <summary><h2>2. 🤖 Telegram bot</h2><span class="muted">sklad so'rovi vaqti, adminlar</span></summary>
   <div class="szbar"><button type="button" class="btn szclose">← Orqaga</button><button class="btn primary" type="submit">Saqlash</button></div>
-  <input type="hidden" name="davomat_vaqti" value="{{ att_time }}">
-  <h3>Bosh admin (siz)</h3>
-  <p class="muted">Botga yuborgan rasmlaringiz «Sklad → ☁ Bulutcha»ga tushadi, barcha admin xabarlari ham keladi.</p>
-    <p class="muted">Bosh admin: botga yuborgan rasmlaringiz «Sklad → ☁ Bulutcha»ga tushadi, barcha admin xabarlari ham keladi. Rasmni boshqa hech kim yubora olmaydi.</p>
-    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start">
-      <input type="text" name="owner_name" value="{{ owner.name if owner else '' }}" placeholder="Ismingiz" aria-label="Bosh admin ismi" style="min-width:220px">
-      <div>{% if owner %}{{ tgcell(owner, '', 'p', False) }}{% else %}<span class="muted">Ismingizni yozib «Saqlash» bosing — keyin shu yerda Telegram havolasi chiqadi.</span>{% endif %}</div>
-    </div>
-  <h3>Bot xodimlari</h3>
-  <p class="muted"><a class="rowlink" href="/bot">Bot holati</a> · <a class="rowlink" href="/bot/xodimlar">Bot xodimlari va rollari</a></p>
-    {% set nlink = people|selectattr('chat_id')|list|length + sups|selectattr('chat_id')|list|length %}
-    {% set ntotal = people|length + sups|length %}
-    <p class="muted">Ulangan: <b>{{ nlink }}</b> / {{ ntotal }}. Ulanmaganlarga «📤 Telegram orqali yuborish» bilan havola jo'nating.
-      Rollarni o'zgartirish: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a>.
-      Har bir akkauntning ismi va bog'lanishi — pastdagi «Telegram akkauntlar» jadvalida.</p>
-    {% if bot and bot.last_error %}<div class="warnbox">Bot xatosi: {{ bot.last_error }}</div>{% endif %}
-    <div class="row" style="gap:18px;flex-wrap:wrap;margin:8px 0 12px">
-      <label>Sklad so'rovi («skladdan nima oldingiz?»): <input type="time" name="sklad_vaqti" value="{{ ask_time }}" required></label>
-    </div>
-    <div class="row" style="gap:18px;flex-wrap:wrap;margin:0 0 12px">
-      <input type="hidden" name="sklad_tanish_f" value="1">
-      <label><input type="checkbox" name="sklad_tanish" value="1" {{ 'checked' if sk_on }}> Sklad: taxmin, tekshiruvchi va spisaniye nazorati</label>
-      <label>eslatma vaqtlari: <input type="text" name="sklad_eslatma" value="{{ sk_times }}" placeholder="12:00,18:00" style="width:120px"></label>
-      <a class="rowlink" href="/sklad/tanish">Sinov va holat →</a>
-    </div>
-    <p class="muted" style="margin-top:-6px">Yoqilsa: xodim yozgani taxmin bilan tekshiruvchiga («Sklad tekshiruvchisi» roli; bo'lmasa super adminga) boradi,
-      tasdiqlangani Cliniccards spisaniyesi bilan solishtiriladi{% if sk_from %} ({{ sk_from }} dan beri){% endif %}.</p>
-    <p class="muted" style="margin-top:-6px">Bot xodimlarga ikki narsa yuboradi: «bugun skladdan nima oldingiz?» (rasmli oyna bilan) va oylik berilganda oylik xabari (tasdiqlash uchun). Davomat botdan so'ralmaydi — faqat barmoq izidan. Sklad so'rovi klinika ishlagan kuni va ishga kelgan xodimga boradi.
-      Barcha natijalar va «Kam qoldi» xabarlari super adminga keladi.</p>
-    <table>
-      <thead><tr><th>Kim</th><th>Vazifasi</th><th>Telegram</th></tr></thead>
-      <tbody>
-      {% for x in people %}
-        <tr><td>{{ x.name }}</td>
-          <td class="muted" style="font-size:13px">{{ [('super admin', x.is_super), ('oladi', x.is_taker)]|selectattr(1)|map(attribute=0)|join(', ') or '—' }}</td>
-          <td>{{ tgcell(x, '', 'p', False) }}</td></tr>
-      {% endfor %}
-      {% for x in sups %}
-        <tr><td>{{ x.contact or x.name }}{% if x.contact %} <span class="muted">· {{ x.name }}</span>{% endif %}</td>
-          <td class="muted" style="font-size:13px">sotuvchi</td>
-          <td>{{ tgcell(x, '', 's', False) }}</td></tr>
-      {% endfor %}
-      {% if not ntotal %}<tr><td colspan="3" class="muted">Hali hech kim qo'shilmagan: <a class="rowlink" href="/bot/xodimlar">Telegram bot → Xodimlar</a>.</td></tr>{% endif %}
-      </tbody>
-    </table>
-    <h3 id="tg" style="margin:18px 0 6px">Telegram akkauntlar — har biri o'z ismi bilan</h3>
-    <p class="muted">Botga yozgan yoki ulangan har bir akkaunt. Xabarlar (va Claude'dagi bot_xabarlari) shu yerdagi ism bilan ko'rinadi:
-      siz yozgan ism → Cliniccards xodimi → dastur xodimi → odamning o'zi aytgan ismi. Bu yerda o'zgartirsangiz, eski xabarlar ham yangi ism bilan chiqadi.
-      «Dastur xodimi» — bot vazifalari (sklad, davomat, admin) shu xodimniki bo'ladi; bitta akkaunt faqat bitta xodimga ulanadi.</p>
-    {% if tg_conflicts %}<div class="warnbox">Bitta Telegram akkaunt bir nechta xodimga ulangan (eski xato):
-      {% for c in tg_conflicts %}<br>ID {{ c.chat_id }}: {{ c.xodimlar }}{% endfor %}
-      <br>Quyidagi jadvalda «Dastur xodimi»ni to'g'ri tanlab «Saqlash» bosing.</div>{% endif %}
-    <div class="scroll"><table>
-      <thead><tr><th>Telegram</th><th>Ism (dasturda)</th><th>Dastur xodimi</th><th>Cliniccards xodimi</th><th class="r">Xabar</th></tr></thead>
-      <tbody>
-      {% for a in tg_accounts %}
-        <tr><td>{{ a.tg_ism or '—' }}{% if a.username %} <span class="muted">@{{ a.username }}</span>{% endif %}<br><span class="muted" style="font-size:12px">ID {{ a.tg_id }}</span></td>
-          <td><input name="tgname_{{ a.tg_id }}" value="{{ a.admin_ism }}" placeholder="{{ a.ism }}" style="width:100%;min-width:150px">
-            <br><span class="muted" style="font-size:12px">hozir: <b>{{ a.ism }}</b>{% if a.ozi_aytgan %} · o'zi: «{{ a.ozi_aytgan }}»{% endif %}</span></td>
-          <td><select name="tgperson_{{ a.tg_id }}"><option value="">—</option>
-            {% for p in bot_people %}<option value="{{ p.id }}" {{ 'selected' if p.id == a.person_id }}>{{ p.name }}</option>{% endfor %}
-          </select></td>
-          <td>{% if cc_staff %}<select name="tgstaff_{{ a.tg_id }}" class="ccstaff">
-              <option value="">— bog'lanmagan —</option>
-              {% for st in cc_staff %}<option value="{{ st.id }}" {{ 'selected' if a.staff_id == st.id }}>{{ st.full_name }}</option>{% endfor %}
-            </select>{% if a.staff_avto %} <span class="muted" title="Ism bo'yicha yoki odamning o'zi tanlagan — tekshiring">avto</span>{% endif %}
-            {% else %}<span class="muted">{{ a.staff_ism or '—' }}</span>{% endif %}</td>
-          <td class="r">{{ a.xabarlar }}</td></tr>
-      {% else %}<tr><td colspan="5" class="muted">Hali hech kim botga yozmagan.</td></tr>{% endfor %}
-      </tbody>
-    </table></div>
+  {% if bot and bot.last_error %}<div class="warnbox">Bot xatosi: {{ bot.last_error }}</div>{% endif %}
+  <p><label>Sklad so'rovi («skladdan nima oldingiz?») soat <input type="time" name="sklad_vaqti" value="{{ ask_time }}" required></label></p>
+  <h3>Adminlar</h3>
+  {% if new_link %}<div class="flash">📨 <b>{{ new_link.name }}</b> uchun bir martalik havola (1 kun amal qiladi):<br>
+    <input id="admlink" readonly value="{{ new_link.link }}" onclick="this.select()" style="width:min(100%,520px)">
+    <button type="button" class="btn" onclick="navigator.clipboard.writeText(document.getElementById('admlink').value);this.textContent='Nusxalandi ✓'">Nusxalash</button></div>{% endif %}
+  <table>
+    <thead><tr><th>Ism</th><th>Telegram</th><th></th></tr></thead>
+    <tbody>{% for a in admins %}{% set ta = tgn.get(a.chat_id) if a.chat_id else none %}
+      <tr><td>{{ a.name }}{% if a.is_owner %} <span class="muted">· bosh admin</span>{% endif %}</td>
+        <td>{% if a.chat_id %}<span class="good">✓ {{ (ta.tg_ism if ta and ta.tg_ism else 'ulangan') }}{% if ta and ta.username %} @{{ ta.username }}{% endif %}</span>{% else %}<span class="muted">ulanmagan</span>{% endif %}</td>
+        <td>{% if not a.chat_id %}<button class="btn xs" type="submit" form="admhv-{{ a.id }}">🔗 Havola</button> {% endif %}{% if not a.is_owner %}<button class="btn xs" type="submit" form="admdel-{{ a.id }}" onclick="return confirm('{{ a.name }} adminlikdan olinsinmi?')">Adminlikdan olish</button>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="3" class="muted">Hali admin yo'q.</td></tr>{% endfor %}</tbody>
+  </table>
+  <details class="addadm" style="margin-top:10px"><summary class="btn">➕ Yangi admin qo'shish</summary>
+    <div class="row" style="gap:10px;flex-wrap:wrap;align-items:end;margin-top:8px">
+      <label>Ism<br><input type="text" name="ism" form="admadd" placeholder="Ism familiya" style="min-width:200px"></label>
+      <label>Ulangan Telegram akkaunt<br><select name="person" form="admadd"><option value="">— yangi odam (havola beriladi) —</option>
+        {% for x in for_admin %}{% set ta = tgn.get(x.chat_id) %}<option value="{{ x.id }}">{{ x.name }}{% if ta and ta.username %} · @{{ ta.username }}{% endif %}</option>{% endfor %}</select></label>
+      <button class="btn primary" type="submit" form="admadd">Admin qilish</button></div>
+    <p class="muted" style="font-size:13px">Bitta odam ham shifokor, ham admin bo'lishi mumkin — ikkala xabar ham boradi.</p>
+  </details>
 </details>
+
 <div class="savebar"><button class="btn primary" type="submit">Saqlash</button></div>
 </form>
+<form id="admadd" method="post" action="/sozlamalar/admin/qosh" hidden></form>
+{% for a in admins %}{% if not a.is_owner %}<form id="admdel-{{ a.id }}" method="post" action="/sozlamalar/admin/{{ a.id }}/olib" hidden></form>{% endif %}
+{% if not a.chat_id %}<form id="admhv-{{ a.id }}" method="post" action="/sozlamalar/admin/{{ a.id }}/havola" hidden></form>{% endif %}{% endfor %}
 
 <details class="panel sz settings-upd" id="jurnal">
-  <summary><h2>4. 📝 Claude yozuvlari jurnali</h2><span class="muted">bekor qilish shu yerda</span></summary>
+  <summary><h2>3. 📝 Claude yozuvlari jurnali</h2><span class="muted">bekor qilish shu yerda</span></summary>
   <div class="szbar"><button type="button" class="btn szclose">← Orqaga</button></div>
   <p class="muted">Claude faqat uch narsani yoza oladi: kunlik tushum tasdig'i, qabul holati (keldi/kelmadi) va sklad mahsuloti rasmi.
     Har bir yozuv shu yerda; noto'g'ri bo'lsa «Bekor qilish» bosing (qabul holati Cliniccards'da ham oldingisiga qaytariladi).</p>
@@ -162,7 +69,7 @@
 </details>
 
 <details class="panel sz settings-upd" id="yangilash">
-  <summary><h2>5. ⬇️ Dasturni yangilash</h2><span class="muted">dastur va Cliniccards ma'lumoti</span></summary>
+  <summary><h2>4. ⬇️ Dasturni yangilash</h2><span class="muted">dastur va Cliniccards ma'lumoti</span></summary>
   <div class="szbar"><button type="button" class="btn szclose">← Orqaga</button></div>
   <h3>Claude ma'lumoti (Cliniccards'dan)</h3>
   {% if not upd_m.installed %}
@@ -249,5 +156,6 @@ body.szopen { overflow:hidden }
 .settings-upd { padding:14px 18px !important }
 .savebar { position:sticky; bottom:0; padding:10px 0; background:var(--bg); }
 .savebar .btn { font-size:17px; padding:10px 28px; }
+.btn.xs { padding:2px 8px; font-size:12px } .addadm > summary { display:inline-block; cursor:pointer; list-style:none }
 </style>
 {% endblock %}

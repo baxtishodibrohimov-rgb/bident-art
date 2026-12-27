@@ -432,17 +432,11 @@ def staff_settings(request: Request, ulash: str = "", _=Depends(auth)):
     users = barmoq.ordered_users(db)
     hisob = {f"{u['serial']}|{u['user_id']}": barmoq.fixed_salary(db, u["serial"], u["user_id"], a, b) for u in users}
     people = db.q("SELECT id, name, chat_id FROM people ORDER BY name")
-    kont, solish = [], {}
+    kont = []
     conn = ichki.mirror()
     if conn is not None:
         try:
             kont = [r[0] for r in conn.execute("SELECT DISTINCT trim(supplier) FROM spendings WHERE trim(supplier)<>'' ORDER BY 1")]
-            import oylik_xabar
-            try:
-                links = service().percents.salary_links()
-            except Exception:
-                links = None
-            solish = {f"{r['serial']}|{r['user_id']}": r for r in oylik_xabar.rows(db, a, b, conn, links)}
         except Exception as e:
             print("xodimlar solishtiruvi:", e)
         finally:
@@ -457,6 +451,11 @@ def staff_settings(request: Request, ulash: str = "", _=Depends(auth)):
             invite = {"key": ulash, "name": x["name"], "link": bot.link(x["token"]) if bot else f"/start {x['token']}"}
     agent = Path(__file__).parent / "davomat_agent" / "dist" / "BidentDavomat.exe"
     barmoq.token(db)
+    try:
+        _fin = _finance_ctx(service(), db)
+    except Exception as e:
+        print("ulushlar:", e)
+        _fin = {}
     oylar = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"]
     return templates.TemplateResponse(request, "xodimlar_sozlama.html", {
         "users": users, "hisob": hisob, "people": people,
@@ -465,7 +464,7 @@ def staff_settings(request: Request, ulash: str = "", _=Depends(auth)):
                       ("🔧 Texniklar", "Texnik"))] + [("Boshqa (toifa belgilanmagan)", [u for u in users if u["guruh"] not in barmoq.GURUHLAR])], "people_by_id": {p["id"]: p for p in people},
         "kontragentlar": kont, "guruhlar": barmoq.GURUHLAR, "oy_nomi": oylar[t.month - 1],
         "hisobot_vaqti": db.meta("davomat_hisobot_vaqti") or "19:00", "farq": int(db.meta("davomat_farq") or 0),
-        "solish": solish, "invite": invite, "st": barmoq.status(db), "exe": agent.exists(), "url": _public_url(request),
+        "invite": invite, "tgn": {a["tg_id"]: a for a in _tg_accounts(db)}, **_fin, "st": barmoq.status(db), "exe": agent.exists(), "url": _public_url(request),
         "tg_guruhlar": db.q("SELECT * FROM bot_guruhlar ORDER BY oxirgi DESC"), "davomat_guruh": db.meta("davomat_guruh") or "",
         "maxdaq": barmoq.SHTRAF_MAX_DAQ, **nav("sozlamalar")})
 
@@ -490,6 +489,19 @@ async def device_link(request: Request, _=Depends(auth)):
     return RedirectResponse("/sozlamalar/xodimlar?xabar=" + quote("Saqlandi"), status_code=303)
 
 
+@app.post("/sozlamalar/xodimlar/uzish")
+async def staff_unlink(request: Request, _=Depends(auth)):
+    """Xodimning Telegram akkauntini uzish (keyin «Ulash» bilan yangi havola yuboriladi)."""
+    from db import new_token
+    db = sklad_routes.get_db()
+    form = await request.form()
+    u = db.one("SELECT person_id FROM qurilma_users WHERE serial=? AND user_id=?",
+               (str(form.get("serial") or ""), str(form.get("user_id") or "")))
+    if u and u["person_id"]:
+        db.run("UPDATE people SET chat_id=NULL, token=? WHERE id=? AND is_owner=0", (new_token(), u["person_id"]))
+    return RedirectResponse("/sozlamalar/xodimlar?xabar=" + quote("Telegram uzildi"), status_code=303)
+
+
 @app.post("/sozlamalar/xodimlar/ulash")
 async def staff_invite(request: Request, _=Depends(auth)):
     """Telegramga ulanmagan xodim: shaxsiy taklif havolasi (bot /start token) — xodim bossa, botga ulanadi."""
@@ -506,6 +518,8 @@ async def staff_invite(request: Request, _=Depends(auth)):
     if not p:
         pid = db.run("INSERT INTO people(name, token) VALUES(?,?)", ((u["name"] or u["kontragent"] or f"№{uid}")[:80], new_token()))
         db.run("UPDATE qurilma_users SET person_id=? WHERE serial=? AND user_id=?", (pid, serial, uid))
+    else:
+        db.run("UPDATE people SET token=? WHERE id=?", (new_token(), p["id"]))   # har safar yangi, 1 kunlik havola
     return RedirectResponse(f"/sozlamalar/xodimlar?ulash={quote(serial + '|' + uid)}#u-{quote(uid)}", status_code=303)
 
 
@@ -724,6 +738,23 @@ def finance_invoices(request: Request, oy: str | None = None, dan: str | None = 
     statements = statements_for_period(groups, payments, p, full_history)
     import moliya_toifa
     okeys = {moliya_toifa.key(n) for n in moliya_toifa.oylik_names(sklad_routes.get_db())}
+    inv_name = svc.percents.investor()[0]
+    if inv_name:
+        okeys.add(moliya_toifa.key(inv_name))            # investor ham «Oylik» toifasida
+    oylik_holat = {}
+    conn = ichki.mirror()
+    if conn is not None:
+        try:
+            import oylik_davr
+            try:
+                links = svc.percents.salary_links()
+            except Exception:
+                links = None
+            oylik_holat = {name_key(k): v for k, v in oylik_davr.holat(sklad_routes.get_db(), conn, links).items()}
+        except Exception as e:
+            print("oylik davri:", e)
+        finally:
+            conn.close()
     groups_out = [statement.invoices for statement in statements.values()]
     # Toifa — kontragent bo'yicha: uning barcha schyot va to'lovlari bitta toifada (balans Cliniccards bilan bir xil)
     groups_by_key = {g.key: g for g in groups}
@@ -739,7 +770,7 @@ def finance_invoices(request: Request, oy: str | None = None, dan: str | None = 
     return invoice_report(request, p, groups_out, "moliya", okeys=okeys, toifa_totals=totals, debt_total=debt_total,
                           toifalar=moliya_toifa.TOIFALAR, rec_toifa=rec_toifa, odd_salary=moliya_toifa.odd_salary,
                           filtered=filtered, statements=statements, payments_error=payments_error,
-                          full_history=full_history, selected_recipient=name_key(oluvchi))
+                          full_history=full_history, selected_recipient=name_key(oluvchi), oylik_holat=oylik_holat)
 
 
 @app.get("/moliya/tolovlar", include_in_schema=False)
@@ -852,8 +883,18 @@ def settings_page(request: Request, _=Depends(auth)):
     people = db.q("SELECT * FROM people WHERE is_taker+is_checker+is_admin+is_attendance+is_super > 0 OR chat_id IS NOT NULL "
                   "ORDER BY chat_id IS NOT NULL, name")
     sups = db.q("SELECT * FROM suppliers ORDER BY chat_id IS NOT NULL, name")
+    bot = sklad_routes.get_bot()
+    admins = db.q("SELECT * FROM people WHERE is_admin=1 OR is_super=1 OR is_owner=1 ORDER BY is_owner DESC, name")
+    for_admin = db.q("SELECT * FROM people WHERE chat_id IS NOT NULL AND is_super=0 AND is_admin=0 ORDER BY name")
+    tgn = {a["tg_id"]: a for a in _tg_accounts(db)}
+    new_link = None
+    hv = request.query_params.get("havola", "")
+    if hv.isdigit():
+        x = db.one("SELECT * FROM people WHERE id=? AND chat_id IS NULL", (int(hv),))
+        if x:
+            new_link = {"name": x["name"], "link": bot.link(x["token"]) if bot else f"/start {x['token']}"}
     return templates.TemplateResponse(request, "settings.html", {
-        "people": people, "sups": sups, "bot": sklad_routes.get_bot(),
+        "people": people, "sups": sups, "bot": bot, "admins": admins, "for_admin": for_admin, "tgn": tgn, "new_link": new_link,
         "owner": db.one("SELECT * FROM people WHERE is_owner=1"),
         "clinic_pct": svc.percents.clinic_percent(), "investor": svc.percents.investor(), "doctors": doctors, "workers": workers,
         "upd_m": yangilash.mirror_status(), "upd_a": yangilash.app_status(),
@@ -868,6 +909,22 @@ def settings_page(request: Request, _=Depends(auth)):
         "sk_on": db.meta("sklad_tanish") == "1", "sk_times": db.meta("sklad_eslatma") or "12:00,18:00",
         "sk_from": db.meta("sklad_nazorat_boshi") or "",
         "ask_time": db.meta("sklad_vaqti") or os.environ.get("SKLAD_SOROV_VAQTI", "19:00"), **nav("sozlamalar")})
+
+
+def _finance_ctx(svc, db) -> dict:
+    """Ulushlar va shifokorlar foizi (Sozlamalar → Xodimlar sahifasining pastida)."""
+    doctors_pct, _d = svc.percents.load()
+    default = svc.percents.doctor_default()
+    doctors = [{"id": i, "name": n, "pct": doctors_pct.get(i, default)} for i, n in _settings_doctors(svc).items()]
+    sal_sups, sal_auto = _salary_counterparties(svc, doctors)
+    manual = svc.percents.salary_links()
+    for d in doctors:
+        d["link"], d["auto"] = sal_auto.get(d["id"], ([], False))
+        d["none"] = d["id"] in manual and not manual[d["id"]]
+    return {"doctors": doctors, "sal_sups": sal_sups, "clinic_pct": svc.percents.clinic_percent(),
+            "investor": svc.percents.investor(), "klinika_kontragent": db.meta("klinika_kontragent") or "",
+            "qarz_min": db.meta("qarz_min") or "1000000", "qarz_kun": db.meta("qarz_kun") or "30",
+            "oylik_names": "\n".join(__import__("moliya_toifa").oylik_names(db))}
 
 
 def _salary_counterparties(svc, doctors) -> tuple[list[str], dict[str, tuple[list[str], bool]]]:
@@ -1086,16 +1143,20 @@ def update_app(_=Depends(auth)):
 async def settings_save(request: Request, _=Depends(auth)):
     form = await request.form()
     svc = service()
-    clinic = _pct(form.get("klinika", ""), "Klinika ulushi")
-    doctors_pct, _d = svc.percents.load()
-    for key, value in form.items():
-        if key.startswith("doc_"):
-            doctors_pct[key[4:]] = _pct(value, "Shifokor foizi")
-    inv_pct = _pct(form.get("investor_pct", "0") or "0", "Investor ulushi")
-    if clinic + inv_pct + max(doctors_pct.values(), default=0) > 100:
-        raise HTTPException(400, "Klinika, investor va shifokor foizi birga 100% dan oshmasin")
-    svc.percents.save(doctors_pct, svc.percents.doctor_default(), clinic=clinic)
-    svc.percents.save_investor(str(form.get("investor_name", "")), inv_pct)
+    if "klinika" in form or any(k.startswith("doc_") for k in form.keys()):   # ulushlar (Xodimlar sahifasida)
+        clinic = _pct(form.get("klinika", ""), "Klinika ulushi") if "klinika" in form else svc.percents.clinic_percent()
+        doctors_pct, _d = svc.percents.load()
+        for key, value in form.items():
+            if key.startswith("doc_"):
+                doctors_pct[key[4:]] = _pct(value, "Shifokor foizi")
+        inv_name0, inv_pct0 = svc.percents.investor()
+        inv_pct = _pct(form.get("investor_pct", "0") or "0", "Investor ulushi") if "investor_pct" in form else inv_pct0
+        if clinic + inv_pct + max(doctors_pct.values(), default=0) > 100:
+            raise HTTPException(400, "Klinika, investor va shifokor foizi birga 100% dan oshmasin")
+        svc.percents.save(doctors_pct, svc.percents.doctor_default(), clinic=clinic)
+        svc.percents.save_investor(str(form.get("investor_name", inv_name0)) if "investor_name" in form else inv_name0, inv_pct)
+        if "klinika_kontragent" in form:
+            sklad_routes.get_db().set_meta("klinika_kontragent", str(form.get("klinika_kontragent") or "").strip()[:120])
     if any(k.startswith("oylik_") for k in form.keys()):
         links = svc.percents.salary_links()
         for key in form.keys():
@@ -1184,7 +1245,44 @@ async def settings_save(request: Request, _=Depends(auth)):
             db.conn.execute("INSERT INTO workers(full_name, position, daily_rate, extra_rate, active, created_at) "
                             "VALUES(?,?,?,?,1,?)", (name, "Hamshira", _sum(form.get("new_daily", "")),
                                                     _sum(form.get("new_extra", "")), now()))
-    return RedirectResponse("/sozlamalar?xabar=Saqlandi", status_code=303)
+    back = "/sozlamalar/xodimlar" if form.get("back") == "xodimlar" else "/sozlamalar"
+    return RedirectResponse(back + "?xabar=Saqlandi" + ("#ulushlar" if back.endswith("xodimlar") else ""), status_code=303)
+
+
+@app.post("/sozlamalar/admin/qosh")
+async def admin_add(request: Request, _=Depends(auth)):
+    """Yangi admin: ulangan Telegram akkauntlardan biri (o'sha odam — masalan shifokor — admin ham bo'ladi) yoki
+    ism bilan yangi odam (bir martalik taklif havolasi beriladi)."""
+    from db import new_token
+    db = sklad_routes.get_db()
+    form = await request.form()
+    name = " ".join(str(form.get("ism") or "").split())[:80]
+    pid = str(form.get("person") or "")
+    if pid.isdigit() and db.one("SELECT 1 FROM people WHERE id=? AND chat_id IS NOT NULL", (int(pid),)):
+        db.run("UPDATE people SET is_admin=1, is_super=1 WHERE id=?", (int(pid),))
+        if name:
+            db.run("UPDATE people SET name=? WHERE id=? AND is_owner=0", (name, int(pid)))
+        return RedirectResponse("/sozlamalar?xabar=" + quote("Admin qo'shildi") + "#bot", status_code=303)
+    if not name:
+        raise HTTPException(400, "Ism yozing yoki ulangan Telegram akkauntni tanlang")
+    new = db.run("INSERT INTO people(name, is_admin, is_super, token) VALUES(?,1,1,?)", (name, new_token()))
+    return RedirectResponse(f"/sozlamalar?havola={new}#bot", status_code=303)
+
+
+@app.post("/sozlamalar/admin/{pid}/havola")
+def admin_invite(pid: int, _=Depends(auth)):
+    """Ulanmagan admin uchun yangi bir martalik (1 kunlik) havola."""
+    from db import new_token
+    db = sklad_routes.get_db()
+    db.run("UPDATE people SET token=? WHERE id=? AND chat_id IS NULL", (new_token(), pid))
+    return RedirectResponse(f"/sozlamalar?havola={pid}#bot", status_code=303)
+
+
+@app.post("/sozlamalar/admin/{pid}/olib")
+def admin_remove(pid: int, _=Depends(auth)):
+    db = sklad_routes.get_db()
+    db.run("UPDATE people SET is_admin=0, is_super=0 WHERE id=? AND is_owner=0", (pid,))
+    return RedirectResponse("/sozlamalar?xabar=" + quote("Adminlikdan olindi") + "#bot", status_code=303)
 
 
 import sklad_routes  # noqa: E402

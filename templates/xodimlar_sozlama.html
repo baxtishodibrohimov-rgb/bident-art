@@ -12,9 +12,9 @@
 <input type="hidden" name="back" value="/sozlamalar/xodimlar">
 <div class="xwrap"><table class="xtab">
   <thead><tr><th>Xodim</th><th>Guruh</th><th>Oylik turi</th><th>Fiks oylik, so'm</th><th>Kontragent (Cliniccards)</th>
-    <th>Kelish</th><th>Ketish</th><th>Kechikish shtrafi</th><th>Telegram</th><th class="r">Shu oy ({{ oy_nomi }}): hisob ↔ Cliniccards</th></tr></thead>
+    <th>Kelish</th><th>Ketish</th><th>Kechikish shtrafi</th><th>Telegram</th></tr></thead>
   {% for bolim, busers in bolimlar %}{% if busers %}
-  <tbody><tr class="xgr"><td colspan="10">{{ bolim }} <span class="muted">· {{ busers|length }}</span></td></tr>
+  <tbody><tr class="xgr"><td colspan="9">{{ bolim }} <span class="muted">· {{ busers|length }}</span></td></tr>
   {% for u in busers %}{% set k = 'u::' ~ u.serial ~ '::' ~ u.user_id ~ '::' %}{% set h = hisob[u.serial ~ '|' ~ u.user_id] %}
     <tr id="u-{{ u.user_id }}">
       <td><b>{{ u.name or '—' }}</b><br><small class="muted">barmoq izi №{{ u.user_id }}</small></td>
@@ -30,18 +30,13 @@
         <select name="{{ k }}birlik"><option value="daqiqa">/daq</option><option value="soat" {{ 'selected' if u.shtraf_birlik == 'soat' }}>/soat</option></select></td>
       <td><select name="{{ k }}person" style="max-width:150px"><option value="">— ulanmagan —</option>
         {% for p in people %}<option value="{{ p.id }}" {{ 'selected' if u.person_id == p.id }}>{{ p.name }}{{ ' ✓' if p.chat_id }}</option>{% endfor %}</select>
-        {% set pp = people_by_id.get(u.person_id) %}{% if pp and pp.chat_id %}<br><small class="good">Telegram ulangan</small>
+        {% set pp = people_by_id.get(u.person_id) %}{% if pp and pp.chat_id %}{% set ta = tgn.get(pp.chat_id) %}
+        <br><small class="good">✓ {{ (ta.tg_ism if ta and ta.tg_ism else 'Telegram ulangan') }}{% if ta and ta.username %} @{{ ta.username }}{% endif %}</small>
+        <button class="btn xs" type="submit" form="uz-{{ loop.index }}-{{ u.user_id }}" onclick="return confirm('{{ u.name }} Telegram akkauntini uzaymi? Keyin yangi havola yuborasiz.')">Uzish</button>
         {% else %}<br><button class="btn xs" type="submit" form="ul-{{ loop.index }}-{{ u.user_id }}">🔗 Ulash</button>{% endif %}</td>
-      <td class="r">{% set so = solish.get(u.serial ~ '|' ~ u.user_id) %}
-        {% if u.oylik_turi == 'fiks' and u.fiks_oylik %}<b>{{ h.jami|pul }}</b><br>
-        <small class="muted">{{ h.kelgan }} kun{% if h.shtraf %} · jarima {{ h.shtraf|pul }} (ayirilmaydi){% endif %}</small>
-        {% elif u.oylik_turi == 'foiz' %}{% if so and so.summa %}<b>{{ so.summa|pul }}</b><br><small class="muted">{{ so.izoh }}</small>{% else %}<a class="rowlink" href="/oylik">Shifokor oyligi →</a>{% endif %}
-        {% else %}<span class="muted">—</span>{% endif %}
-        {% if so and u.kontragent %}<br><small class="muted">Cliniccards'da: {{ (so.cc or 0)|pul }}</small>{% endif %}
-        {% if so and so.ogoh %}<br><small class="bad">⚠️ {{ so.ogoh }}</small>{% endif %}</td>
     </tr>
   {% endfor %}</tbody>{% endif %}{% endfor %}
-  {% if not users %}<tbody><tr><td colspan="10" class="muted">Barmoq izi agenti hali xodimlar ro'yxatini yubormagan.</td></tr></tbody>{% endif %}
+  {% if not users %}<tbody><tr><td colspan="9" class="muted">Barmoq izi agenti hali xodimlar ro'yxatini yubormagan.</td></tr></tbody>{% endif %}
 </table></div>
 <datalist id="kontragentlar">{% for n in kontragentlar %}<option value="{{ n }}">{% endfor %}</datalist>
 {% if users %}<div class="xgroup">
@@ -54,7 +49,45 @@
 <button class="primary" type="submit">Saqlash</button>{% endif %}
 </form>
 {% for bolim, busers in bolimlar %}{% for u in busers %}<form id="ul-{{ loop.index }}-{{ u.user_id }}" method="post" action="/sozlamalar/xodimlar/ulash" hidden>
+  <input type="hidden" name="serial" value="{{ u.serial }}"><input type="hidden" name="user_id" value="{{ u.user_id }}"></form>
+<form id="uz-{{ loop.index }}-{{ u.user_id }}" method="post" action="/sozlamalar/xodimlar/uzish" hidden>
   <input type="hidden" name="serial" value="{{ u.serial }}"><input type="hidden" name="user_id" value="{{ u.user_id }}"></form>{% endfor %}{% endfor %}
+{% if doctors is defined %}
+<form method="post" action="/sozlamalar" class="panel" id="ulushlar" style="margin-top:14px">
+  <input type="hidden" name="back" value="xodimlar">
+  <h2 style="margin-top:0">Ulushlar</h2>
+  <div class="xwrap"><table class="xtab">
+    <thead><tr><th>Ulush</th><th class="r">Foizi</th><th>Kontragent (Cliniccards)</th></tr></thead>
+    <tbody>
+      <tr><td><b>Klinika ulushi</b></td>
+        <td class="r"><input type="number" name="klinika" value="{{ clinic_pct|foiz }}" min="0" max="100" step="0.5" inputmode="decimal" style="width:80px" required> %</td>
+        <td><input type="text" list="kontragentlar" name="klinika_kontragent" value="{{ klinika_kontragent }}" placeholder="tanlang" style="width:220px"></td></tr>
+      <tr><td><b>Investor ulushi</b></td>
+        <td class="r"><input type="number" name="investor_pct" value="{{ investor[1]|foiz }}" min="0" max="100" step="0.5" inputmode="decimal" style="width:80px"> %</td>
+        <td><input type="text" list="kontragentlar" name="investor_name" value="{{ investor[0] }}" placeholder="tanlang" style="width:220px"></td></tr>
+    </tbody></table></div>
+  <h3>Shifokorlar foizi</h3>
+  <div class="xwrap"><table class="xtab">
+    <thead><tr><th>Shifokor</th><th class="r">Foizi</th><th>Oylik kontragenti</th></tr></thead>
+    <tbody>{% for d in doctors %}
+      <tr><td>{{ d.name }}</td>
+        <td class="r"><input type="number" name="doc_{{ d.id }}" value="{{ d.pct|foiz }}" min="0" max="100" step="0.5" inputmode="decimal" style="width:80px" required aria-label="{{ d.name }} foizi"> %</td>
+        <td><select name="oylik_{{ d.id }}" aria-label="{{ d.name }} oylik kontragenti">
+          <option value="avto" {{ 'selected' if d.auto or (not d.link and not d.none) }}>avto{% if d.auto and d.link %}: {{ d.link|join(', ') }}{% endif %}</option>
+          <option value="-" {{ 'selected' if d.none }}>— yo'q</option>
+          {% for s_ in sal_sups %}<option value="{{ s_ }}" {{ 'selected' if not d.auto and s_ in d.link }}>{{ s_ }}</option>{% endfor %}
+        </select></td></tr>
+    {% else %}<tr><td colspan="3" class="muted">Shifokorlar Cliniccards'dan yuklanmadi.</td></tr>{% endfor %}</tbody></table></div>
+  <details style="margin-top:10px"><summary><b>Moliya toifalari va «Katta qarz» signali</b></summary>
+    <div class="xgroup">
+      <label>«Katta qarz»: qarz <input type="text" name="qarz_min" value="{{ qarz_min|int|pul }}" inputmode="numeric" style="width:120px"> so'mdan katta</label>
+      <label>va <input type="number" name="qarz_kun" value="{{ qarz_kun }}" min="1" max="3650" style="width:80px"> kundan beri to'lov yo'q</label></div>
+    <label>Moliya → «Oylik» toifasi oluvchilari (har qatorda bitta):<br>
+      <textarea name="moliya_oylik" rows="6" style="width:280px">{{ oylik_names }}</textarea></label>
+  </details>
+  <p><button class="primary" type="submit">Saqlash</button></p>
+</form>
+{% endif %}
 <details class="panel" id="qurilma" style="margin-top:14px">
   <summary><b>🖐 Barmoq izi qurilmasi (agent)</b> — {% if st.oxirgi and not st.eski %}<span class="good">● ishlayapti</span>{% elif st.oxirgi %}<span class="bad">aloqa yo'q</span>{% else %}ulanmagan{% endif %}</summary>
   {% if st.oxirgi %}<p>Oxirgi aloqa: <b>{{ st.oxirgi }}</b>. Qurilma: {{ st.qurilma or '—' }}.</p>{% endif %}

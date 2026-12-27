@@ -295,7 +295,7 @@ def test_wrong_name_bug_fixed(mirror_db):
     bot.handle(_m(100, f"/start {ta}", first_name="Aziza"))
     # Aziza havolasi Sevinchga yuborildi — Sevinch uni ochdi: ulanmaydi, Aziza o'z akkauntida qoladi
     bot.handle(_m(200, f"/start {ta}", first_name="Sevinch"))
-    assert "boshqa Telegram akkauntga ulangan" in tg.last(200)[1]
+    assert tg.last(200)[1] == "Siz ro'yxatdan o'tmagansiz."          # havola bir martalik
     assert db.one("SELECT chat_id FROM people WHERE name='Aziza'")["chat_id"] == 100
     bot.handle(_m(200, f"/start {ts}", first_name="Sevinch"))
     bot.handle(_m(200, "Mikroimplant 2 ta", first_name="Sevinch"))
@@ -306,46 +306,28 @@ def test_wrong_name_bug_fixed(mirror_db):
     assert tgusers.identity(db, 200)["ism"] == "Sevinch"
     tgusers.link_person(db, 200, db.one("SELECT id FROM people WHERE name='Sevinch'")["id"])
     assert tgusers.conflicts(db) == [] and db.one("SELECT chat_id FROM people WHERE name='Aziza'")["chat_id"] is None
-    # yangi ulanish ham boshqa xodimdan chatni olib tashlaydi
-    db.run("UPDATE people SET chat_id=200 WHERE name='Aziza'")
-    bot.handle(_m(200, f"/start {ts}", first_name="Sevinch"))
-    assert db.one("SELECT chat_id FROM people WHERE name='Aziza'")["chat_id"] is None
+    # ishlatilgan havola qayta ishlamaydi
+    bot.handle(_m(300, f"/start {ts}", first_name="Boshqa"))
+    assert tg.last(300)[1] == "Siz ro'yxatdan o'tmagansiz." and not db.one("SELECT 1 FROM people WHERE chat_id=300")
 
 
-def test_new_user_asked_for_name(mirror_db):
-    import tgusers
+def test_unregistered_gets_only_notice(mirror_db):
     db, tg, bot = _bot()
     db.run("INSERT INTO workers(full_name, position, created_at) VALUES('Nodira Aliyeva', 'Assistent', '2026-12-01')")
     db.run("INSERT INTO people(name, is_super, chat_id, token) VALUES('Boss', 1, 1, 'tk')")
-    bot.handle(_m(300, "salom", first_name="N", username="nodi"))
-    text, buttons = tg.last(300)[1], tg.last(300)[2]
-    assert "Siz kimsiz" in text and "nm:w:1" in buttons and "nm:s:87756" in buttons
-    # ro'yxatdan tanladi
+    for t in ("salom", "/start", "/start notogri", "/oldim"):
+        bot.handle(_m(300, t, first_name="N", username="nodi"))
+        assert tg.last(300)[1] == "Siz ro'yxatdan o'tmagansiz." and not tg.last(300)[2]
     bot.handle({"update_id": 2, "callback_query": {"id": "q", "data": "nm:w:1", "from": {"id": 300},
                                                     "message": {"chat": {"id": 300}, "message_id": 1}}})
-    assert "Rahmat, Nodira Aliyeva" in tg.last(300)[1] and "yangi odam" in tg.last(1)[1]
-    bot.handle(_m(300, "bugun 5 ta bemor keldi"))
-    assert tg.last(300)[1] != TEXT_ASK
-    i = tgusers.identity(db, 300)
-    assert i["ism"] == "Nodira Aliyeva" and i["ism_asosi"] == "tanlagan" and i["username"] == "nodi"
-    # boshqasi ismini yozdi; Cliniccards xodimini tanlagan bo'lsa staff_id ham to'ladi
-    bot.handle(_m(400, "/start"))
-    bot.handle(_m(400, "  Jasur   Toirov "))
-    assert tgusers.identity(db, 400)["ism"] == "Jasur Toirov"
-    bot.handle(_m(500, "salom"))
-    bot.handle({"update_id": 3, "callback_query": {"id": "q", "data": "nm:s:87756", "from": {"id": 500},
-                                                    "message": {"chat": {"id": 500}, "message_id": 1}}})
-    i = tgusers.identity(db, 500)
-    assert i["ism"] == "Rasuljonov Abdulatif" and i["staff_id"] == "87756"
-    # admin ismni o'zgartiradi — eski xabarlar ham yangi ism bilan, staff_id bilan
-    tgusers.set_name(db, 300, "Aliyeva Nodira (assistent)", "admin")
-    ichki.link_staff(db, 300, "90001")
-    rows = [r for r in ichki.bot_messages(db, None, None, None, None)["rows"] if r["tg_id"] == 300]
-    assert {r["xodim"] for r in rows} == {"Aliyeva Nodira (assistent)"} and {r["staff_id"] for r in rows} == {"90001"}
-    assert rows[0]["yozilgan_ism"] == ""   # birinchi xabar paytida hali noma'lum edi
-
-
-TEXT_ASK = Bot.ASK_NAME
+    assert tg.last(300)[1] == "Siz ro'yxatdan o'tmagansiz." and not db.one("SELECT 1 FROM people WHERE chat_id=300")
+    # muddati o'tgan havola (1 kundan eski) ishlamaydi
+    db.run("INSERT INTO people(name, token, token_vaqt) VALUES('Eski', 'eski1', '2000-01-01 00:00:00')")
+    bot.handle(_m(300, "/start eski1"))
+    assert tg.last(300)[1] == "Siz ro'yxatdan o'tmagansiz."
+    db.run("INSERT INTO people(name, token) VALUES('Yangi', 'yangi1')")
+    bot.handle(_m(300, "/start yangi1"))
+    assert "ulandingiz" in tg.last(300)[1] and db.one("SELECT token FROM people WHERE name='Yangi'")["token"] != "yangi1"
 
 
 def test_staff_overview_and_app_sql(mirror_db):
@@ -415,7 +397,7 @@ def test_settings_tg_accounts(mirror_db, monkeypatch, svc):
     tgusers.touch(db, {"id": 77, "first_name": "Sevi", "username": "sev"})
     c.post("/login", data={"login": "admin", "parol": "maxfiy"})
     page = c.get("/sozlamalar").text
-    assert "Telegram akkauntlar" in page and "Bitta Telegram akkaunt bir nechta xodimga" in page and "@sev" in page
+    assert "Adminlar" in page and "Yangi admin qo&#39;shish" in page or "Yangi admin qo'shish" in page
     form = {"klinika": "22.5"}
     sev = db.one("SELECT id FROM people WHERE name='Sevinch'")["id"]
     r = c.post("/sozlamalar", data={**form, "tgname_77": "Sevinch Murodova", "tgperson_77": str(sev), "tgstaff_77": "90001"})
@@ -432,7 +414,7 @@ def test_settings_tg_accounts(mirror_db, monkeypatch, svc):
     assert svc.percents.salary_links() == {"87756": ["Abdulatif"], "87070": []}
     c.post("/sozlamalar", data={**form, "investor_name": "X", "oylik_87756": "avto"})
     assert svc.percents.salary_links() == {"87070": []}
-    assert "Oylik kontragenti" in c.get("/sozlamalar").text
+    assert "Oylik kontragenti" in c.get("/sozlamalar/xodimlar").text
     assert db.meta("davomat_vaqti") == "12:30"
 
 

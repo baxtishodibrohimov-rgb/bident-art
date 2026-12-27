@@ -133,7 +133,7 @@ def test_full_flow(env):
         bot.handle(msg(chat, f"/start {tok}"))
     assert "ulandingiz" in tg.last(101)[1]
     bot.handle(msg(999, "/start notanish"))
-    assert "maxsus havola" in tg.last(999)[1]
+    assert tg.last(999)[1] == "Siz ro'yxatdan o'tmagansiz."
 
     # kunlik so'rov: ismi bilan, raqamlangan ro'yxat namunasi → bitta xabarda ro'yxat
     assert bot.ask_takers() == 1 and bot.ask_takers() == 0   # bir kunda bir marta
@@ -415,10 +415,16 @@ def test_settings_shows_telegram_status(env, tmp_path, monkeypatch):
     db.run("UPDATE people SET chat_id=5, tg_name='Sevinch @sevi' WHERE token=?", (tok,))
     db.run("INSERT INTO suppliers(name, contact, token) VALUES('Ortho', 'Ismoiljon aka', ?)", (new_token(),))
     r = c.get("/sozlamalar")
-    assert r.status_code == 200 and "Ulangan: <b>1</b> / 3" in r.text
-    assert "Sevinch @sevi" in r.text and "super admin, oladi" in r.text and "Ismoiljon aka" in r.text
-    assert 'name="davomat_vaqti" value="12:00"' in r.text and 'name="sklad_vaqti"' in r.text
-    assert r.text.count("Telegram orqali yuborish") == 3  # matnda 1 + 2 ta tugma
+    assert r.status_code == 200 and "Adminlar" in r.text and "Havoxon" in r.text and 'name="sklad_vaqti"' in r.text
+    assert "Ismoiljon aka" not in r.text and "davomat_vaqti" not in r.text          # faqat sklad vaqti va adminlar
+    # yangi admin: ulangan akkaunt (Sevinch) — o'sha odam admin ham bo'ladi
+    sev = db.one("SELECT id FROM people WHERE chat_id=5")["id"]
+    r = c.post("/sozlamalar/admin/qosh", data={"ism": "", "person": str(sev)})
+    assert db.one("SELECT is_admin, is_super, is_taker FROM people WHERE id=?", (sev,))[:] == (1, 1, 1)
+    r = c.post("/sozlamalar/admin/qosh", data={"ism": "Yangi Admin", "person": ""})
+    assert "bir martalik havola" in r.text and db.one("SELECT is_super FROM people WHERE name='Yangi Admin'")["is_super"] == 1
+    c.post(f"/sozlamalar/admin/{sev}/olib")
+    assert db.one("SELECT is_admin, is_super FROM people WHERE id=?", (sev,))[:] == (0, 0)
 
 
 def test_owner_photos_cloud_and_excel(env, tmp_path, monkeypatch):
@@ -442,7 +448,7 @@ def test_owner_photos_cloud_and_excel(env, tmp_path, monkeypatch):
     # sozlamalarda bosh admin → Telegram havolasi
     r = c.post("/sozlamalar", data={"klinika": "20", "owner_name": "Baxtishod"}, follow_redirects=True)
     owner = db.one("SELECT * FROM people WHERE is_owner=1")
-    assert owner["name"] == "Baxtishod" and owner["is_admin"] == 1 and "Telegram orqali yuborish" in r.text
+    assert owner["name"] == "Baxtishod" and owner["is_admin"] == 1 and "🔗 Havola" in r.text
     c.post("/sozlamalar", data={"klinika": "20", "owner_name": "Baxtishod aka"})
     assert db.one("SELECT COUNT(*) n FROM people WHERE is_owner=1")["n"] == 1
     bot.handle(msg(300, f"/start {owner['token']}"))
@@ -452,7 +458,7 @@ def test_owner_photos_cloud_and_excel(env, tmp_path, monkeypatch):
     photo = lambda chat, cap="": {"update_id": 9, "message": {"chat": {"id": chat}, "photo": [{"file_id": "a"}, {"file_id": "b"}],
                                                               "caption": cap, "from": {"id": chat}}}
     bot.handle(photo(999))
-    assert "Siz kimsiz" in tg.last(999)[1] and db.one("SELECT COUNT(*) n FROM photo_inbox")["n"] == 0
+    assert "ro'yxatdan o'tmagansiz" in tg.last(999)[1] and db.one("SELECT COUNT(*) n FROM photo_inbox")["n"] == 0
     bot.handle(photo(300, "plomba"))
     bot.handle(photo(300))
     assert "bulutchaga tushdi (jami 2 ta)" in tg.last(300)[1]

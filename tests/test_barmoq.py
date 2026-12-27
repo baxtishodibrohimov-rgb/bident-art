@@ -308,7 +308,8 @@ def test_davomat_order(web):
     assert names() == ["Baxtishod", "Sobirov Ahrorxon", "Sevinch"]
     c.post("/davomat/tartib", data={"serial": "S", "user_id": "12", "qayer": "up"})
     c.post("/davomat/tartib", data={"serial": "S", "user_id": "4", "qayer": "end", "back": "//evil.example"})
-    assert names() == ["Sobirov Ahrorxon", "Sevinch", "Baxtishod"]
+    assert names() == ["Sobirov Ahrorxon", "Baxtishod", "Sevinch"]       # guruhlar bo'yicha: shifokorlar, keyin hamshiralar
+    assert "🩺 Shifokorlar" in c.get("/davomat?oy=2026-12").text and "👩‍⚕️ Hamshiralar" in c.get("/davomat?oy=2026-12").text
     assert "Yuqoriga" in c.get("/davomat?oy=2026-12").text
 
 
@@ -536,3 +537,24 @@ def test_keldi_message_and_day_summary(monkeypatch, web):
     punch("2026-12-28 19:30:00")
     clock["t"] = "2026-12-28 20:00:00"
     assert kunlik_xulosa.send_due(db, B(), conn) == 0
+
+
+def test_oylik_davr_berish_kerak(web):
+    import sqlite3
+    import oylik_davr
+    db, c = web
+    db.set_meta("davomat_hisob_boshi", "2026-12-27")
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,guruh,oylik_turi,fiks_oylik,kontragent) VALUES('S','6','Havoxon','Hamshira','fiks',2700000,'Havoxon')")
+    for d in ("2026-12-20", "2026-12-28", "2026-12-29", "2026-12-30"):
+        db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at) VALUES('S','6',?,?,'x')", (d + " 08:00:00",) * 2)
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE spendings (id TEXT, date TEXT, amount REAL, supplier TEXT, period_from TEXT, period_to TEXT)")
+    conn.execute("INSERT INTO spendings VALUES('0','2026-12-20',999,'Havoxon','2026-12-13','2026-12-19')")   # eski — e'tiborsiz
+    h = oylik_davr.holat(db, conn, today="2026-12-30")["Havoxon"]
+    assert (h["dan"], h["gacha"], h["kerak"], h["yopilgan"]) == ("2026-12-27", "2026-12-30", 300000, [])
+    conn.execute("INSERT INTO spendings VALUES('1','2026-12-29',200000,'Havoxon','2026-12-27','2026-12-29')")
+    h = oylik_davr.holat(db, conn, today="2026-12-30")["Havoxon"]
+    assert len(h["yopilgan"]) == 1 and (h["dan"], h["kerak"]) == ("2026-12-30", 100000)   # davr yopildi, tarixda
+    conn.execute("INSERT INTO spendings VALUES('2','2026-12-30',50000,'Havoxon','2026-12-30','2026-12-30')")
+    h = oylik_davr.holat(db, conn, today="2026-12-30")["Havoxon"]
+    assert h["mos_emas"][0]["kerak"] == 100000 and h["kerak"] == 100000              # mos emas — ochiq qoladi

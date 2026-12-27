@@ -20,7 +20,7 @@ import os
 import threading
 import time
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import httpx
 
@@ -324,6 +324,9 @@ class Bot:
                                   reply_markup={"inline_keyboard": []})
                 except Exception:
                     pass
+            if cq["message"]["chat"].get("type", "private") == "private" and not self.registered(chat_id):
+                self.send(chat_id, self.NOT_REGISTERED)
+                return
             self.on_button(chat_id, data)
         elif "message" in upd:
             msg = upd["message"]
@@ -375,24 +378,22 @@ class Bot:
     # ------------------------------------------------------------------ yangi odam: ismini so'rash
     ASK_NAME = ("Assalomu alaykum! Siz kimsiz? Ro'yxatdan o'zingizni tanlang yoki ism-familiyangizni yozib yuboring.")
 
+    NOT_REGISTERED = "Siz ro'yxatdan o'tmagansiz."
+
+    def registered(self, chat_id) -> bool:
+        return bool(self.person(chat_id) or self.db.one("SELECT 1 FROM suppliers WHERE chat_id=?", (chat_id,)))
+
     def maybe_ask_name(self, msg: dict, chat_id) -> bool:
-        """Bot tanimagan odam (havola bilan ulanmagan, admin ism bermagan) birinchi yozganda ismini so'raydi."""
+        """Ro'yxatdan o'tmagan odam: faqat amaldagi taklif havolasi (/start token) ishlaydi, boshqa hamma narsaga —
+        «Siz ro'yxatdan o'tmagansiz». Ism so'ralmaydi, ro'yxat ko'rsatilmaydi."""
         if msg["chat"].get("type", "private") != "private":
             return False
+        if self.registered(chat_id):
+            return False
         text = (msg.get("text") or "").strip()
-        step = self.db.state(chat_id).get("step")
-        if step == "ism" and text and not text.startswith("/"):
-            self.save_own_name(chat_id, text, "ozi")
-            return True
-        if step or (text.startswith("/start") and text[6:].strip()) or text in ("/bekor", "/cancel"):
-            return False
-        if text.startswith("/start") and self.link_worker(chat_id, msg.get("from") or {}):
-            return True
-        if tgusers.known(self.db, chat_id):
-            return False
-        self.db.set_state(chat_id, {"step": "ism"})
-        opts = tgusers.choices(self.db)
-        self.send(chat_id, self.ASK_NAME, {"inline_keyboard": [[{"text": n, "callback_data": c}] for c, n in opts]} if opts else None)
+        if text.startswith("/start") and text[6:].strip():
+            return False                           # on_start tekshiradi
+        self.send(chat_id, self.NOT_REGISTERED)
         return True
 
     def save_own_name(self, chat_id, ism, manba, staff=None) -> None:
@@ -409,7 +410,7 @@ class Bot:
         tg = (u["tg_ism"] + (f" @{u['username']}" if u["username"] else "")).strip()
         self.send(chat_id, f"Rahmat, {ism}! Yozib oldim ✅ Endi xabarlaringiz shu ism bilan saqlanadi.")
         self.to_admins(f"🆕 Botga yangi odam yozdi: «{ism}» ({tg or chat_id}, ID {chat_id}).\n"
-                       "Tekshirib, kerak bo'lsa dasturda bog'lang: Sozlamalar → 5. Telegram.")
+                       "Tekshirib, kerak bo'lsa dasturda bog'lang: Sozlamalar → Xodimlar.")
 
     def _handle_message(self, msg: dict, chat_id) -> None:
         text = (msg.get("text") or "").strip()
@@ -425,17 +426,35 @@ class Bot:
         else:
             self.on_text(chat_id, text)
 
+    def token_ok(self, p) -> bool:
+        """Taklif havolasi: bir martalik (ulangandan keyin almashtiriladi) va 1 kun amal qiladi."""
+        if p["chat_id"]:
+            return False
+        v = p["token_vaqt"] if "token_vaqt" in p.keys() else None
+        if not v:
+            return True
+        try:
+            return datetime.fromisoformat(v) >= datetime.fromisoformat(now()) - timedelta(days=1)
+        except ValueError:
+            return False
+
     def on_start(self, chat_id, token, user):
         if token:
             p = self.db.one("SELECT * FROM people WHERE token=?", (token,))
+            if p and p["chat_id"] == chat_id:
+                self.send(chat_id, f"{p['name']}, siz {self.clinic} botiga ulangansiz.")
+                return
+            if p and not self.token_ok(p):
+                if p["chat_id"]:
+                    self.to_admins(f"⚠️ {p['name']} havolasini boshqa akkaunt ochdi: {self.tg_name(user)} (ID {chat_id}). Ulanmadi.")
+                p = None
+            if p and self.person(chat_id):              # bu akkaunt boshqa xodimga ulangan
+                self.send(chat_id, "Bu Telegram akkaunt boshqa xodimga ulangan. Administratorga murojaat qiling.")
+                return
             if p:
-                if p["chat_id"] and p["chat_id"] != chat_id:   # havola boshqa akkauntga ulangan — o'tkazilmaydi
-                    self.send(chat_id, "Bu havola boshqa Telegram akkauntga ulangan. Administratordan o'zingiz uchun "
-                                       "yangi havola so'rang.")
-                    self.to_admins(f"⚠️ {p['name']} havolasini boshqa akkaunt ochdi: {self.tg_name(user)} (ID {chat_id}). "
-                                   "Ulanmadi. Agar bu o'sha odamning yangi telefoni bo'lsa — dasturda «yangi havola» bering.")
-                    return
+                from db import new_token
                 tgusers.bind_chat(self.db, p["id"], chat_id, self.tg_name(user))
+                self.db.run("UPDATE people SET token=? WHERE id=?", (new_token(), p["id"]))   # havola endi ishlamaydi
                 if p["chat_id"] != chat_id:
                     self.to_admins(f"✅ Botga ulandi: {p['name']} ({self.tg_name(user)})")
                 roles = [r for r, f in (("sklad hisoboti", p["is_taker"]), ("sklad tekshiruvi", p["is_checker"]),
@@ -455,17 +474,14 @@ class Bot:
                 self.to_admins(f"✅ Sotuvchi botga ulandi: {s['name']}"
                                + (f" — {s['contact']}" if s["contact"] else "") + f" ({self.tg_name(user)})")
                 return
-        if self.link_worker(chat_id, user):
-            return
         p = self.person(chat_id)
         if p:
             self.send(chat_id, f"{p['name']}, siz {self.clinic} botiga ulangansiz.")
             return
-        u = tgusers.identity(self.db, chat_id)
-        if u["ism_asosi"] != "telegram":
-            self.send(chat_id, f"{u['ism']}, sizni taniyman. Vazifa berish uchun administrator maxsus havola yuboradi.")
+        if self.db.one("SELECT 1 FROM suppliers WHERE chat_id=?", (chat_id,)):
+            self.send(chat_id, f"Siz {self.clinic} sotuvchilar ro'yxatiga ulangansiz.")
             return
-        self.send(chat_id, f"Bu bot {self.clinic} klinikasi uchun. Administrator bergan maxsus havola orqali kiring.")
+        self.send(chat_id, self.NOT_REGISTERED)
 
     def link_worker(self, chat_id, user) -> bool:
         """Hamshiralar ro'yxatida Telegram ID yoki @username kiritilgan bo'lsa, havolasiz ham taniydi."""

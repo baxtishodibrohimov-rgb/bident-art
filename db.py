@@ -366,10 +366,19 @@ class DB:
                 ("qurilma_users", "kontragent", "TEXT"), ("qurilma_users", "person_id", "INTEGER"),
                 ("products", "tortma", "TEXT"),   # sklad bo'limi (klinikadagi tortma)
                 ("products", "yorliq", "TEXT"), ("products", "yorliq_turi", "TEXT"),  # plitkadagi katta yozuv (razmer) va turi
+                ("people", "token_vaqt", "TEXT"),  # taklif havolasi berilgan vaqt (1 kun amal qiladi)
             ):  # eski bazaga yangi ustunlar
                 cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+                    if (table, col) == ("people", "token_vaqt"):
+                        self.conn.execute("UPDATE people SET token_vaqt=datetime('now', '+5 hours')")
+            self.conn.execute("""CREATE TRIGGER IF NOT EXISTS people_token_new AFTER INSERT ON people
+                                 WHEN NEW.token_vaqt IS NULL BEGIN
+                                 UPDATE people SET token_vaqt = datetime('now', '+5 hours') WHERE id = NEW.id; END""")
+            self.conn.execute("""CREATE TRIGGER IF NOT EXISTS people_token_upd AFTER UPDATE OF token ON people
+                                 WHEN NEW.token IS NOT OLD.token BEGIN
+                                 UPDATE people SET token_vaqt = datetime('now', '+5 hours') WHERE id = NEW.id; END""")
             self.conn.execute("""CREATE TRIGGER IF NOT EXISTS people_created AFTER INSERT ON people
                                  WHEN NEW.created_at IS NULL BEGIN
                                  UPDATE people SET created_at = datetime('now', '+5 hours') WHERE id = NEW.id; END""")
