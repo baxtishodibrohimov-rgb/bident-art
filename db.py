@@ -157,6 +157,13 @@ CREATE TABLE IF NOT EXISTS attendance (
     source TEXT DEFAULT 'bot',
     PRIMARY KEY (day, worker_id)
 );
+CREATE TABLE IF NOT EXISTS oylik_xabarlari (   -- «Oylik berildi»: botdagi oylik xabari va xodim tasdig'i
+    id INTEGER PRIMARY KEY,
+    serial TEXT NOT NULL, user_id TEXT NOT NULL, ism TEXT NOT NULL, person_id INTEGER,
+    dan TEXT NOT NULL, gacha TEXT NOT NULL, summa INTEGER NOT NULL, izoh TEXT DEFAULT '',
+    yuborildi TEXT, holat TEXT NOT NULL DEFAULT 'kutilmoqda',   -- kutilmoqda | tasdiqladi | etiroz | yuborilmadi
+    javob_vaqti TEXT, kim TEXT DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS product_photos (
     product_id TEXT PRIMARY KEY,
     mime TEXT NOT NULL,

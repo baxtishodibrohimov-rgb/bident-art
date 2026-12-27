@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Oylik berildi — Sozlamalar{% endblock %}
+{% block content %}
+<div class="titlerow"><h1>💵 Oylik berildi</h1><div class="controls">
+  <a class="btn" href="/sozlamalar">← Sozlamalar</a><a class="btn" href="/sozlamalar/xodimlar">👥 Xodimlar</a></div></div>
+<p class="muted" style="margin:-4px 0 12px">Oylik bergach, shu yerda «Yuborish»ni bosing: xodimga botda oylik xabari boradi va u
+  «✅ Oldim, tasdiqlayman» yoki «❌ Summada xato bor» deb javob beradi. Javob sizga ham keladi. Summa hisobdan olinadi
+  (fiks — barmoq izi bo'yicha, foiz — «Платёж принял» bo'yicha); kerak bo'lsa o'zgartiring. Cliniccards'ga hech narsa yozilmaydi.</p>
+{% if not bot %}<div class="warnbox">Telegram bot ulanmagan — xabar yuborilmaydi.</div>{% endif %}
+<form method="get" class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+  <label>Davr: <input type="date" name="dan" value="{{ dan }}"></label> – <input type="date" name="gacha" value="{{ gacha }}">
+  <button class="btn" type="submit">Hisoblash</button></form>
+<form method="post" action="/sozlamalar/oylik-berish">
+  <input type="hidden" name="dan" value="{{ dan }}"><input type="hidden" name="gacha" value="{{ gacha }}">
+  <div class="scroll"><table>
+    <thead><tr><th><input type="checkbox" checked onclick="document.querySelectorAll('.otan').forEach(c => c.checked = this.checked)"></th>
+      <th>Xodim</th><th>Turi</th><th class="r">Summa, so'm</th><th>Izoh</th><th>Telegram</th><th>Holat</th><th></th></tr></thead>
+    <tbody>{% for r in rows %}{% set k = r.serial ~ '|' ~ r.user_id %}
+      <tr><td><input class="otan" type="checkbox" name="tanla" value="{{ k }}" {{ 'checked' if r.person and r.person.chat_id and not r.oxirgi }}></td>
+        <td><b>{{ r.ism }}</b><input type="hidden" name="ism::{{ k }}" value="{{ r.ism }}"></td>
+        <td class="muted">{{ 'Fiks' if r.turi == 'fiks' else 'Foiz' }}</td>
+        <td class="r"><input class="sum" type="text" inputmode="numeric" name="summa::{{ k }}" value="{{ r.summa|pul if r.summa else '' }}" style="width:120px;text-align:right"></td>
+        <td><input type="text" name="izoh::{{ k }}" value="{{ r.izoh }}" style="width:220px;font-size:13px"></td>
+        <td>{% if r.person and r.person.chat_id %}<span class="good">✓ ulangan</span>{% else %}<a class="rowlink" href="/sozlamalar/xodimlar">ulanmagan</a>{% endif %}</td>
+        <td>{% if r.oxirgi %}{{ {'kutilmoqda': '⏳ javob kutilmoqda', 'tasdiqladi': '✅ tasdiqladi', 'etiroz': '❗ xato bor dedi', 'yuborilmadi': 'yuborilmadi'}[r.oxirgi.holat] }}{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td><button class="btn small" name="bitta" value="{{ k }}" onclick="return confirm('{{ r.ism }}ga oylik xabarini yuboraymi?')">Yuborish</button></td></tr>
+    {% else %}<tr><td colspan="8" class="muted">Hali hech kimga oylik turi (Fiks/Foiz) qo'yilmagan — <a class="rowlink" href="/sozlamalar/xodimlar">Xodimlar</a>.</td></tr>{% endfor %}
+    </tbody></table></div>
+  {% if rows %}<p><button class="btn primary" type="submit" onclick="return confirm('Belgilangan hammaga oylik xabarini yuboraymi?')">💵 Belgilanganlarga yuborish</button></p>{% endif %}
+</form>
+{% if hist %}<h2 style="margin-top:22px">Yuborilganlar</h2>
+<div class="scroll"><table>
+  <thead><tr><th>Xodim</th><th>Davr</th><th class="r">Summa</th><th>Yuborildi</th><th>Holat</th></tr></thead>
+  <tbody>{% for h in hist %}<tr><td>{{ h.ism }}</td><td>{{ h.dan[8:10] }}.{{ h.dan[5:7] }}–{{ h.gacha[8:10] }}.{{ h.gacha[5:7] }}</td>
+    <td class="r">{{ h.summa|pul }}</td><td class="muted">{{ (h.yuborildi or '')[8:10] }}.{{ (h.yuborildi or '')[5:7] }} {{ (h.yuborildi or '')[11:16] }}</td>
+    <td>{{ {'kutilmoqda': '⏳ javob kutilmoqda', 'tasdiqladi': '✅ tasdiqladi', 'etiroz': '❗ xato bor dedi', 'yuborilmadi': 'Telegram ulanmagan'}[h.holat] }}
+      {% if h.javob_vaqti %}<span class="muted">· {{ h.javob_vaqti[8:10] }}.{{ h.javob_vaqti[5:7] }} {{ h.javob_vaqti[11:16] }}</span>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% endif %}
+<style>.good { color:var(--good) }</style>
+{% endblock %}

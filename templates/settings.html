@@ -12,7 +12,8 @@
   <div class="row" style="gap:8px;flex-wrap:wrap">
     <a class="btn primary" href="/sozlamalar/xodimlar">👥 Xodimlar sozlamalari →</a>
     <a class="btn" href="/barmoq-izi">🖐 Barmoq izi (qurilma, qarzlar, guruh)</a>
-    <a class="btn" href="/davomat">📅 Davomat grafigi</a></div>
+    <a class="btn" href="/davomat">📅 Davomat grafigi</a>
+    <a class="btn" href="/sozlamalar/oylik-berish">💵 Oylik berildi (botga yuborish)</a></div>
 </details>
 
 <details class="panel sz" id="moliya">
@@ -38,6 +39,7 @@
       {% else %}<tr><td colspan="3" class="muted">Shifokorlar Cliniccards'dan yuklanmadi.</td></tr>{% endfor %}
       </tbody>
     </table>
+  <p><a class="btn primary" href="/sozlamalar/oylik-berish">💵 Oylik berildi — xodimlarga botda yuborish</a></p>
   <h3>Fiks oylik (barmoq izi bo'yicha)</h3>
   <p class="muted">Oylik ÷ oyning ish kunlari (yakshanbasiz) × kelgan kunlar − kechikish shtrafi. Vaqt va shtraf — <a class="rowlink" href="/sozlamalar/xodimlar">Xodimlar</a>da.</p>
   <table>
@@ -91,7 +93,7 @@
     </div>
     <p class="muted" style="margin-top:-6px">Yoqilsa: xodim yozgani taxmin bilan tekshiruvchiga («Sklad tekshiruvchisi» roli; bo'lmasa super adminga) boradi,
       tasdiqlangani Cliniccards spisaniyesi bilan solishtiriladi{% if sk_from %} ({{ sk_from }} dan beri){% endif %}.</p>
-    <p class="muted" style="margin-top:-6px">Bot xodimlarga faqat bitta savol beradi: «bugun skladdan nima oldingiz?» (rasmli oyna bilan). Davomat botdan so'ralmaydi — faqat barmoq izidan. Sklad so'rovi klinika ishlagan kuni va ishga kelgan xodimga boradi.
+    <p class="muted" style="margin-top:-6px">Bot xodimlarga ikki narsa yuboradi: «bugun skladdan nima oldingiz?» (rasmli oyna bilan) va oylik berilganda oylik xabari (tasdiqlash uchun). Davomat botdan so'ralmaydi — faqat barmoq izidan. Sklad so'rovi klinika ishlagan kuni va ishga kelgan xodimga boradi.
       Barcha natijalar va «Kam qoldi» xabarlari super adminga keladi.</p>
     <table>
       <thead><tr><th>Kim</th><th>Vazifasi</th><th>Telegram</th></tr></thead>

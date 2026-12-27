@@ -570,3 +570,31 @@ def test_mini_routes(monkeypatch, tmp_path):
     r = c.post("/mini/sklad/yuborish", json={"init": _init(555), "items": [{"id": "p1", "qty": 3}]})
     assert r.status_code == 200 and r.json()["soni"] == 1
     assert c.get("/mini/rasm/p1?k=notogri").status_code == 404
+
+
+def test_oylik_xabari(env):
+    import barmoq
+    import oylik_xabar
+    db, client, tg, bot = env
+    t_hav, t_boss = add_person(db, "Havoxon", taker=1), add_person(db, "Boss", admin=1)
+    bot.handle(msg(201, f"/start {t_hav}"))
+    bot.handle(msg(103, f"/start {t_boss}"))
+    pid = db.one("SELECT id FROM people WHERE name='Havoxon'")["id"]
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,oylik_turi,fiks_oylik,person_id) VALUES('S','6','Havoxon','fiks',2700000,?)", (pid,))
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,oylik_turi) VALUES('S','7','Sevinch','fiks')")   # Telegram yo'q
+    for d in ("2026-12-21", "2026-12-22"):
+        db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at) VALUES('S','6',?,?,'x')", (d + " 08:00:00",) * 2)
+    rows = {r["user_id"]: r for r in oylik_xabar.rows(db, "2026-12-18", "2026-12-24")}
+    assert rows["6"]["summa"] == 200000 and "2 kun keldi" in rows["6"]["izoh"]
+    r = oylik_xabar.send(db, bot, "S", "6", "Havoxon", "2026-12-18", "2026-12-24", 200000, "2 kun keldi", "admin")
+    assert r["ok"] and "Summa: 200 000 so'm" in tg.last(201)[1] and tg.last(201)[2] == [f"ol:ok:{r['id']}", f"ol:no:{r['id']}"]
+    assert not oylik_xabar.send(db, bot, "S", "7", "Sevinch", "2026-12-18", "2026-12-24", 100, "", "admin")["ok"]
+    bot.handle(msg(999, "x"))
+    bot.handle(btn(999, f"ol:ok:{r['id']}"))                       # boshqa odam tasdiqlay olmaydi
+    assert db.one("SELECT holat FROM oylik_xabarlari WHERE id=?", (r["id"],))["holat"] == "kutilmoqda"
+    bot.handle(btn(201, f"ol:ok:{r['id']}"))
+    assert db.one("SELECT holat FROM oylik_xabarlari WHERE id=?", (r["id"],))["holat"] == "tasdiqladi"
+    assert "Havoxon oylikni tasdiqladi: 200 000 so'm" in tg.last(103)[1]
+    bot.handle(btn(201, f"ol:no:{r['id']}"))
+    assert "allaqachon" in tg.last(201)[1]
+    assert barmoq.work_days(2026, 12) == 27

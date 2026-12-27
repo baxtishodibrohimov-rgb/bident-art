@@ -385,3 +385,15 @@ def test_settings_moliya_fiks(web):
     c.post("/login", data={"login": "admin", "parol": "maxfiy"})
     db.run("INSERT INTO qurilma_users(serial,user_id,name,oylik_turi,fiks_oylik,guruh) VALUES('S','6','Havoxon','fiks',0,'Hamshira')")
     assert ">Telegram bot<" not in c.get("/davomat").text and ">⚙ Sozlamalar<" in c.get("/davomat").text
+
+
+def test_oylik_berish_page(web):
+    db, c = web
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,oylik_turi,fiks_oylik) VALUES('S','6','Havoxon','fiks',2700000)")
+    page = c.get("/sozlamalar/oylik-berish?dan=2026-12-18&gacha=2026-12-24").text
+    assert "Havoxon" in page and "ulanmagan" in page
+    r = c.post("/sozlamalar/oylik-berish", data={"dan": "2026-12-18", "gacha": "2026-12-24", "bitta": "S|6",
+                                                  "summa::S|6": "500 000", "ism::S|6": "Havoxon"})
+    assert r.status_code == 200 and "Telegram ulanmagan: 1" in r.text
+    assert db.one("SELECT summa, holat FROM oylik_xabarlari")["summa"] == 500000

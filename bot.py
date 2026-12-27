@@ -523,7 +523,15 @@ class Bot:
         kind = parts[0]
         p = self.person(chat_id)
         try:
-            if kind == "r" and p:                       # xodim: Ha / Yo'q
+            if kind == "ol" and p:                      # xodim: oylik xabarini tasdiqlash
+                import oylik_xabar
+                msg, x = oylik_xabar.answer(self.db, int(parts[2]), chat_id, parts[1] == "ok")
+                self.send(chat_id, msg)
+                if x:
+                    self.to_supers(("✅" if parts[1] == "ok" else "❗") + f" {x['ism']} oylikni "
+                                   + ("tasdiqladi" if parts[1] == "ok" else "tasdiqlamadi — summada xato bor deydi")
+                                   + f": {oylik_xabar.som(x['summa'])} so'm ({oylik_xabar.dmy(x['dan'])}–{oylik_xabar.dmy(x['gacha'])}).")
+            elif kind == "r" and p:                       # xodim: Ha / Yo'q
                 self.on_report_answer(chat_id, p, parts[1], int(parts[2]))
             elif kind == "fwd" and p and p["is_super"]:    # admin: tekshiruvchiga yuborish
                 self.forward_to_checkers(chat_id, p, int(parts[1]))

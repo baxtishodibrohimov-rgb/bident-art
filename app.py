@@ -431,6 +431,53 @@ async def attendance_order(request: Request, _=Depends(auth)):
     return RedirectResponse(back if back.startswith("/") and not back.startswith("//") else "/davomat", status_code=303)
 
 
+@app.get("/sozlamalar/oylik-berish")
+def salary_send_page(request: Request, dan: str = "", gacha: str = "", _=Depends(auth)):
+    import oylik_xabar
+    db = sklad_routes.get_db()
+    a, b = oylik_xabar.default_period()
+    a, b = (dan or a)[:10], (gacha or b)[:10]
+    conn = ichki.mirror()
+    try:
+        links = service().percents.salary_links() if conn is not None else None
+    except Exception:
+        links = None
+    try:
+        rows = oylik_xabar.rows(db, a, b, conn, links)
+    finally:
+        if conn is not None:
+            conn.close()
+    hist = db.q("SELECT * FROM oylik_xabarlari ORDER BY id DESC LIMIT 40")
+    return templates.TemplateResponse(request, "oylik_berish.html", {"rows": rows, "dan": a, "gacha": b, "hist": hist,
+                                                                      "bot": sklad_routes.get_bot(), **nav("sozlamalar")})
+
+
+@app.post("/sozlamalar/oylik-berish")
+async def salary_send(request: Request, user: str = Depends(auth)):
+    import oylik_xabar
+    db = sklad_routes.get_db()
+    form = await request.form()
+    a, b = str(form.get("dan") or "")[:10], str(form.get("gacha") or "")[:10]
+    if not (re.fullmatch(r"\d{4}-\d\d-\d\d", a) and re.fullmatch(r"\d{4}-\d\d-\d\d", b)) or a > b:
+        raise HTTPException(400, "Davr noto'g'ri")
+    one = str(form.get("bitta") or "")
+    keys = [one] if one else [str(k) for k in form.getlist("tanla")]
+    sent = failed = 0
+    for k in keys:
+        if "|" not in k:
+            continue
+        serial, uid = k.split("|", 1)
+        summa = int(_sum(form.get(f"summa::{k}", "")))
+        if summa <= 0:
+            continue
+        r = oylik_xabar.send(db, sklad_routes.get_bot(), serial, uid, str(form.get(f"ism::{k}") or "")[:80], a, b, summa,
+                             str(form.get(f"izoh::{k}") or "")[:200], str(user))
+        sent += r["ok"]
+        failed += not r["ok"]
+    msg = f"Yuborildi: {sent}" + (f", Telegram ulanmagan: {failed}" if failed else "")
+    return RedirectResponse(f"/sozlamalar/oylik-berish?dan={a}&gacha={b}&xabar={quote(msg)}", status_code=303)
+
+
 @app.get("/sozlamalar/xodimlar")
 def staff_settings(request: Request, _=Depends(auth)):
     import barmoq
