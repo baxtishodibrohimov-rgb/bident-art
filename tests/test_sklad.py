@@ -425,6 +425,20 @@ def test_settings_shows_telegram_status(env, tmp_path, monkeypatch):
     assert "bir martalik havola" in r.text and db.one("SELECT is_super FROM people WHERE name='Yangi Admin'")["is_super"] == 1
     c.post(f"/sozlamalar/admin/{sev}/olib")
     assert db.one("SELECT is_admin, is_super FROM people WHERE id=?", (sev,))[:] == (0, 0)
+    # sklad so'rovi: ro'yxat, olib tashlash / qo'shish (botda tugma), hozir jo'natish
+    assert "📦 Sklad so'rovi" in r.text or "Sklad so" in c.get("/sozlamalar").text
+    c.post(f"/sozlamalar/sklad/{sev}/olib")
+    assert db.one("SELECT is_taker FROM people WHERE id=?", (sev,))["is_taker"] == 0 and "sizdan olindi" in str(tg.sent[-1])
+    page = c.get("/sozlamalar").text
+    assert f'<option value="{sev}">' in page and "Hozir jo'natish" in page
+    c.post("/sozlamalar/sklad/qosh", data={"person": str(sev)})
+    assert db.one("SELECT is_taker FROM people WHERE id=?", (sev,))["is_taker"] == 1 and "Sklad so'rovi" in str(tg.sent[-1])
+    n = len(tg.sent)
+    r = c.post("/sozlamalar/sklad/hozir")
+    assert "1 ta xodimga yuborildi" in r.text and "skladdan nima oldingiz" in str(tg.sent[n:])
+    bot.handle({"update_id": 999, "message": {"message_id": 1, "chat": {"id": 5, "type": "private"}, "from": {"id": 5},
+                                              "text": "📦 Sklad so'rovi"}})
+    assert "Ro'yxatni raqamlab" in str(tg.sent[-1])
 
 
 def test_owner_photos_cloud_and_excel(env, tmp_path, monkeypatch):

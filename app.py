@@ -889,6 +889,8 @@ def settings_page(request: Request, _=Depends(auth)):
     bot = sklad_routes.get_bot()
     admins = db.q("SELECT * FROM people WHERE is_admin=1 OR is_super=1 OR is_owner=1 ORDER BY is_owner DESC, name")
     for_admin = db.q("SELECT * FROM people WHERE chat_id IS NOT NULL AND is_super=0 AND is_admin=0 ORDER BY name")
+    takers = db.q("SELECT * FROM people WHERE is_taker=1 ORDER BY name")
+    for_taker = db.q("SELECT * FROM people WHERE chat_id IS NOT NULL AND is_taker=0 ORDER BY name")
     tgn = {a["tg_id"]: a for a in _tg_accounts(db)}
     new_link = None
     hv = request.query_params.get("havola", "")
@@ -897,7 +899,7 @@ def settings_page(request: Request, _=Depends(auth)):
         if x:
             new_link = {"name": x["name"], "link": bot.link(x["token"]) if bot else f"/start {x['token']}"}
     return templates.TemplateResponse(request, "settings.html", {
-        "people": people, "sups": sups, "bot": bot, "admins": admins, "for_admin": for_admin, "tgn": tgn, "new_link": new_link,
+        "people": people, "sups": sups, "bot": bot, "admins": admins, "for_admin": for_admin, "takers": takers, "for_taker": for_taker, "tgn": tgn, "new_link": new_link,
         "owner": db.one("SELECT * FROM people WHERE is_owner=1"),
         "clinic_pct": svc.percents.clinic_percent(), "investor": svc.percents.investor(), "doctors": doctors, "workers": workers,
         "upd_m": yangilash.mirror_status(), "upd_a": yangilash.app_status(),
@@ -1276,6 +1278,42 @@ async def admin_add(request: Request, _=Depends(auth)):
         raise HTTPException(400, "Ism yozing yoki ulangan Telegram akkauntni tanlang")
     new = db.run("INSERT INTO people(name, is_admin, is_super, token) VALUES(?,1,1,?)", (name, new_token()))
     return RedirectResponse(f"/sozlamalar?havola={new}#bot", status_code=303)
+
+
+@app.post("/sozlamalar/sklad/qosh")
+async def taker_add(request: Request, _=Depends(auth)):
+    """Sklad so'rovini oladigan xodim: botga ulangan odamlardan biri."""
+    db = sklad_routes.get_db()
+    pid = str((await request.form()).get("person") or "")
+    p = db.one("SELECT * FROM people WHERE id=? AND chat_id IS NOT NULL", (int(pid),)) if pid.isdigit() else None
+    if not p:
+        raise HTTPException(400, "Botga ulangan xodimni tanlang")
+    db.run("UPDATE people SET is_taker=1 WHERE id=?", (p["id"],))
+    b = sklad_routes.get_bot()
+    if b:
+        b.taker_button(p["chat_id"], True)
+    return RedirectResponse("/sozlamalar?xabar=" + quote(f"{p['name']} sklad so'roviga qo'shildi") + "#bot", status_code=303)
+
+
+@app.post("/sozlamalar/sklad/{pid}/olib")
+def taker_remove(pid: int, _=Depends(auth)):
+    db = sklad_routes.get_db()
+    p = db.one("SELECT * FROM people WHERE id=?", (pid,))
+    db.run("UPDATE people SET is_taker=0 WHERE id=?", (pid,))
+    b = sklad_routes.get_bot()
+    if b and p and p["chat_id"] and p["is_taker"]:
+        b.taker_button(p["chat_id"], False)
+    return RedirectResponse("/sozlamalar?xabar=" + quote("Olib tashlandi") + "#bot", status_code=303)
+
+
+@app.post("/sozlamalar/sklad/hozir")
+def taker_ask_now(_=Depends(auth)):
+    """Sklad so'rovini ro'yxatdagi xodimlarga hozir yuborish."""
+    b = sklad_routes.get_bot()
+    if not b:
+        raise HTTPException(400, "Bot ishlamayapti")
+    n = b.ask_takers(force=True)
+    return RedirectResponse("/sozlamalar?xabar=" + quote(f"Sklad so'rovi {n} ta xodimga yuborildi") + "#bot", status_code=303)
 
 
 @app.post("/sozlamalar/admin/{pid}/havola")

@@ -137,6 +137,8 @@ class Bot:
                 continue
             if p["worker_id"] and absent.get(p["worker_id"]) == "yoq":
                 continue                                   # bugun ishga kelmagan
+            if not self.db.meta(f"sklad_tugma_{p['id']}"):      # eski xodimlarga ham «📦 Sklad so'rovi» tugmasi bir marta
+                self.taker_button(p["chat_id"], True)
             rid = self.db.run("INSERT INTO reports(person_id, day, status, created_at) VALUES(?,?,?,?)",
                               (p["id"], day, "kiritilmoqda", now()))
             self.db.set_state(p["chat_id"], {"step": "list", "report": rid})
@@ -418,7 +420,7 @@ class Bot:
             self.on_photo(chat_id, msg)
         elif text.startswith("/start"):
             self.on_start(chat_id, text[6:].strip(), msg.get("from") or {})
-        elif text == "/oldim":
+        elif text in ("/oldim", self.SKLAD_BTN):
             self.start_manual_report(chat_id)
         elif text in ("/bekor", "/cancel"):
             self.db.set_state(chat_id, None)
@@ -507,6 +509,20 @@ class Bot:
                   f"Vazifangiz: {', '.join(roles) or 'hali belgilanmagan (administrator belgilaydi)'}.")
         self.to_admins(f"✅ Botga ulandi: {w['full_name']} ({self.tg_name(user)})")
         return True
+
+    SKLAD_BTN = "📦 Sklad so'rovi"
+    TAKER_KB = {"keyboard": [[{"text": SKLAD_BTN}]], "resize_keyboard": True, "is_persistent": True}
+
+    def taker_button(self, chat_id, on: bool) -> None:
+        """Sklad so'rovini oladigan xodimga botda doimiy «📦 Sklad so'rovi» tugmasi (olinsa — tugma yo'qoladi)."""
+        p = self.person(chat_id)
+        if p:
+            self.db.set_meta(f"sklad_tugma_{p['id']}", "1" if on else "")
+        if on:
+            self.send(chat_id, "📦 Sizga sklad so'rovi ulandi. Skladdan nima olsangiz, pastdagi «📦 Sklad so'rovi» "
+                               "tugmasini bosing (har kuni belgilangan soatda ham so'raladi).", self.TAKER_KB)
+        else:
+            self.send(chat_id, "Sklad so'rovi sizdan olindi.", {"remove_keyboard": True})
 
     def start_manual_report(self, chat_id):
         p = self.person(chat_id)

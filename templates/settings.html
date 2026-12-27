@@ -8,10 +8,27 @@
   <h2>1. 👥 Xodimlar</h2><span class="muted">guruh, oylik, ish vaqti, jarima, Telegram, ulushlar va foizlar →</span></a>
 
 <details class="panel sz" id="bot">
-  <summary><h2>2. 🤖 Telegram bot</h2><span class="muted">sklad so'rovi vaqti, adminlar</span></summary>
+  <summary><h2>2. 🤖 Telegram bot</h2><span class="muted">sklad so'rovi (xodimlar, vaqt), adminlar</span></summary>
   <div class="szbar"><button type="button" class="btn szclose">← Orqaga</button><button class="btn primary" type="submit">Saqlash</button></div>
   {% if bot and bot.last_error %}<div class="warnbox">Bot xatosi: {{ bot.last_error }}</div>{% endif %}
-  <p><label>Sklad so'rovi («skladdan nima oldingiz?») soat <input type="time" name="sklad_vaqti" value="{{ ask_time }}" required></label></p>
+  <h3 style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">📦 Sklad so'rovi
+    <button class="btn xs primary" type="submit" form="skhozir" onclick="return confirm('Sklad so\'rovi ro\'yxatdagi xodimlarga hozir yuborilsinmi?')">📨 Hozir jo'natish</button></h3>
+  <p class="muted" style="margin-top:0">«Skladdan nima oldingiz?» — shu xodimlarga boradi. Botda ularda «📦 Sklad so'rovi» tugmasi ham bor.</p>
+  <table>
+    <thead><tr><th>Xodim</th><th>Telegram</th><th></th></tr></thead>
+    <tbody>{% for a in takers %}{% set ta = tgn.get(a.chat_id) if a.chat_id else none %}
+      <tr><td>{{ a.name }}</td>
+        <td>{% if a.chat_id %}<span class="good">✓ {{ (ta.tg_ism if ta and ta.tg_ism else 'ulangan') }}{% if ta and ta.username %} @{{ ta.username }}{% endif %}</span>{% else %}<span class="muted">ulanmagan</span>{% endif %}</td>
+        <td><button class="btn xs" type="submit" form="skdel-{{ a.id }}" onclick="return confirm('{{ a.name }} sklad so\'rovidan olinsinmi?')">Olib tashlash</button></td></tr>
+    {% else %}<tr><td colspan="3" class="muted">Hali hech kim yo'q.</td></tr>{% endfor %}</tbody>
+  </table>
+  <details class="addadm" style="margin-top:10px"><summary class="btn">➕ Xodim qo'shish</summary>
+    <div class="row" style="gap:10px;flex-wrap:wrap;align-items:end;margin-top:8px">
+      <label>Botga ulangan xodim<br><select name="person" form="skadd" required><option value="">— tanlang —</option>
+        {% for x in for_taker %}{% set ta = tgn.get(x.chat_id) %}<option value="{{ x.id }}">{{ x.name }}{% if ta and ta.username %} · @{{ ta.username }}{% endif %}</option>{% endfor %}</select></label>
+      <button class="btn primary" type="submit" form="skadd">Qo'shish</button></div>
+  </details>
+  <p><label>Har kuni yuborish vaqti: soat <input type="time" name="sklad_vaqti" value="{{ ask_time }}" required></label></p>
   <h3>Adminlar</h3>
   {% if new_link %}<div class="flash">📨 <b>{{ new_link.name }}</b> uchun bir martalik havola (1 kun amal qiladi):<br>
     <input id="admlink" readonly value="{{ new_link.link }}" onclick="this.select()" style="width:min(100%,520px)">
@@ -37,6 +54,9 @@
 <div class="savebar"><button class="btn primary" type="submit">Saqlash</button></div>
 </form>
 <form id="admadd" method="post" action="/sozlamalar/admin/qosh" hidden></form>
+<form id="skadd" method="post" action="/sozlamalar/sklad/qosh" hidden></form>
+<form id="skhozir" method="post" action="/sozlamalar/sklad/hozir" hidden></form>
+{% for a in takers %}<form id="skdel-{{ a.id }}" method="post" action="/sozlamalar/sklad/{{ a.id }}/olib" hidden></form>{% endfor %}
 {% for a in admins %}{% if not a.is_owner %}<form id="admdel-{{ a.id }}" method="post" action="/sozlamalar/admin/{{ a.id }}/olib" hidden></form>{% endif %}
 {% if not a.chat_id %}<form id="admhv-{{ a.id }}" method="post" action="/sozlamalar/admin/{{ a.id }}/havola" hidden></form>{% endif %}{% endfor %}
 
