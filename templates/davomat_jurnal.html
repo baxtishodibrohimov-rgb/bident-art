@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Davomat jurnali{% endblock %}
+{% block content %}
+<div class="xtop"><a class="btn" href="/sozlamalar/xodimlar">← Xodimlar</a>
+  <div class="xlinks"><a class="btn" href="/davomat">📅 Davomat grafigi</a></div></div>
+<h1 class="xtitle">🕘 Davomat jurnali</h1>
+<form class="jday" method="get">
+  <a class="btn" href="?kun={{ oldin }}">‹</a>
+  <input type="date" name="kun" value="{{ kun }}" onchange="this.form.submit()">
+  <a class="btn" href="?kun={{ keyin }}">›</a>
+  {% if kun != bugun %}<a class="btn" href="/davomat/jurnal">Bugun</a>{% endif %}
+</form>
+<div class="xwrap"><table class="xtab">
+  <thead><tr><th>Xodim</th><th>Keldi</th><th>Ketdi</th><th class="r">Ishladi</th><th>Barcha izlar (barmoq izi)</th><th>Izoh</th></tr></thead>
+  <tbody>{% for r in rows %}
+    <tr><td><b>{{ r.kim }}</b>{% if r.guruh %}<br><small class="muted">{{ r.guruh }}</small>{% endif %}</td>
+      <td class="big">{{ r.keldi or '—' }}{% if r.kelish %}<br><small class="muted">kerak {{ r.kelish }}</small>{% endif %}</td>
+      <td class="big">{{ r.ketdi or '—' }}{% if r.ketish %}<br><small class="muted">kerak {{ r.ketish }}</small>{% endif %}</td>
+      <td class="r">{{ r.soat }} soat</td>
+      <td>{% for x in r.izlar %}<span class="iz {{ x.tur or 'yangi' }}">{{ x.hm }} {{ {'keldi': 'keldi', 'ketdi': 'ketdi'}.get(x.tur, '…') }}</span> {% endfor %}</td>
+      <td>{% if r.kech %}<span class="bad">⏰ {{ r.kech }} daq kech{% if r.shtraf %}, {{ r.shtraf|pul }}{% endif %}</span>{% endif %}
+        {% if r.ochiq %}<span class="muted">ketdi belgilanmagan</span>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">Bu kuni barmoq izi yozuvi yo'q (klinika ishlamagan bo'lishi mumkin).</td></tr>{% endfor %}
+  </tbody></table></div>
+<style>
+.xtop { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap } .xlinks { display:flex; gap:8px }
+.xtitle { text-align:center; margin:4px 0 8px }
+.jday { display:flex; gap:8px; justify-content:center; align-items:center; margin-bottom:12px }
+.xwrap { overflow-x:auto; border:1px solid var(--line); border-radius:12px; background:var(--surface) }
+.xtab { width:100%; border-collapse:collapse; font-size:14px }
+.xtab th { background:var(--surface-2); color:var(--muted); font-weight:600; text-align:left; padding:8px; white-space:nowrap }
+.xtab td { padding:8px; border-top:1px solid var(--line); vertical-align:top } .xtab .r { text-align:right }
+.xtab td.big { font-size:18px; font-weight:700; white-space:nowrap }
+.iz { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; margin:1px 0; background:var(--surface-2) }
+.iz.keldi { background:color-mix(in srgb, var(--good) 18%, var(--surface)) } .iz.ketdi { background:color-mix(in srgb, var(--accent) 16%, var(--surface)) }
+.bad { color:var(--bad, #c0392b) }
+</style>
+{% endblock %}

@@ -433,3 +433,82 @@ def test_update_status_not_stuck(monkeypatch, tmp_path):
     assert not yangilash.app_status()["running"]
     (tmp_path / "l").write_text("=== BOSHLANDI ===\n=== 27.12.2026 07:05 MUVAFFAQIYATLI ===\n")
     assert not yangilash.app_status()["running"] and yangilash.app_status()["ok"]
+
+
+def _mirror_conn():
+    import sqlite3
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""
+    CREATE TABLE staff (id TEXT, full_name TEXT, role TEXT);
+    CREATE TABLE doctor_percents (doctor_id TEXT, percent REAL);
+    CREATE TABLE meta (key TEXT, value TEXT);
+    CREATE TABLE patients (id TEXT, full_name TEXT, curator_id TEXT, curator TEXT, card TEXT);
+    CREATE TABLE visits (id TEXT, patient_id TEXT, doctor_id TEXT, doctor TEXT, status TEXT, start TEXT);
+    CREATE TABLE payments (id TEXT, patient_id TEXT, date TEXT, amount REAL, cash_desk TEXT, created_by TEXT,
+                           invoice_id TEXT, doctor_id TEXT, doctor TEXT);
+    CREATE TABLE doctor_links (doctor_id TEXT, supplier TEXT);
+    CREATE TABLE spendings (id TEXT, date TEXT, amount REAL, supplier TEXT, member TEXT, category TEXT, subcategory TEXT,
+                            period_from TEXT, period_to TEXT);
+    CREATE TABLE supplier_groups (supplier TEXT, guruh TEXT);
+    INSERT INTO staff VALUES ('87070', 'Собиров Ахрорхон', 'DOCTOR');
+    INSERT INTO doctor_percents VALUES ('87070', 25);
+    INSERT INTO doctor_links VALUES ('87070', 'Ahrorxon Sobirov');
+    INSERT INTO patients VALUES ('p1', 'Aliyev Vali', NULL, NULL, '1'), ('p2', 'Karimova Oy', NULL, NULL, '2');
+    INSERT INTO visits VALUES ('v1', 'p1', '87070', 'Собиров Ахрорхон', 'VISITED', '2026-12-28 10:00:00'),
+                              ('v2', 'p2', '87070', 'Собиров Ахрорхон', 'VISITED', '2026-12-28 11:00:00');
+    INSERT INTO payments VALUES ('1', 'p1', '2026-12-28 10:30:00', 400000, 'K', NULL, NULL, '87070', 'Собиров Ахрорхон');
+    """)
+    return conn
+
+
+def test_keldi_message_and_day_summary(monkeypatch, web):
+    import sys
+    import kunlik_xulosa
+    db, c = web
+    clock = {"t": "2026-12-28 09:00:00"}
+    monkeypatch.setattr("barmoq.now", lambda: clock["t"])
+    monkeypatch.setattr("kunlik_xulosa.now", lambda: clock["t"])
+    db.set_meta("davomat_boshi", "2026-12-28 00:00:00")
+    db.set_meta("davomat_farq", "0")
+    db.run("INSERT INTO people(name, chat_id, token) VALUES('Ahrorxon', 500, 't')")
+    pid = db.one("SELECT id FROM people")["id"]
+    barmoq.receive(db, {"serial": "S", "qurilma": {"soat": clock["t"]}, "users": [{"user_id": "12", "name": "Sobirov Ahrorxon"}]})
+    db.run("UPDATE qurilma_users SET guruh='Shifokor', oylik_turi='foiz', kontragent='Ahrorxon Sobirov', person_id=?, kelish='09:00'",
+           (pid,))
+    group, personal = [], []
+    def punch(t):
+        clock["t"] = t
+        barmoq.receive(db, {"serial": "S", "qurilma": {"soat": t}, "logs": [{"user_id": "12", "vaqt": t}]})
+        barmoq.notify(db, group.append, lambda chat, txt: personal.append((chat, txt)))
+    punch("2026-12-28 09:05:00")
+    assert personal == [(500, "✅ Siz bugun soat 09:05 da keldingiz. 5 daqiqa kech qoldingiz.")]
+    punch("2026-12-28 18:10:00")
+    assert len(personal) == 1                                           # ketishda darhol xabar yo'q
+    # jurnal
+    j = barmoq.journal(db, "2026-12-28")
+    assert j[0]["keldi"] == "09:05" and j[0]["ketdi"] == "18:10" and [x["tur"] for x in j[0]["izlar"]] == ["keldi", "ketdi"]
+    page = c.get("/davomat/jurnal?kun=2026-12-28")
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"})
+    page = c.get("/davomat/jurnal?kun=2026-12-28").text
+    assert "Davomat jurnali" in page and "09:05" in page and "18:10" in page and "Sobirov Ahrorxon" in page
+    # soatlik yangilanishdan keyin — xulosa
+    sent = []
+    class B:
+        def send(self, chat, text, markup=None):
+            sent.append((chat, text, markup))
+    conn = _mirror_conn()
+    clock["t"] = "2026-12-28 19:00:00"
+    assert kunlik_xulosa.send_due(db, B(), conn) == 1
+    chat, text, markup = sent[0]
+    assert chat == 500 and text.startswith("Hurmatli Sobirov Ahrorxon, siz bugun soat 09:05 da keldingiz va 18:10 da ketdingiz.")
+    assert "Jami ko'rgan bemorlaringiz: 2" in text and "kassaga tushirganingiz: 400 000" in text and "Topgan summangiz: 100 000 so'm (25%)" in text
+    xid = int(markup["inline_keyboard"][0][0]["callback_data"].split(":")[1])
+    assert kunlik_xulosa.send_due(db, B(), conn) == 0                  # ikkinchi marta yuborilmaydi
+    pt = kunlik_xulosa.patients_text(db, xid, 500, conn)
+    assert "1. Aliyev Vali — kassa 400 000, sizga 100 000 so'm" in pt and "2. Karimova Oy — to'lov yo'q" in pt
+    assert kunlik_xulosa.patients_text(db, xid, 999, conn) == "Ma'lumot topilmadi."   # boshqa odam ko'ra olmaydi
+    # qaytib kelsa (keldi) — xulosa kutadi
+    punch("2026-12-28 19:30:00")
+    clock["t"] = "2026-12-28 20:00:00"
+    assert kunlik_xulosa.send_due(db, B(), conn) == 0

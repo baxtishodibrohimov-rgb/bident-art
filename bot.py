@@ -523,7 +523,16 @@ class Bot:
         kind = parts[0]
         p = self.person(chat_id)
         try:
-            if kind == "ol" and p:                      # xodim: oylik xabarini tasdiqlash
+            if kind == "bm" and p:                      # xodim: kunlik xulosa → ko'rgan bemorlari
+                import ichki
+                import kunlik_xulosa
+                conn = ichki.mirror()
+                try:
+                    self.send(chat_id, kunlik_xulosa.patients_text(self.db, int(parts[1]), chat_id, conn))
+                finally:
+                    if conn is not None:
+                        conn.close()
+            elif kind == "ol" and p:                      # xodim: oylik xabarini tasdiqlash
                 import oylik_xabar
                 msg, x = oylik_xabar.answer(self.db, int(parts[2]), chat_id, parts[1] == "ok")
                 self.send(chat_id, msg)

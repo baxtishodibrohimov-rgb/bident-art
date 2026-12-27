@@ -157,6 +157,10 @@ CREATE TABLE IF NOT EXISTS attendance (
     source TEXT DEFAULT 'bot',
     PRIMARY KEY (day, worker_id)
 );
+CREATE TABLE IF NOT EXISTS xulosalar (   -- barmoq izi: ketgandan keyingi kunlik xulosa kimga yuborilgani
+    id INTEGER PRIMARY KEY, serial TEXT NOT NULL, user_id TEXT NOT NULL, kun TEXT NOT NULL, ketdi TEXT NOT NULL,
+    doctor_id TEXT, vaqt TEXT NOT NULL, yuborildi INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS oylik_xabarlari (   -- «Oylik berildi»: botdagi oylik xabari va xodim tasdig'i
     id INTEGER PRIMARY KEY,
     serial TEXT NOT NULL, user_id TEXT NOT NULL, ism TEXT NOT NULL, person_id INTEGER,

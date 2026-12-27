@@ -139,12 +139,12 @@ def som(n) -> str:
     return f"{int(n or 0):,}".replace(",", " ") + " so'm"
 
 
-def notify(db: DB, send) -> int:
+def notify(db: DB, send, send_to=None) -> int:
     """Yangi barmoq izlarini ishlaydi. Bir kundagi izlar navbatma-navbat: 1-keldi, 2-ketdi, 3-keldi, ...
     (2 daqiqa ichidagi takror bosish — bitta). Kunning birinchi kelishi belgilangan vaqtdan kech bo'lsa — shtraf.
     Belgilangan ketish vaqtidan oldin «ketdi» bo'lsa — xabar. Qurilma soati noto'g'ri (farq bor) bo'lsa — shtraf
     hisoblanmaydi, faqat «ketdi» deb yuboriladi. Eski (3 soatdan oldingi) izlar hisobga olinadi, lekin guruhga
-    yuborilmaydi. send(text) — guruhga yuborish."""
+    yuborilmaydi. send(text) — guruhga yuborish; send_to(chat_id, text) — xodimning o'ziga («Siz bugun ... keldingiz»)."""
     boshi = db.meta("davomat_boshi") or now()
     cutoff = (datetime.fromisoformat(now()) - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
     toza = int(db.meta("davomat_farq") or 0) == 0
@@ -189,6 +189,19 @@ def notify(db: DB, send) -> int:
             kerak = _hm(r["ketish"])
             if kerak and hm < kerak:
                 text = f"⚠️ {r['kim']} chiqib ketdi — {hm}. Ish vaqti {kerak} gacha edi."
+        if tur == "keldi" and n == 0 and send_to and rv >= cutoff:   # kunning birinchi kelishi — xodimning o'ziga
+            import kunlik_xulosa
+            chat = kunlik_xulosa.chat_of(db, r["serial"], r["user_id"])
+            if chat:
+                f = db.one("SELECT daqiqa, summa FROM davomat_shtraf WHERE serial=? AND user_id=? AND kun=?",
+                           (r["serial"], r["user_id"], kun))
+                msg = f"✅ Siz bugun soat {hm} da keldingiz."
+                if f:
+                    msg += f" {f['daqiqa']} daqiqa kech qoldingiz" + (f", shtraf {som(f['summa'])}." if f["summa"] else ".")
+                try:
+                    send_to(chat, msg)
+                except Exception:
+                    pass
         if text and rv >= cutoff and send(text) is not False:
             sent += 1
     return sent
@@ -465,3 +478,23 @@ def fixed_salary(db: DB, serial: str, user_id: str, a: str, b: str) -> dict:
                     (serial, user_id, a, b))["s"]
     hisob = round(hisob)
     return {"fiks": fiks, "kelgan": len(days), "hisob": hisob, "shtraf": shtraf, "jami": hisob - shtraf}
+
+
+def journal(db: DB, kun: str) -> list[dict]:
+    """Davomat jurnali: shu kuni har xodimning barcha izlari (keldi/ketdi), birinchi kelishi, oxirgi ketishi, soati."""
+    out = []
+    for r in db.q("""SELECT l.serial, l.user_id, COALESCE(NULLIF(u.name,''), '№' || l.user_id) kim, u.guruh, u.kelish, u.ketish
+                     FROM qurilma_loglari l LEFT JOIN qurilma_users u ON u.serial=l.serial AND u.user_id=l.user_id
+                     WHERE substr(COALESCE(l.real_vaqt, l.vaqt),1,10)=? GROUP BY l.serial, l.user_id
+                     ORDER BY CASE u.guruh WHEN 'Shifokor' THEN 1 WHEN 'Hamshira' THEN 2 WHEN 'Shogird' THEN 3
+                              WHEN 'Texnik' THEN 4 ELSE 5 END, kim""", (kun,)):
+        iz = db.q("""SELECT COALESCE(real_vaqt, vaqt) t, tur FROM qurilma_loglari WHERE serial=? AND user_id=?
+                     AND substr(COALESCE(real_vaqt, vaqt),1,10)=? AND (tur IS NOT NULL OR xabar=0) ORDER BY t""",
+                  (r["serial"], r["user_id"], kun))
+        keldi = next((x["t"][11:16] for x in iz if x["tur"] == "keldi"), None)
+        ketdi = next((x["t"][11:16] for x in reversed(iz) if x["tur"] == "ketdi"), None)
+        soat, toq = pairs([x["t"] for x in iz if x["tur"]])
+        f = db.one("SELECT daqiqa, summa FROM davomat_shtraf WHERE serial=? AND user_id=? AND kun=?", (r["serial"], r["user_id"], kun))
+        out.append({**dict(r), "izlar": [{"hm": x["t"][11:16], "tur": x["tur"]} for x in iz], "keldi": keldi, "ketdi": ketdi,
+                    "soat": soat, "ochiq": toq, "kech": f["daqiqa"] if f else 0, "shtraf": f["summa"] if f else 0})
+    return out

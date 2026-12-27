@@ -534,6 +534,11 @@ def setup(app, templates, auth, service):
                     datchik.run_if_synced(db, get_bot())     # Cliniccards nusxasi yangilangan bo'lsa — datchiklar
                 except Exception as e:
                     print("datchik:", e)
+                try:
+                    import kunlik_xulosa
+                    kunlik_xulosa.run_if_synced(db, get_bot())   # ketganlarga kunlik xulosa (yangi ma'lumot bilan)
+                except Exception as e:
+                    print("kunlik xulosa:", e)
                 try:   # sklad: tasdiqlangan ro'yxat ↔ Cliniccards spisaniyesi (yangi sinxronizatsiyadan keyin)
                     import ichki
                     conn = ichki.mirror()

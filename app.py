@@ -376,7 +376,7 @@ async def device_push(request: Request):
     bot = sklad_routes.get_bot()
     if bot:
         try:
-            res["guruhga"] = barmoq.notify(db, bot.to_group)
+            res["guruhga"] = barmoq.notify(db, bot.to_group, bot.send)
         except Exception as e:
             print("davomat guruhi:", e)
     return res
@@ -488,6 +488,21 @@ async def salary_send(request: Request, user: str = Depends(auth)):
         conn.close()
     msg = f"Yuborildi: {sent}" + (f", Telegram ulanmagan: {failed}" if failed else "") + ("  " + "  ".join(ogoh) if ogoh else "")
     return RedirectResponse(f"/sozlamalar/oylik-berish?dan={a}&gacha={b}&xabar={quote(msg)}", status_code=303)
+
+
+@app.get("/davomat/jurnal")
+def attendance_journal(request: Request, kun: str = "", _=Depends(auth)):
+    import barmoq
+    from datetime import date as _date, timedelta as _td
+    from db import TZ
+    try:
+        d = _date.fromisoformat(kun[:10]) if kun else datetime.now(TZ).date()
+    except ValueError:
+        d = datetime.now(TZ).date()
+    db = sklad_routes.get_db()
+    return templates.TemplateResponse(request, "davomat_jurnal.html", {
+        "rows": barmoq.journal(db, d.isoformat()), "kun": d.isoformat(), "oldin": (d - _td(days=1)).isoformat(),
+        "keyin": (d + _td(days=1)).isoformat(), "bugun": datetime.now(TZ).date().isoformat(), **nav("sozlamalar")})
 
 
 @app.get("/sozlamalar/xodimlar")
