@@ -2,7 +2,7 @@
 {% block title %}Xodimlar — Sozlamalar{% endblock %}
 {% block content %}
 <div class="titlerow"><h1>👥 Xodimlar</h1><div class="controls">
-  <a class="btn" href="/sozlamalar">← Sozlamalar</a><a class="btn" href="/barmoq-izi">🖐 Barmoq izi</a><a class="btn" href="/davomat">📅 Davomat grafigi</a></div></div>
+  <a class="btn" href="/sozlamalar">← Sozlamalar</a><a class="btn" href="/sozlamalar/oylik-berish">💵 Oylik berildi</a><a class="btn" href="/barmoq-izi">🖐 Barmoq izi</a><a class="btn" href="/davomat">📅 Davomat grafigi</a></div></div>
 <p class="muted" style="margin:-4px 0 12px">Xodimga tegishli hamma narsa shu yerda. Ro'yxat barmoq izi qurilmasidan keladi.
   <b>Oylik turi:</b> «Foiz» — shifokorlar (ishlagan puldan foiz, «Shifokor oyligi»da hisoblanadi); «Fiks» — oylik summasi,
   barmoq izi bo'yicha: kunlik = oylik ÷ oyning ish kunlari (yakshanbasiz), kelgan har kun uchun, kechikish shtrafi ayriladi.
@@ -43,6 +43,7 @@
   <a class="rowlink" href="/kontragent-guruhlar">Kontragent guruhlari</a>. Fiks oylikli xodimga Cliniccards'da davri (dan–gacha) bilan
   oylik yozilsa va u barmoq izi bo'yicha hisobdan 1 000 so'mdan ko'p farq qilsa — «9. Fiks oylik farqi» signali chiqadi.</p>
 <style>
+main .wrap { max-width:none; padding-left:16px; padding-right:16px }
 .xwrap { overflow-x:auto; max-width:100%; width:100%; border:1px solid var(--line); border-radius:12px; background:var(--surface) }
 .xtab { width:max-content; min-width:100%; border-collapse:collapse; font-size:13px }
 .xtab th { background:var(--surface-2); color:var(--muted); font-weight:600; text-align:left; padding:8px; white-space:nowrap }

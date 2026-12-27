@@ -5,19 +5,12 @@
 <h1>Sozlamalar</h1>
 <p class="muted" style="margin:-4px 0 14px">Bo'limni ochish uchun nomini bosing. O'zgartirgach, «Saqlash» tugmasini bosing.</p>
 <form method="post" action="/sozlamalar" class="settings">
-<details class="panel sz" id="xodimlar">
-  <summary><h2>1. 👥 Xodimlar</h2><span class="muted">guruh, oylik turi, ish vaqti, shtraf, Telegram, barmoq izi</span></summary>
-  <p class="muted">Har xodimning guruhi, oylik turi (foiz yoki fiks) va summasi, kontragenti, kelish-ketish vaqti, kechikish shtrafi va Telegram'i.
-    Davomat faqat barmoq izi qurilmasidan olinadi.</p>
-  <div class="row" style="gap:8px;flex-wrap:wrap">
-    <a class="btn primary" href="/sozlamalar/xodimlar">👥 Xodimlar sozlamalari →</a>
-    <a class="btn" href="/barmoq-izi">🖐 Barmoq izi (qurilma, qarzlar, guruh)</a>
-    <a class="btn" href="/davomat">📅 Davomat grafigi</a>
-    <a class="btn" href="/sozlamalar/oylik-berish">💵 Oylik berildi (botga yuborish)</a></div>
-</details>
+<a class="panel sz szlink" id="xodimlar" href="/sozlamalar/xodimlar">
+  <h2>1. 👥 Xodimlar</h2><span class="muted">guruh, oylik turi, ish vaqti, shtraf, Telegram, barmoq izi, «Oylik berildi» →</span></a>
 
 <details class="panel sz" id="moliya">
   <summary><h2>2. 💰 Moliya</h2><span class="muted">klinika ulushi, shifokorlar foizi, fiks oyliklar</span></summary>
+  <div class="szbar"><button type="button" class="btn szclose">← Orqaga</button><button class="btn primary" type="submit">Saqlash</button></div>
   <h3>Klinika ulushi (ishxona — Saidahmad aka)</h3>
   <p class="muted">Kassaga tushgan umumiy pulning necha foizi klinikaga qoladi.</p>
     <label class="pct"><input type="number" name="klinika" value="{{ clinic_pct|foiz }}" min="0" max="100" step="0.5" inputmode="decimal" required> %</label>
@@ -66,6 +59,7 @@
 
 <details class="panel sz" id="bot">
   <summary><h2>3. 🤖 Telegram bot</h2><span class="muted">kim ulangan, sklad so'rovi, akkauntlar</span></summary>
+  <div class="szbar"><button type="button" class="btn szclose">← Orqaga</button><button class="btn primary" type="submit">Saqlash</button></div>
   <input type="hidden" name="davomat_vaqti" value="{{ att_time }}">
   <h3>Bosh admin (siz)</h3>
   <p class="muted">Botga yuborgan rasmlaringiz «Sklad → ☁ Bulutcha»ga tushadi, barcha admin xabarlari ham keladi.</p>
@@ -143,6 +137,7 @@
 
 <details class="panel sz settings-upd" id="jurnal">
   <summary><h2>4. 📝 Claude yozuvlari jurnali</h2><span class="muted">bekor qilish shu yerda</span></summary>
+  <div class="szbar"><button type="button" class="btn szclose">← Orqaga</button></div>
   <p class="muted">Claude faqat uch narsani yoza oladi: kunlik tushum tasdig'i, qabul holati (keldi/kelmadi) va sklad mahsuloti rasmi.
     Har bir yozuv shu yerda; noto'g'ri bo'lsa «Bekor qilish» bosing (qabul holati Cliniccards'da ham oldingisiga qaytariladi).</p>
   {% if jurnal %}
@@ -170,6 +165,7 @@
 
 <details class="panel sz settings-upd" id="yangilash">
   <summary><h2>5. ⬇️ Dasturni yangilash</h2><span class="muted">dastur va Cliniccards ma'lumoti</span></summary>
+  <div class="szbar"><button type="button" class="btn szclose">← Orqaga</button></div>
   <h3>Claude ma'lumoti (Cliniccards'dan)</h3>
   {% if not upd_m.installed %}
     <p class="muted">Claude (MCP) server hali o'rnatilmagan.</p>
@@ -207,10 +203,20 @@
 </details>
 {% if upd_m.running or upd_a.running %}<script>setTimeout(() => location.replace('/sozlamalar#yangilash'), 10000)</script>{% endif %}
 {% include "_tg_js.html" %}
-<script>(function(){ const id = new URLSearchParams(location.search).get("ochiq") || location.hash.slice(1);
-  const d = id && document.getElementById(id); if (d && d.tagName === "DETAILS") d.open = true; })();</script>
+<script>(function(){
+  const sync = () => document.body.classList.toggle("szopen", !!document.querySelector("details.sz[open]"));
+  document.querySelectorAll("details.sz").forEach(d => {
+    d.addEventListener("toggle", () => { if (d.open) { document.querySelectorAll("details.sz[open]").forEach(o => { if (o !== d) o.open = false; });
+      history.replaceState(null, "", "#" + d.id); } else if (location.hash === "#" + d.id) history.replaceState(null, "", location.pathname); sync(); });
+    d.querySelectorAll(".szclose").forEach(b => b.onclick = () => { d.open = false; window.scrollTo(0, 0); });
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll("details.sz[open]").forEach(d => d.open = false); });
+  const id = new URLSearchParams(location.search).get("ochiq") || location.hash.slice(1);
+  const d = id && document.getElementById(id); if (d && d.tagName === "DETAILS") d.open = true; sync();
+})();</script>
 <style>
 .settings { display:grid; gap:14px; max-width:760px; }
+.settings + details.sz, details.sz + details.sz { max-width:760px; }
 .settings-upd { max-width:760px; margin-top:14px; padding:14px 18px; }
 .settings-upd h2 { margin:0 0 4px; font-size:18px; }
 .settings-upd h3 { margin:14px 0 4px; font-size:15px; }
@@ -230,6 +236,18 @@ details.sz > summary::-webkit-details-marker { display:none }
 details.sz > summary h2 { margin:0 !important } details.sz > summary h2::before { content:"▸ "; color:var(--muted) }
 details.sz[open] > summary h2::before { content:"▾ " } details.sz[open] > summary { margin-bottom:10px }
 details.sz h3 { margin:16px 0 4px; font-size:15px }
+.szlink { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; text-decoration:none; color:inherit; padding:14px 18px }
+.szlink h2 { margin:0; font-size:18px } .szlink h2::before { content:"▸ "; color:var(--muted) }
+.szbar { display:none }
+/* bo'lim ochilganda — butun ekran */
+details.sz[open] { position:fixed; inset:0; z-index:50; margin:0 !important; max-width:none !important; border-radius:0;
+  overflow:auto; padding:0 max(16px, calc((100vw - 1180px) / 2)) 40px !important; background:var(--bg) }
+details.sz[open] > summary { position:sticky; top:0; z-index:2; background:var(--bg); padding:14px 0 6px; margin:0 !important; pointer-events:none }
+details.sz[open] > summary h2 { font-size:22px } details.sz[open] > summary h2::before { content:"" }
+details.sz[open] .szbar { display:flex; gap:8px; position:sticky; top:52px; z-index:2; background:var(--bg); padding:4px 0 10px;
+  border-bottom:1px solid var(--line); margin-bottom:12px }
+details.sz[open] table { width:100% } details.sz[open] .pct input { font-size:18px }
+body.szopen { overflow:hidden }
 .settings-upd { padding:14px 18px !important }
 .savebar { position:sticky; bottom:0; padding:10px 0; background:var(--bg); }
 .savebar .btn { font-size:17px; padding:10px 28px; }
