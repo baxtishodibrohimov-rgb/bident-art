@@ -46,15 +46,9 @@
   <label>Kunlik xulosa guruhga soat <input type="time" name="hisobot_vaqti" value="{{ hisobot_vaqti }}"></label>
   <small class="muted">Guruhga: kech qolganlar (jarima {{ maxdaq }} daqiqagacha, keyin faqat xabar) va har kuni shu soatda xulosa —
     kim qachon keldi/ketdi yoki «hali klinikada», jarimasi. Guruh ro'yxatda bo'lmasa: guruhda <b>/ulash</b> deb yozing yoki botni guruhdan chiqarib qayta qo'shing.</small></div>
-<button class="primary" type="submit">Saqlash</button>{% endif %}
-</form>
-{% for bolim, busers in bolimlar %}{% for u in busers %}<form id="ul-{{ loop.index }}-{{ u.user_id }}" method="post" action="/sozlamalar/xodimlar/ulash" hidden>
-  <input type="hidden" name="serial" value="{{ u.serial }}"><input type="hidden" name="user_id" value="{{ u.user_id }}"></form>
-<form id="uz-{{ loop.index }}-{{ u.user_id }}" method="post" action="/sozlamalar/xodimlar/uzish" hidden>
-  <input type="hidden" name="serial" value="{{ u.serial }}"><input type="hidden" name="user_id" value="{{ u.user_id }}"></form>{% endfor %}{% endfor %}
+{% endif %}
 {% if doctors is defined %}
-<form method="post" action="/sozlamalar" class="panel" id="ulushlar" style="margin-top:14px">
-  <input type="hidden" name="back" value="xodimlar">
+<section class="panel" id="ulushlar" style="margin-top:14px">
   <h2 style="margin-top:0">Ulushlar</h2>
   <div class="xwrap"><table class="xtab">
     <thead><tr><th>Ulush</th><th class="r">Foizi</th><th>Kontragent (Cliniccards)</th></tr></thead>
@@ -74,9 +68,15 @@
     <label>Moliya → «Oylik» toifasi oluvchilari (har qatorda bitta):<br>
       <textarea name="moliya_oylik" rows="6" style="width:280px">{{ oylik_names }}</textarea></label>
   </details>
-  <p><button class="primary" type="submit">Saqlash</button></p>
-</form>
+</section>
 {% endif %}
+<div class="xsave"><button class="primary" type="submit">Saqlash</button></div>
+</form>
+{% for bolim, busers in bolimlar %}{% for u in busers %}<form id="ul-{{ loop.index }}-{{ u.user_id }}" method="post" action="/sozlamalar/xodimlar/ulash" hidden>
+  <input type="hidden" name="serial" value="{{ u.serial }}"><input type="hidden" name="user_id" value="{{ u.user_id }}"></form>
+<form id="uz-{{ loop.index }}-{{ u.user_id }}" method="post" action="/sozlamalar/xodimlar/uzish" hidden>
+  <input type="hidden" name="serial" value="{{ u.serial }}"><input type="hidden" name="user_id" value="{{ u.user_id }}"></form>{% endfor %}{% endfor %}
+
 <details class="panel" id="qurilma" style="margin-top:14px">
   <summary><b>🖐 Barmoq izi qurilmasi (agent)</b> — {% if st.oxirgi and not st.eski %}<span class="good">● ishlayapti</span>{% elif st.oxirgi %}<span class="bad">aloqa yo'q</span>{% else %}ulanmagan{% endif %}</summary>
   {% if st.oxirgi %}<p>Oxirgi aloqa: <b>{{ st.oxirgi }}</b>. Qurilma: {{ st.qurilma or '—' }}.</p>{% endif %}
@@ -92,6 +92,7 @@
 .xhead { position:sticky; top:54px; z-index:5; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:8px;
          background:var(--bg); padding:8px 0; margin:-8px 0 8px }
 .xhead h1 { margin:0; text-align:center } .xhead > :last-child { justify-self:end } .xhead > :first-child { justify-self:start }
+.xsave { position:sticky; bottom:0; padding:10px 0; background:var(--bg); z-index:4 }
 .xgroup { display:flex; gap:14px; flex-wrap:wrap; align-items:center; margin:10px 0 }
 .btn.xs { padding:2px 8px; font-size:12px; margin-top:3px }
 .invite input { margin-top:6px }

@@ -476,6 +476,8 @@ async def device_link(request: Request, _=Depends(auth)):
     db = sklad_routes.get_db()
     form = await request.form()
     barmoq.save_staff(db, dict(form))
+    if any(k in form for k in ("klinika", "investor_pct", "klinika_kontragent", "qarz_min", "moliya_oylik")):
+        _save_shares(form, service())
     t = str(form.get("hisobot_vaqti") or "").strip()
     if barmoq._hm(t):
         db.set_meta("davomat_hisobot_vaqti", t)
@@ -487,7 +489,7 @@ async def device_link(request: Request, _=Depends(auth)):
             db.set_meta("davomat_guruh_nomi", known[int(g)] or "")
         elif not g:
             db.set_meta("davomat_guruh", "")
-    return RedirectResponse("/sozlamalar/xodimlar?xabar=" + quote("Saqlandi"), status_code=303)
+    return RedirectResponse("/sozlamalar/xodimlar?xabar=" + quote("Saqlandi"), status_code=303)  # noqa
 
 
 @app.post("/sozlamalar/xodimlar/uzish")
@@ -1140,10 +1142,9 @@ def update_app(_=Depends(auth)):
     return RedirectResponse(f"/sozlamalar?xabar={quote(msg)}#yangilash", status_code=303)
 
 
-@app.post("/sozlamalar")
-async def settings_save(request: Request, _=Depends(auth)):
-    form = await request.form()
-    svc = service()
+def _save_shares(form, svc) -> None:
+    """Klinika va investor ulushi (foiz + kontragent), shifokorlar foizi, moliya toifalari — Xodimlar sahifasidan."""
+    db = sklad_routes.get_db()
     if "klinika" in form or any(k.startswith("doc_") for k in form.keys()):   # ulushlar (Xodimlar sahifasida)
         clinic = _pct(form.get("klinika", ""), "Klinika ulushi") if "klinika" in form else svc.percents.clinic_percent()
         doctors_pct, _d = svc.percents.load()
@@ -1158,6 +1159,22 @@ async def settings_save(request: Request, _=Depends(auth)):
         svc.percents.save_investor(str(form.get("investor_name", inv_name0)) if "investor_name" in form else inv_name0, inv_pct)
         if "klinika_kontragent" in form:
             sklad_routes.get_db().set_meta("klinika_kontragent", str(form.get("klinika_kontragent") or "").strip()[:120])
+    if "qarz_min" in form:      # 8-signal «Katta qarz» chegaralari
+        qmin, qkun = _sum(form.get("qarz_min", "")), _sum(form.get("qarz_kun", ""))
+        if qmin < 0 or not 1 <= qkun <= 3650:
+            raise HTTPException(400, "Katta qarz: summa 0 dan, kunlar 1 dan 3650 gacha bo'lsin")
+        db.set_meta("qarz_min", str(int(qmin)))
+        db.set_meta("qarz_kun", str(int(qkun)))
+    if "moliya_oylik" in form:  # Moliya → «Oylik» toifasidagi oluvchilar
+        names = [x.strip() for x in str(form.get("moliya_oylik") or "").splitlines() if x.strip()]
+        db.set_meta("moliya_oylik", "\n".join(names[:50]))
+
+
+@app.post("/sozlamalar")
+async def settings_save(request: Request, _=Depends(auth)):
+    form = await request.form()
+    svc = service()
+    _save_shares(form, svc)
     if any(k.startswith("oylik_") for k in form.keys()):
         links = svc.percents.salary_links()
         for key in form.keys():
@@ -1181,15 +1198,6 @@ async def settings_save(request: Request, _=Depends(auth)):
             times[key] = v
     for key, v in times.items():
         db.set_meta(key, v)
-    if "qarz_min" in form:      # 8-signal «Katta qarz» chegaralari
-        qmin, qkun = _sum(form.get("qarz_min", "")), _sum(form.get("qarz_kun", ""))
-        if qmin < 0 or not 1 <= qkun <= 3650:
-            raise HTTPException(400, "Katta qarz: summa 0 dan, kunlar 1 dan 3650 gacha bo'lsin")
-        db.set_meta("qarz_min", str(int(qmin)))
-        db.set_meta("qarz_kun", str(int(qkun)))
-    if "moliya_oylik" in form:  # Moliya → «Oylik» toifasidagi oluvchilar
-        names = [x.strip() for x in str(form.get("moliya_oylik") or "").splitlines() if x.strip()]
-        db.set_meta("moliya_oylik", "\n".join(names[:50]))
     if "sklad_tanish_f" in form:  # sklad: taxmin va spisaniye nazorati
         times_sk = [t.strip() for t in str(form.get("sklad_eslatma", "") or "12:00,18:00").split(",") if t.strip()]
         if not times_sk or any(not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t) for t in times_sk):

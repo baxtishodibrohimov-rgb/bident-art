@@ -558,3 +558,21 @@ def test_oylik_davr_berish_kerak(web):
     conn.execute("INSERT INTO spendings VALUES('2','2026-12-30',50000,'Havoxon','2026-12-30','2026-12-30')")
     h = oylik_davr.holat(db, conn, today="2026-12-30")["Havoxon"]
     assert h["mos_emas"][0]["kerak"] == 100000 and h["kerak"] == 100000              # mos emas — ochiq qoladi
+
+
+def test_ulush_kontragent_saqlanadi(web, monkeypatch, tmp_path):
+    import app as webapp
+    from service import Percents
+    db, c = web
+    class S:
+        percents = Percents(tmp_path / "f.json")
+    monkeypatch.setattr(webapp, "service", lambda: S)
+    monkeypatch.setattr(webapp, "_settings_doctors", lambda svc: {})
+    c.post("/login", data={"login": "admin", "parol": "maxfiy"}, follow_redirects=False)
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,guruh) VALUES('S','6','Havoxon','Hamshira')")
+    page = c.get("/sozlamalar/xodimlar").text
+    assert page.count('type="submit">Saqlash') == 1 and 'name="klinika_kontragent"' in page   # bitta forma, bitta Saqlash
+    r = c.post("/barmoq-izi/bogla", data={"u::S::6::guruh": "Hamshira", "klinika": "20",
+                                          "klinika_kontragent": "Ishxona (Saidahmad aka)", "investor_pct": "0", "investor_name": ""})
+    assert r.status_code == 200 and db.meta("klinika_kontragent") == "Ishxona (Saidahmad aka)"
+    assert 'value="Ishxona (Saidahmad aka)"' in c.get("/sozlamalar/xodimlar").text
