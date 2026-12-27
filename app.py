@@ -753,7 +753,9 @@ def finance_invoices(request: Request, oy: str | None = None, dan: str | None = 
                 links = svc.percents.salary_links()
             except Exception:
                 links = None
-            oylik_holat = {name_key(k): v for k, v in oylik_davr.holat(sklad_routes.get_db(), conn, links).items()}
+            db0 = sklad_routes.get_db()
+            shares = [(db0.meta("klinika_kontragent"), svc.percents.clinic_percent()), (inv_name, svc.percents.investor()[1])]
+            oylik_holat = {name_key(k): v for k, v in oylik_davr.holat(db0, conn, links, shares=shares).items()}
         except Exception as e:
             print("oylik davri:", e)
         finally:

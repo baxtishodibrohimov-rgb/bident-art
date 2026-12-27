@@ -576,3 +576,21 @@ def test_ulush_kontragent_saqlanadi(web, monkeypatch, tmp_path):
                                           "klinika_kontragent": "Ishxona (Saidahmad aka)", "investor_pct": "0", "investor_name": ""})
     assert r.status_code == 200 and db.meta("klinika_kontragent") == "Ishxona (Saidahmad aka)"
     assert 'value="Ishxona (Saidahmad aka)"' in c.get("/sozlamalar/xodimlar").text
+
+
+def test_ishxona_investor_berish_kerak(web):
+    """Ishxona — umumiy kassa tushumining 20%, Investor — 10% (27.12 dan); faqat ko'rsatadi."""
+    import sqlite3
+    import oylik_davr
+    db, c = web
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE spendings (id TEXT, date TEXT, amount REAL, supplier TEXT, period_from TEXT, period_to TEXT)")
+    conn.execute("CREATE TABLE payments (id TEXT, date TEXT, amount REAL)")
+    conn.executemany("INSERT INTO payments VALUES(?,?,?)", [("1", "2026-12-26 10:00:00", 5000000),     # 27.12 dan oldin
+                                                            ("2", "2026-12-27 06:00:00", 6000000),
+                                                            ("3", "2026-12-28 06:00:00", 4000000)])
+    h = oylik_davr.holat(db, conn, today="2026-12-28", shares=[("Ishxona (Saidahmad aka)", 20), ("Investor", 10)])
+    assert h["Ishxona (Saidahmad aka)"]["kerak"] == 2000000 and h["Investor"]["kerak"] == 1000000
+    conn.execute("INSERT INTO spendings VALUES('9','2026-12-27',1200000,'Ishxona (Saidahmad aka)','2026-12-27','2026-12-27')")
+    h = oylik_davr.holat(db, conn, today="2026-12-28", shares=[("Ishxona (Saidahmad aka)", 20)])
+    assert len(h["Ishxona (Saidahmad aka)"]["yopilgan"]) == 1 and h["Ishxona (Saidahmad aka)"]["kerak"] == 800000
