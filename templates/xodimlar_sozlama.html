@@ -11,7 +11,7 @@
 <form method="post" action="/barmoq-izi/bogla" style="display:block;max-width:100%;min-width:0">
 <input type="hidden" name="back" value="/sozlamalar/xodimlar">
 <div class="xwrap"><table class="xtab">
-  <thead><tr><th>Xodim</th><th>Guruh</th><th>Oylik turi</th><th>Fiks oylik, so'm</th><th>Kontragent (Cliniccards)</th>
+  <thead><tr><th>Xodim</th><th>Guruh</th><th>Oylik turi</th><th>Kunlik stavka, so'm</th><th>Kontragent (Cliniccards)</th>
     <th>Kelish</th><th>Ketish</th><th>Kechikish shtrafi</th><th>Telegram</th></tr></thead>
   {% for bolim, busers in bolimlar %}{% if busers %}
   <tbody><tr class="xgr"><td colspan="9">{{ bolim }} <span class="muted">· {{ busers|length }}</span></td></tr>

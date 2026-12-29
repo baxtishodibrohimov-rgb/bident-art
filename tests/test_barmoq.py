@@ -210,7 +210,7 @@ def test_clock_offset_group_and_ketdi(monkeypatch):
     assert r["yangi"] == 3
     assert db.one("SELECT real_vaqt FROM qurilma_loglari WHERE vaqt='2026-12-23 06:30:00'")["real_vaqt"] == "2026-12-24 13:42:00"
     assert barmoq.notify(db, bot.to_group) == 1
-    assert tg.last(-100)[1] == "🚪 Sobirov Ahrorxon ketdi — 13:42"
+    assert tg.last(-100)[1] == "✅ Sobirov Ahrorxon keldi — 13:42"     # soat noto'g'ri bo'lsa ham kunning 1-izi — keldi
     assert barmoq.notify(db, bot.to_group) == 0
 
 
@@ -258,12 +258,12 @@ def test_keldi_ketdi_fine_early_report(monkeypatch, web):
     f = db.one("SELECT id FROM davomat_shtraf WHERE user_id='4'")["id"]
     c.post(f"/barmoq-izi/shtraf/{f}", data={"tolandi": "1"})
     assert barmoq.qarz(db, "S", "4") == 0
-    # soat noto'g'ri bo'lsa — shtraf yo'q, faqat «ketdi»
+    # soat noto'g'ri bo'lsa — shtraf yo'q, lekin keldi/ketdi navbatma-navbat
     db.set_meta("davomat_farq", "3600")
     clock["t"] = "2026-12-26 09:00:00"
     db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at) VALUES('S','4','x','2026-12-26 08:50:00','x')")
     barmoq.notify(db, send)
-    assert sent[-1] == "🚪 Baxtishod Ibrohimov ketdi — 08:50" and barmoq.qarz(db, "S", "4") == 0
+    assert sent[-1] == "✅ Baxtishod Ibrohimov keldi — 08:50" and barmoq.qarz(db, "S", "4") == 0
 
 
 def test_davomat_grid_and_nav(monkeypatch, web):
@@ -322,19 +322,19 @@ def test_staff_settings_fixed_salary_and_signal(monkeypatch, web):
     db.run("INSERT INTO people(name, chat_id, token) VALUES('Havoxon', 77, 't1')")
     pid = db.one("SELECT id FROM people")["id"]
     r = c.post("/barmoq-izi/bogla", data={"back": "/sozlamalar/xodimlar", "u::S::6::guruh": "Hamshira",
-                                          "u::S::6::oylik_turi": "fiks", "u::S::6::fiks": "2 700 000",
+                                          "u::S::6::oylik_turi": "fiks", "u::S::6::fiks": "100 000",
                                           "u::S::6::kontragent": "Havoxon", "u::S::6::person": str(pid),
                                           "u::S::6::kelish": "08:30", "u::S::6::summa": "1000"})
     assert r.status_code == 200 and "/sozlamalar/xodimlar" in str(r.url)
     u = db.one("SELECT * FROM qurilma_users WHERE user_id='6'")
-    assert (u["oylik_turi"], u["fiks_oylik"], u["kontragent"], u["person_id"], u["guruh"]) == ("fiks", 2700000, "Havoxon", pid, "Hamshira")
+    assert (u["oylik_turi"], u["fiks_oylik"], u["kontragent"], u["person_id"], u["guruh"]) == ("fiks", 100000, "Havoxon", pid, "Hamshira")
     # dekabr 2026: 31 kun, 4 yakshanba → 27 ish kuni → kunlik 100 000
     assert barmoq.work_days(2026, 12) == 27
     for d in ("2026-12-18", "2026-12-19", "2026-12-21", "2026-12-22", "2026-12-23"):
         db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at) VALUES('S','6',?,?,'x')", (d + " 08:40:00",) * 2)
     db.run("INSERT INTO davomat_shtraf(serial,user_id,kun,kerak,keldi,daqiqa,summa) VALUES('S','6','2026-12-19','08:30','08:40',10,10000)")
     h = barmoq.fixed_salary(db, "S", "6", "2026-12-18", "2026-12-24")
-    assert h == {"fiks": 2700000, "kelgan": 5, "hisob": 500000, "shtraf": 10000, "jami": 500000}   # jarima ayirilmaydi
+    assert h == {"fiks": 100000, "kelgan": 5, "hisob": 500000, "shtraf": 10000, "jami": 500000}   # jarima ayirilmaydi
     page = c.get("/sozlamalar/xodimlar").text
     assert "Bobokalonova Havoxon" in page and "Telegram ulangan" in page and "Fiks" in page
     assert "👩‍⚕️ Hamshiralar" in page and "🩺 Shifokorlar" not in page and "Xodimga tegishli hamma narsa" not in page
@@ -418,7 +418,7 @@ def test_hisob_boshi_and_grid_period(web):
     db, c = web
     c.post("/login", data={"login": "admin", "parol": "maxfiy"})
     db.set_meta("davomat_hisob_boshi", "2026-12-27")
-    db.run("INSERT INTO qurilma_users(serial,user_id,name,guruh,oylik_turi,fiks_oylik) VALUES('S','6','Havoxon','Hamshira','fiks',2700000)")
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,guruh,oylik_turi,fiks_oylik) VALUES('S','6','Havoxon','Hamshira','fiks',100000)")
     for t in ("2025-08-10 08:00:00", "2026-12-25 08:00:00", "2026-12-28 08:40:00", "2026-12-28 17:00:00", "2026-12-29 08:00:00"):
         db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at) VALUES('S','6',?,?,'x')", (t, t))
     db.run("INSERT INTO davomat_shtraf(serial,user_id,kun,kerak,keldi,daqiqa,summa) VALUES('S','6','2026-12-28','08:30','08:40',10,10000)")
@@ -544,7 +544,7 @@ def test_oylik_davr_berish_kerak(web):
     import oylik_davr
     db, c = web
     db.set_meta("davomat_hisob_boshi", "2026-12-27")
-    db.run("INSERT INTO qurilma_users(serial,user_id,name,guruh,oylik_turi,fiks_oylik,kontragent) VALUES('S','6','Havoxon','Hamshira','fiks',2700000,'Havoxon')")
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,guruh,oylik_turi,fiks_oylik,kontragent) VALUES('S','6','Havoxon','Hamshira','fiks',100000,'Havoxon')")
     for d in ("2026-12-20", "2026-12-28", "2026-12-29", "2026-12-30"):
         db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at) VALUES('S','6',?,?,'x')", (d + " 08:00:00",) * 2)
     conn = sqlite3.connect(":memory:")
@@ -594,3 +594,20 @@ def test_ishxona_investor_berish_kerak(web):
     conn.execute("INSERT INTO spendings VALUES('9','2026-12-27',1200000,'Ishxona (Saidahmad aka)','2026-12-27','2026-12-27')")
     h = oylik_davr.holat(db, conn, today="2026-12-28", shares=[("Ishxona (Saidahmad aka)", 20)])
     assert len(h["Ishxona (Saidahmad aka)"]["yopilgan"]) == 1 and h["Ishxona (Saidahmad aka)"]["kerak"] == 800000
+
+
+def test_retag_first_punch_keldi_and_daily_rate(web):
+    """Soat noto'g'ri paytida «ketdi» bo'lib qolgan izlar qayta belgilanadi; bitta iz — xulosa yo'q; kunlik stavka."""
+    import barmoq
+    import kunlik_xulosa
+    db, c = web
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,guruh,oylik_turi,fiks_oylik) VALUES('S','9','Dilnoza','Hamshira','fiks',115000)")
+    db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at,xabar,tur) VALUES('S','9','x','2026-12-29 09:09:31','x',1,'ketdi')")
+    assert barmoq.retag(db, "2026-12-27") == 1
+    assert db.one("SELECT tur FROM qurilma_loglari WHERE user_id='9'")["tur"] == "keldi"
+    assert kunlik_xulosa.due(db, "2026-12-29 23:59:59") == []                       # hali ketmagan — xulosa yo'q
+    db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at,xabar,tur) VALUES('S','9','y','2026-12-29 18:00:00','x',1,'ketdi')")
+    u = db.one("SELECT * FROM qurilma_users WHERE user_id='9'")
+    txt, _ = kunlik_xulosa.summary(db, u, "2026-12-29")
+    assert "09:09 da keldingiz va 18:00 da ketdingiz" in txt and "Bugungi topgan summangiz: 115 000 so'm" in txt
+    assert barmoq.fixed_salary(db, "S", "9", "2026-12-29", "2026-12-29")["hisob"] == 115000

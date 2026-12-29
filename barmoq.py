@@ -147,15 +147,35 @@ def som(n) -> str:
     return f"{int(n or 0):,}".replace(",", " ") + " so'm"
 
 
+def retag(db: DB, since: str) -> int:
+    """Shu kundan boshlab keldi/ketdi belgisini qayta qo'yadi: har kunda (tuzatilgan vaqt bo'yicha) navbatma-navbat
+    1-keldi, 2-ketdi, ... (takror bosishlar — tur bo'sh — tegilmaydi). O'zgargan yozuvlar soni."""
+    n = 0
+    last: dict = {}
+    for r in db.q("""SELECT id, serial, user_id, real_vaqt, tur FROM qurilma_loglari WHERE tur IS NOT NULL
+                     AND substr(real_vaqt,1,10) >= ? ORDER BY real_vaqt, id""", (since,)):
+        k = (r["serial"], r["user_id"], r["real_vaqt"][:10])
+        i = last.get(k, 0)
+        last[k] = i + 1
+        tur = "ketdi" if i % 2 == 1 else "keldi"
+        if tur != r["tur"]:
+            db.run("UPDATE qurilma_loglari SET tur=? WHERE id=?", (tur, r["id"]))
+            n += 1
+    return n
+
+
 def notify(db: DB, send, send_to=None) -> int:
     """Yangi barmoq izlarini ishlaydi. Bir kundagi izlar navbatma-navbat: 1-keldi, 2-ketdi, 3-keldi, ...
     (2 daqiqa ichidagi takror bosish — bitta). Kunning birinchi kelishi belgilangan vaqtdan kech bo'lsa — shtraf.
-    Belgilangan ketish vaqtidan oldin «ketdi» bo'lsa — xabar. Qurilma soati noto'g'ri (farq bor) bo'lsa — shtraf
-    hisoblanmaydi, faqat «ketdi» deb yuboriladi. Eski (3 soatdan oldingi) izlar hisobga olinadi, lekin guruhga
+    Belgilangan ketish vaqtidan oldin «ketdi» bo'lsa — xabar. Qurilma soati noto'g'ri (farq bor) bo'lsa — keldi/ketdi
+    tuzatilgan vaqt kuni bo'yicha aniqlanadi, lekin shtraf va erta ketish hisoblanmaydi. Eski (3 soatdan oldingi) izlar hisobga olinadi, lekin guruhga
     yuborilmaydi. send(text) — guruhga yuborish; send_to(chat_id, text) — xodimning o'ziga («Siz bugun ... keldingiz»)."""
     boshi = max(db.meta("davomat_boshi") or now(), globals()["boshi"](db) + " 00:00:00")
     cutoff = (datetime.fromisoformat(now()) - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
     toza = int(db.meta("davomat_farq") or 0) == 0
+    if not db.meta("davomat_tur_v2"):            # soat noto'g'ri paytida hammasi «ketdi» bo'lib qolgan edi — tuzatish
+        retag(db, globals()["boshi"](db))
+        db.set_meta("davomat_tur_v2", now())
     rows = db.q("""SELECT l.*, COALESCE(NULLIF(u.name,''), w.full_name, '№' || l.user_id) AS kim, u.kelish, u.ketish,
                           u.shtraf_summa, u.shtraf_birlik
                    FROM qurilma_loglari l LEFT JOIN qurilma_users u ON u.serial=l.serial AND u.user_id=l.user_id
@@ -175,11 +195,11 @@ def notify(db: DB, send, send_to=None) -> int:
         kun, hm = rv[:10], rv[11:16]
         n = db.one("""SELECT count(*) n FROM qurilma_loglari WHERE serial=? AND user_id=? AND tur IS NOT NULL
                       AND substr(real_vaqt,1,10)=?""", (r["serial"], r["user_id"], kun))["n"]
-        tur = "ketdi" if (not toza or n % 2 == 1) else "keldi"
+        tur = "ketdi" if n % 2 == 1 else "keldi"     # haqiqiy (tuzatilgan) kun bo'yicha navbatma-navbat
         db.run("UPDATE qurilma_loglari SET tur=?, xabar=1 WHERE id=?", (tur, r["id"]))
         text = None
-        if not toza:
-            text = f"🚪 {r['kim']} ketdi — {hm}"
+        if not toza:                                # qurilma soati noto'g'ri — shtraf/erta ketish hisoblanmaydi
+            text = f"✅ {r['kim']} keldi — {hm}" if tur == "keldi" else f"🚪 {r['kim']} ketdi — {hm}"
         elif tur == "keldi":
             text = f"✅ {r['kim']} keldi — {hm}"
             kerak = _hm(r["kelish"])
@@ -436,7 +456,7 @@ def grid(db: DB, oy: str, dan: str | None = None, gacha: str | None = None) -> d
             if f:
                 kech += 1
                 jarima += f["summa"] or 0
-            kunlik = round(fiks / work_days(d.year, d.month)) if fiks else 0
+            kunlik = round(fiks) if fiks else 0           # fiks_oylik — kunlik stavka
             oylik += kunlik
             cells.append({"keldi": iz[0][11:16], "ketdi": iz[-1][11:16] if len(iz) > 1 else "", "soat": soat,
                           "toq": toq, "n": len(iz), "kech": late, "shtraf": f["summa"] if f else 0, "kunlik": kunlik})
@@ -484,15 +504,11 @@ def attended_days(db: DB, serial: str, user_id: str, a: str, b: str) -> list[str
 
 
 def fixed_salary(db: DB, serial: str, user_id: str, a: str, b: str) -> dict:
-    """Fiks oylik barmoq izi bo'yicha: kunlik = oylik ÷ o'sha oyning ish kunlari (yakshanbasiz); kelgan har kun uchun
-    kunlik qo'shiladi. Kechikish jarimasi alohida ko'rsatiladi, oylikdan AYIRILMAYDI (hozircha)."""
+    """Fiks oylik barmoq izi bo'yicha: kunlik stavka (qurilma_users.fiks_oylik) × kelgan kunlar. Kechikish jarimasi alohida ko'rsatiladi, oylikdan AYIRILMAYDI (hozircha)."""
     u = db.one("SELECT * FROM qurilma_users WHERE serial=? AND user_id=?", (serial, user_id))
     fiks = (u["fiks_oylik"] or 0) if u else 0
     days = attended_days(db, serial, user_id, a, b)
-    hisob = 0.0
-    for d in days:
-        y, m = int(d[:4]), int(d[5:7])
-        hisob += fiks / work_days(y, m)
+    hisob = float(fiks) * len(days)
     shtraf = db.one("SELECT COALESCE(sum(summa),0) s FROM davomat_shtraf WHERE serial=? AND user_id=? AND kun BETWEEN ? AND ?",
                     (serial, user_id, a, b))["s"]
     hisob = round(hisob)

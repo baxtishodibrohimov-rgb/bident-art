@@ -515,7 +515,7 @@ class Finder:
                 kim = u["name"] or u["kontragent"]
                 txt = "\n".join([f"🚨 {TUR_UZ['oylik_fiks']}", f"Xodim: {kim} (kontragent «{u['kontragent']}»)",
                                   f"Davr: {dmy(a)}–{dmy(b)}, oylik yozilgan: {dmy(r['d'])}",
-                                  f"Barmoq izi bo'yicha: {h['kelgan']} kun × kunlik (oylik {pul(h['fiks'])}) = {pul(h['hisob'])}"
+                                  f"Barmoq izi bo'yicha: {h['kelgan']} kun × kunlik stavka {pul(h['fiks'])} = {pul(h['hisob'])}"
                                   + (f" (jarima {pul(h['shtraf'])} alohida, ayirilmaydi)" if h["shtraf"] else "") + f" → {pul(h['jami'])} so'm",
                                   f"Yozilgan (Cliniccards): {pul(r['s'])} so'm",
                                   f"Farq: {pul(farq)} so'm — " + ("kam yozilgan." if farq > 0 else "ko'p yozilgan.")])

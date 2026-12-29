@@ -596,7 +596,7 @@ def test_oylik_solishtiruv_rows(env):
     import barmoq
     import oylik_xabar
     db, client, tg, bot = env
-    db.run("INSERT INTO qurilma_users(serial,user_id,name,oylik_turi,fiks_oylik) VALUES('S','6','Havoxon','fiks',2700000)")
+    db.run("INSERT INTO qurilma_users(serial,user_id,name,oylik_turi,fiks_oylik) VALUES('S','6','Havoxon','fiks',100000)")
     for d in ("2026-12-21", "2026-12-28", "2026-12-29"):   # 21.12 — hisob boshidan (27.12) oldin, hisoblanmaydi
         db.run("INSERT INTO qurilma_loglari(serial,user_id,vaqt,real_vaqt,keldi_at) VALUES('S','6',?,?,'x')", (d + " 08:00:00",) * 2)
     rows = {r["user_id"]: r for r in oylik_xabar.rows(db, "2026-12-18", "2026-12-31")}

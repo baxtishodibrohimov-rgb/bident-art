@@ -92,8 +92,7 @@ def summary(db: DB, u, kun: str, conn=None, links=None) -> tuple[str, str | None
                       f"Bugun kassaga tushirganingiz: {som(d['kassa'])} so'm",
                       f"Topgan summangiz: {som(d['topgan'])} so'm ({d['foiz']:g}%)"]
     elif u["oylik_turi"] == "fiks" and u["fiks_oylik"]:
-        y, m = int(kun[:4]), int(kun[5:7])
-        kunlik = u["fiks_oylik"] / barmoq.work_days(y, m)
+        kunlik = u["fiks_oylik"]                     # kunlik stavka
         f = db.one("SELECT COALESCE(sum(summa),0) s FROM davomat_shtraf WHERE serial=? AND user_id=? AND kun=?",
                    (u["serial"], u["user_id"], kun))["s"]
         lines.append(f"Bugungi topgan summangiz: {som(kunlik)} so'm")
